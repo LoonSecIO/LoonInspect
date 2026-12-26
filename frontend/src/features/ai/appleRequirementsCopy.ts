@@ -19,6 +19,10 @@ export interface AppleRequirementsCopy {
   loadFailed: string;
   checkFailed: string;
   sendBlocked: string;
+  /** Beside Save and Send, what the Requirements block further up is doing or has just found. */
+  nearMeasuring: string;
+  nearMet: string;
+  nearNotMeasured: string;
   state: Record<AppleCheck["state"], string>;
   lines: Record<AppleCheck["code"], Line>;
   measurementError: (reason: string) => string;
@@ -52,6 +56,9 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
   loadFailed: "The requirements could not be read. Reload this page to try again.",
   checkFailed: "Check requirements did not finish. Reload this page and try again.",
   sendBlocked: "Sending to this card needs all three requirements above to be met.",
+  nearMeasuring: "Measuring the context window for the saved card. This can take a minute. Send waits until all three requirements above are met.",
+  nearMet: "The saved card meets all three requirements above.",
+  nearNotMeasured: "The context window could not be measured. The reason is under Requirements above.",
   state: { pass: "Met", fail: "Not met", unverified: "Not verified" },
   lines: {
     macos_ok: (check) =>
@@ -107,6 +114,9 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
   loadFailed: "Die Voraussetzungen konnten nicht gelesen werden. Laden Sie die Seite neu, um es erneut zu versuchen.",
   checkFailed: "„Voraussetzungen prüfen“ wurde nicht abgeschlossen. Laden Sie die Seite neu und versuchen Sie es erneut.",
   sendBlocked: "Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.",
+  nearMeasuring: "Das Kontextfenster wird für die gespeicherte Karte gemessen. Das kann eine Minute dauern. Senden wartet, bis alle drei Voraussetzungen oben erfüllt sind.",
+  nearMet: "Die gespeicherte Karte erfüllt alle drei Voraussetzungen oben.",
+  nearNotMeasured: "Das Kontextfenster konnte nicht gemessen werden. Den Grund finden Sie oben unter Voraussetzungen.",
   state: { pass: "Erfüllt", fail: "Nicht erfüllt", unverified: "Nicht geprüft" },
   lines: {
     macos_ok: (check) =>

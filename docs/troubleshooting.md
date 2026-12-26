@@ -2590,6 +2590,12 @@ alert with the reason, every time it happens. The button stays available: fix wh
 reason names and choose **Check requirements** again. If it says the check did not
 finish and a second press says the same, reload the page.
 
+A **Save** that leaves the card without a measurement starts one. The page says so beside
+**Save** and **Send** as well, where the Requirements block may be off the screen:
+*Measuring the context window for the saved card*, then *The saved card meets all three
+requirements above* or *The context window could not be measured*, with the reason under
+Requirements. **Send** stays off until all three are met.
+
 A **Save** pressed while the window is being measured waits for that measurement to end,
 then measures the card as it was saved if it has no measurement. If the page says *The
 card was saved with other settings while the measurement ran*, that result was for the

@@ -490,6 +490,69 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(2);
   });
 
+  it.each([
+    ["en", appleRequirementsEnglish, "Save", "Saved on this server.", "Send", "Sending needs the flag on, consent granted, system:write, and every field filled."],
+    ["de", appleRequirementsGerman, "Speichern", "Auf diesem Server gespeichert.", "Senden", "Senden setzt das Flag, die Einwilligung, system:write und ausgefüllte Felder voraus."]
+  ] as const)("says beside Save that the window is being measured, and what that came to: %s", async (locale, copy, save, saved, send, switches) => {
+    localStorage.setItem("locale", locale);
+    page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(copy.lines.window_not_measured(unmeasured, null));
+    // Only Apple's requirements hold Send back, and only their sentence says so.
+    expect(screen.getByText(copy.sendBlocked)).toBeTruthy();
+    expect(screen.queryByText(switches)).toBeNull();
+    expect(screen.queryByText(copy.nearMeasuring)).toBeNull();
+
+    // The Save starts a measurement. The person who pressed it is told so where they are.
+    fireEvent.click(button(save));
+    await screen.findByText(saved);
+    const near = await screen.findByText(copy.nearMeasuring);
+    // Plain text: the Requirements block's own region is what a screen reader hears, once.
+    expect(near.closest("[role=status], [role=alert]")).toBeNull();
+    const card = requirementsCard(copy.heading);
+    expect(within(card).getByRole("status").textContent).toBe(copy.checking);
+    expect(screen.queryByText(copy.sendBlocked)).toBeNull();
+    expect(button(send).disabled).toBe(true);
+
+    // It could not finish: said here as well, with where the reason is.
+    const reason = "Connection refused. Check that the endpoint is running and its port is reachable.";
+    await checks.answer(0, reading([macos, chip, unmeasured], { measurementError: reason }));
+    expect(screen.queryByText(copy.nearMeasuring)).toBeNull();
+    expect(screen.getByText(copy.nearNotMeasured)).toBeTruthy();
+    expect(within(card).getByRole("alert").textContent).toBe(copy.measurementError(reason));
+    expect(screen.getByText(copy.sendBlocked)).toBeTruthy();
+
+    // The button's own measurement is said here too, and so is a card that now meets all three.
+    fireEvent.click(button(copy.check));
+    expect(screen.getByText(copy.nearMeasuring)).toBeTruthy();
+    expect(screen.queryByText(copy.nearNotMeasured)).toBeNull();
+    await checks.answer(1, met);
+    expect(screen.getByText(copy.nearMet)).toBeTruthy();
+    expect(screen.queryByText(copy.nearMeasuring)).toBeNull();
+    expect(screen.queryByText(copy.sendBlocked)).toBeNull();
+    expect(button(send).disabled).toBe(false);
+    expect(calls(CHECK)).toHaveLength(2);
+
+    // And the switches' sentence is for when a switch or a field is what is missing.
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "" } });
+    expect(button(send).disabled).toBe(true);
+    expect(screen.getByText(switches)).toBeTruthy();
+  });
+
+  it("says nothing beside Save about a measurement when the Save starts none", async () => {
+    page(met);
+    await screen.findByText("Apple M2: M2 or newer. Read from this Mac.");
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved on this server.");
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(calls(CHECK)).toHaveLength(0);
+    for (const line of [appleRequirementsEnglish.nearMeasuring, appleRequirementsEnglish.nearMet, appleRequirementsEnglish.nearNotMeasured]) {
+      expect(screen.queryByText(line)).toBeNull();
+    }
+    expect(button("Send").disabled).toBe(false);
+  });
+
   it("measures nothing after a Save once the consent was withdrawn while it waited", async () => {
     page(reading([macos, chip, unmeasured]));
     const checks = heldChecks();
