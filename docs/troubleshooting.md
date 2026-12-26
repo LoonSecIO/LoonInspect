@@ -407,11 +407,29 @@ sweeps nothing ([README §3](../README.md)).
    has none to keep), nothing is recorded or sent as removed, and the Mac's **What the ledger
    holds** block reads *In the sweep, not yet observed on this Mac* for that section. An
    empty list (`[]`) is still a read, and still removes every entry.
+
+   **Or it says *Jamf answered 2 computers with an extension attribute list missing*.** Jamf
+   answers a Mac's extension attributes in six lists: a top-level one, and one inside each of
+   general, hardware, operating_system, user_and_location and purchasing, holding the
+   attributes whose definition displays them under that section. The line names each list
+   that was missing for one or more computers (*the top-level list*, *the list under
+   purchasing*). Its `lists` field gives each one's place in Jamf's answer and how many
+   computers lacked it: `lists={"extensionAttributes":1,"purchasing.extensionAttributes":1}`.
+   A list is missing when it is `null`, has no key, or its section came back with nothing.
+   With one list missing, LoonInspect reads none of that Mac's extension attributes from that
+   answer, the lists that did arrive included: what it holds for a Mac is one set of
+   attributes, and a set short of a list would read as every attribute of that list removed.
+   The Mac keeps the values it had, nothing about its extension attributes is recorded or
+   sent, and its **What the ledger holds** block reads *In the sweep, not yet observed on this
+   Mac* for extension_attributes. An empty list (`[]`) is an answer, and removes the
+   attributes that were in it.
    1. In Jamf Pro, Computers → Search Inventory, open the computer with that Jamf ID and look
-      at the same section.
+      at the same section. For extension attributes, look at the attributes shown under each
+      section the line names.
    2. On that Mac's page in LoonInspect, **Update this device**. Its run log carries the same
-      line if Jamf answers that read without the list too. A read that gets the list records
-      only what changed since the section was last read; nothing that stayed is added again.
+      line if Jamf answers that read without the list too. A read that gets the list (for
+      extension attributes, all six) records only what changed since the section was last
+      read; nothing that stayed is added again.
    3. Jamf Pro lists entries for the computer, and every read still comes back without them →
       report it (§8) with the run's `jobID` and the line.
 10. **After Re-emit inventory the panel reads *Failed*, with *1 failed* beside the counts, and

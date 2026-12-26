@@ -11,7 +11,12 @@ from sqlalchemy import delete, select
 from app.changes.derive import derive_and_record, merge_policy_settings
 from app.core.config import settings
 from app.core.database import session_for_tenant
-from app.mdm.jamf.contract import canonicalize_computer, canonicalize_extension_attribute_definition
+from app.mdm.jamf.contract import (
+    EXTENSION_ATTRIBUTE_CARRIERS,
+    SECTIONS,
+    canonicalize_computer,
+    canonicalize_extension_attribute_definition,
+)
 from app.models.schema import Collection, Device, DeviceExtensionAttribute, MdmConnection, SubjectDeparture
 from app.observations.ledger import record_observation
 from tests.test_route_sweep_db import _client, tenants  # noqa: F401
@@ -20,6 +25,10 @@ pytestmark = [
     pytest.mark.skipif(not os.getenv("RUN_DB_TESTS"), reason="requires PostgreSQL"),
     pytest.mark.asyncio(loop_scope="session"),
 ]
+
+# The five display sections with their extension attribute lists, each empty. The contract reads a Mac's attributes only
+# from an answer that carries all six lists (#1320), so a record here that reports attributes carries these too.
+DISPLAY_LISTS = {SECTIONS[name].response_key: {"extensionAttributes": []} for name in EXTENSION_ATTRIBUTE_CARRIERS}
 
 
 async def test_history_from_observations_and_census(tenants, monkeypatch):  # noqa: F811
@@ -68,9 +77,9 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
                     (3, 0, "C", [str(n) for n in range(14)]),
                 ]
             for offset, hour, model, answers in edits:
-                raw = {
+                raw = DISPLAY_LISTS | {
                     "id": subject,
-                    "hardware": {"modelIdentifier": model},
+                    "hardware": {"modelIdentifier": model, "extensionAttributes": []},
                     "extensionAttributes": [] if answers is None else [{"definitionId": marker, "values": answers}],
                 }
                 await observe(canonicalize_computer(raw), baseline + timedelta(days=offset, hours=hour))
@@ -96,7 +105,7 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
         await record_observation(
             db,
             connection_id=peer_id,
-            observation=canonicalize_computer({"id": "old"}),
+            observation=canonicalize_computer(DISPLAY_LISTS | {"id": "old", "extensionAttributes": []}),
             collected_at=baseline,
             aperture_digest=marker,
             trigger="sweep",
@@ -106,7 +115,7 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
         for connection, subject in ((source, "gone"), (source, "outside"), (peer, "old")):
             for minutes, present in ((1, True), (1440, False), (2879, True), (2880, False)):
                 entries = [{"definitionId": marker, "name": "Choices", "values": []}] if present else []
-                obs = canonicalize_computer({"id": subject, "extensionAttributes": entries})
+                obs = canonicalize_computer(DISPLAY_LISTS | {"id": subject, "extensionAttributes": entries})
                 await observe(obs, baseline + timedelta(minutes=minutes), connection)
         await db.commit()
     scope = {"connectionId": cid, "rules": [{"field": "managed", "value": "true"}]}

@@ -6,7 +6,8 @@ current span digests it and it holds something), **empty** (the current span dig
 and the Mac reported nothing — read-and-empty still digests, #93), **not observed** (the
 connection's device sweep reads the section now, but this Mac's current observation does
 not carry it: no span yet, a span taken under an older aperture, or a read Jamf answered
-without the section's list, #1265), and **outside the aperture** (the sweep never reads
+without the section's list, #1265, or for extension attributes without one of their lists,
+#1320), and **outside the aperture** (the sweep never reads
 it — no digest, and the endpoint says why rather than returning null). The same refusal
 `vuln.assessment` makes (docs/vulnerabilities.md §4a): an absent section must never read
 as an empty one.

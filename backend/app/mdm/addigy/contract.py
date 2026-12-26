@@ -24,6 +24,8 @@ from typing import Any
 from app.mdm.jamf.client import normalize_computer
 from app.mdm.jamf.contract import (
     CONTRACT_VERSION,
+    EXTENSION_ATTRIBUTE_CARRIERS,
+    EXTENSION_ATTRIBUTES_KEY,
     canonical_json,
     canonicalize_computer,
     canonicalize_extension_attribute_definition,
@@ -216,6 +218,12 @@ def to_record(
         for step in path[:-1]:
             document = document.setdefault(step, {})
         document[path[-1]] = value
+    # Addigy keeps an organization's own facts in one list and none under a display section. The contract reads the
+    # attributes only from a record that carries every list it gathers them from (#1320), so each of those is said
+    # here to be empty. The contract takes the lists out before it reads a section, so no section's document changes.
+    for section in EXTENSION_ATTRIBUTE_CARRIERS:
+        if section in documents:
+            documents[section][EXTENSION_ATTRIBUTES_KEY] = []
     return {
         "id": str(device["agentid"]),
         "udid": _text(fact.value("udid")),

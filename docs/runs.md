@@ -497,7 +497,9 @@ for `off`, 54 for `unknown_app`, 1,067 for `covered` at the fifty-id cap.
 
 - **A section wrapper absent** — the section was outside this read's aperture, or the read
   asked for it and Jamf answered that Mac without the section's list, null or no key
-  (#1265). The 2026-08-29 ruling applied per section: a webhook collection scoped to
+  (#1265). `ea` is absent too when any one of the six lists Jamf answers extension attributes
+  in was missing (#1320): the list is whole or it is not sent, never the part that arrived.
+  The 2026-08-29 ruling applied per section: a webhook collection scoped to
   `["general", "hardware", "operating_system"]` produces three wrappers and no `app` key;
   the snapshot never asserts an absence the read did not observe. This is a per-event
   exception to additive-only clause 4 ("absence means the event predates the key"),

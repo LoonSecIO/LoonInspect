@@ -107,8 +107,9 @@ def interpret_computer(
 
 
 async def log_unanswered_sections(db: AsyncSession, run: Run, raw: dict, sections: Sequence[str]) -> None:
-    """One read's version of the sweep's line for a list section Jamf answered without (#1265)."""
-    await log_unanswered(db, run, note_unanswered({}, raw, sections))
+    """One read's version of the sweep's line for a list section Jamf answered without (#1265), and of its line for an
+    extension attribute list (#1320)."""
+    await log_unanswered(db, run, note_unanswered(None, raw, sections))
 
 
 def refresh_failure(exc: BaseException, *, jamf_id: str) -> str | None:

@@ -1161,6 +1161,8 @@ async def process_sync(
     Asked for and not answered is not read either (#1265): when Jamf answers a read
     that asked for applications without the list, null or no key, `device.apps` is None
     and the observation leaves the section out, as for a section outside the aperture.
+    The same for extension attributes when any one of the lists Jamf answers them in is
+    missing (#1320): `device.extension_attributes` is None and every row stands.
     """
     for app in device.apps or ():
         apply_hashes(app)
