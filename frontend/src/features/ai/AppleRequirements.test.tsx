@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiRequest } from "@/config/api";
@@ -289,20 +289,79 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(0);
   });
 
-  it("measures when Check requirements is chosen, says so while it runs, and shows the new verdict", async () => {
+  it("keeps the measuring button in the tab order and ignores a repeat activation", async () => {
     let finish!: (value: AppleRequirements) => void;
     const pending = new Promise<AppleRequirements>((done) => { finish = done; });
+    page(met, () => pending);
+    await screen.findByText("Apple M2: M2 or newer. Read from this Mac.");
+    const control = button("Check requirements");
+    control.focus();
+    fireEvent.click(control);
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(control);
+    fireEvent.click(control);
+    expect(calls(CHECK)).toHaveLength(1);
+    await act(async () => { finish(met); await pending; });
+  });
+
+  it.each([
+    ["en", appleRequirementsEnglish, "All three requirements are met.", "Not all requirements are met or verified. See the requirements above.", "Send"],
+    ["de", appleRequirementsGerman, "Alle drei Voraussetzungen sind erfüllt.", "Nicht alle Voraussetzungen sind erfüllt oder geprüft. Siehe Voraussetzungen oben.", "Senden"]
+  ] as const)("keeps focus, blocks a second press and announces both verdicts: %s", async (locale, copy, metLine, unmetLine, send) => {
+    localStorage.setItem("locale", locale);
+    let finish!: (value: AppleRequirements) => void;
+    let pending = new Promise<AppleRequirements>((done) => { finish = done; });
     page(reading([macos, chip, unmeasured]), () => pending);
-    await screen.findByText(/has not been measured/);
-    expect(button("Send").disabled).toBe(true);
-    fireEvent.click(button("Check requirements"));
-    expect((await screen.findByText("Measuring the context window…")).getAttribute("role")).toBe("status");
-    expect(button("Check requirements").disabled).toBe(true);
+    await screen.findByText(copy.lines.window_not_measured(unmeasured, null));
+    const control = button(copy.check);
+    const card = screen.getByRole("heading", { name: copy.heading }).parentElement;
+    if (!card) throw new Error("Requirements card missing");
+    const status = within(card).getByRole("status");
+    expect(status.textContent).toBe("");
+    expect(button(send).disabled).toBe(true);
+    control.focus();
+    fireEvent.click(control);
+    expect(status.textContent).toBe(copy.checking);
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(control);
+    fireEvent.click(control);
+    expect(calls(CHECK)).toHaveLength(1);
     expect(calls(CHECK)[0][1]).toEqual({ method: "POST" });
     await act(async () => { finish(met); await pending; });
-    expect(await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
-    expect(screen.queryByText("Measuring the context window…")).toBeNull();
-    expect(button("Send").disabled).toBe(false);
+    expect(status.textContent).toBe(metLine);
+    expect(control.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(control);
+    expect(button(send).disabled).toBe(false);
+
+    pending = new Promise<AppleRequirements>((done) => { finish = done; });
+    fireEvent.click(control);
+    expect(status.textContent).toBe(copy.checking);
+    const unmet = reading([macos, chip, check("window", "fail", "window_too_small")]);
+    await act(async () => { finish(unmet); await pending; });
+    expect(status.textContent).toBe(unmetLine);
+    expect(button(send).disabled).toBe(true);
+    expect(calls(CHECK)).toHaveLength(2);
+  });
+
+  it.each([
+    ["en", appleRequirementsEnglish], ["de", appleRequirementsGerman]
+  ] as const)("announces a failed check as an alert and clears the status: %s", async (locale, copy) => {
+    localStorage.setItem("locale", locale);
+    let refuse!: (error: unknown) => void;
+    const pending = new Promise<AppleRequirements>((_done, failed) => { refuse = failed; });
+    page(met, () => pending);
+    await screen.findByText(copy.lines.chip_ok(chip, null), {}, { timeout: 5000 });
+    const card = screen.getByRole("heading", { name: copy.heading }).parentElement;
+    if (!card) throw new Error("Requirements card missing");
+    const status = within(card).getByRole("status");
+    fireEvent.click(button(copy.check));
+    expect(status.textContent).toBe(copy.checking);
+    await act(async () => { refuse(new Error("Not available")); await pending.catch(() => undefined); });
+    expect(within(card).getByRole("alert").textContent).toBe(copy.checkFailed);
+    expect(status.textContent).toBe("");
+    expect(within(card).queryByText(copy.state.pass)).toBeNull();
   });
 
   it("keeps the check's answer when the card is left and shown again while it measures", async () => {

@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import type { Locale } from "@/i18n/LocaleContext";
 import type { AppleCheck, AppleRequirements } from "./api";
 import { appleRequirementsCopy } from "./appleRequirementsCopy";
+import { BUSY } from "./pressResult";
 
 // The Apple card's Requirements block (#1185). From 1.8.0 Apple's on-device model is used only
 // when the Mac that runs fm serve is on macOS 27.2 or later, has an M2 or newer chip and has a
@@ -11,7 +12,7 @@ import { appleRequirementsCopy } from "./appleRequirementsCopy";
 
 /** The read, or the sentence for why there is none: one value, so a verdict that was true before
  *  a failed check can never sit beside the failure. */
-export type AppleReading = { requirements: AppleRequirements } | { failure: string } | null;
+export type AppleReading = { requirements: AppleRequirements; checked?: boolean } | { failure: string } | null;
 
 const TONE: Record<AppleCheck["state"], string> = {
   pass: "bg-primary/10 text-primary",
@@ -42,6 +43,9 @@ export function AppleRequirementsBlock({
   const available = canCheck && requirements?.saved === true;
   // Said only where it is the reason: a read that failed has its own line above the button.
   const unavailable = !canCheck || requirements?.saved === false;
+  const verdict = reading && "requirements" in reading && reading.checked && !reading.requirements.measurementError
+    ? (reading.requirements.met ? copy.checkMet : copy.checkUnmet)
+    : null;
   return (
     <div className="space-y-3 rounded-lg border bg-card p-4">
       <h2 className="font-semibold">{copy.heading}</h2>
@@ -69,14 +73,13 @@ export function AppleRequirementsBlock({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" disabled={!available || checking} onClick={onCheck}>
+        <Button variant="outline" className={BUSY} disabled={!available} aria-disabled={checking || undefined}
+          onClick={() => { if (available && !checking) onCheck(); }}>
           {copy.check}
         </Button>
-        {checking && (
-          <span role="status" className="text-sm text-muted-foreground">
-            {copy.checking}
-          </span>
-        )}
+        <span role="status" className="text-sm text-muted-foreground">
+          {checking ? copy.checking : verdict}
+        </span>
       </div>
       {unavailable && !checking && <p className="text-xs text-muted-foreground">{copy.checkUnavailable}</p>}
     </div>
