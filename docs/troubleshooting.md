@@ -584,8 +584,9 @@ directly.*
      add the exact hostname or IP to that JSON array and recreate every delivering
      container. No scheme, port, path, or wildcard belongs in an entry. `*.internal`,
      `localhost`, `127.0.0.1`, and `::1` are built-in exceptions. A list entry permits
-     loopback resolution but never a link-local metadata address, nor one in Amazon's IPv6
-     service range, `fd00:ec2::/32`. See
+     loopback resolution but never a link-local metadata address, nor one of these outside
+     link-local: `fd00:ec2::/32` (Amazon), `fd20:ce::254` (Google), `fd00:c1::a9fe:a9fe`
+     (Oracle) or `100.100.100.200` (Alibaba). See
      [`splunk-setup.md`](splunk-setup.md) §3 for the configuration example.
    - **`host.docker.internal` fails** → read the reason before changing its name. An HTTP
      refusal needs Allow HTTP; a connection refusal needs the receiver's listening port
@@ -7308,12 +7309,14 @@ beside each status here.
      with must be loopback, in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, or in
      `fc00::/7`. A name that answers with any other address, that does not resolve, or whose
      lookup takes more than two seconds is refused with this same sentence, and so is a
-     link-local address such as `169.254.169.254`, or one in Amazon's IPv6 service range,
-     `fd00:ec2::/32`. The run then dials the one address the name
-     answered with, for every model call, with the card's name still sent as `Host`; what the
-     name answers later changes nothing for that run. A call to that address uses no proxy named
+     link-local address such as `169.254.169.254`, or one of these inside `fc00::/7`, where a
+     cloud serves metadata: `fd00:ec2::/32` (Amazon), `fd20:ce::254` (Google) or
+     `fd00:c1::a9fe:a9fe` (Oracle). The run then dials the one address the name answered
+     with, for every model call, with the card's name still sent as `Host`; what the name
+     answers later changes nothing for that run. A call to that address uses no proxy named
      in the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), so a model server that is
-     reachable only through one is not reached. Save the card with the model server's IP address.
+     reachable only through one is not reached. Save the card with the model server's IP
+     address.
    - *Your last question is still being answered…* (429, `own_run`): one run for a person at a
      time. Wait for it, or stop it. When that run was asked in this organization, the refusal
      names it in `runId`, so a page can show it and stop it.

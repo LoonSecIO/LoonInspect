@@ -771,6 +771,9 @@ async def _refused_link(url: str, **how) -> str:
         ("169.254.169.254", "a link-local address"),
         ("64:ff9b::a9fe:a9fe", "a link-local address"),  # the same one, from a DNS64 resolver
         ("fd00:ec2::254", "a cloud service address"),
+        ("fd20:ce::254", "a cloud service address"),
+        ("fd00:c1::a9fe:a9fe", "a cloud service address"),
+        ("100.100.100.200", "a cloud service address"),
     ],
 )
 async def test_a_link_is_judged_by_where_its_name_goes_before_it_is_dialled(dns: Resolver, address: str, kind: str) -> None:

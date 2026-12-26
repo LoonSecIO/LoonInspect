@@ -93,6 +93,18 @@ from app.schemas.connections import MdmConnectionCreate, MdmConnectionUpdate
         ("https://[FD00:0EC2:0:0::254%eth0]", "cloud service address"),
         ("https://[fd00:ec2::23]/v1/credentials", "cloud service address"),
         ("https://[fd00:ec2:ffff:ffff:ffff:ffff:ffff:ffff]", "from fd00:ec2::/32"),
+        # The other three have one address each outside link-local, and are named by it.
+        ("https://[fd20:ce::254]/computeMetadata/v1", "Google serves instance metadata over IPv6 at fd20:ce::254"),
+        ("https://[FD20:00CE:0:0::254%eth0]", "Google serves"),
+        ("https://[fd00:c1::a9fe:a9fe]/opc/v2/", "Oracle serves instance metadata over IPv6 at fd00:c1::a9fe:a9fe"),
+        ("https://[fd00:c1::169.254.169.254]", "Oracle serves"),
+        ("https://100.100.100.200/latest/meta-data/", "Alibaba serves instance metadata at 100.100.100.200"),
+        ("https://100.100.100.200.", "Alibaba serves"),
+        ("https://[::ffff:100.100.100.200]", "Alibaba serves"),
+        ("https://[64:ff9b::6464:64c8]", "Alibaba serves"),
+        # An IPv4 address inside a 6to4 one.
+        ("https://[2002:6464:64c8::]", "Alibaba serves"),
+        ("https://[2002:a9fe:a9fe::]", "link-local"),
         ("https://0.0.0.0", "unspecified"),
         ("https://224.0.0.1", "multicast"),
         ("https://240.0.0.1", "reserved"),
@@ -125,6 +137,13 @@ def test_a_refused_base_url_says_which_rule_refused_it(url: str, because: str) -
         # Right beside that range, on either side.
         "https://[fd00:ec1:ffff:ffff:ffff:ffff:ffff:ffff]",
         "https://[fd00:ec3::]",
+        # And beside the single addresses, where customers' own networks are.
+        "https://[fd20:ce::253]",
+        "https://[fd20:ce::255]",
+        "https://[fd00:c1::a9fe:a9fd]",
+        "https://[fd00:c1::a9fe:a9ff]",
+        "https://100.100.100.199",
+        "https://100.100.100.201",
         # Carrier-grade NAT: where a Tailscale or similar overlay puts the host.
         "https://100.64.0.20",
         "https://jamf.example.com/context/path",

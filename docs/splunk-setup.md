@@ -99,8 +99,9 @@ case-insensitive, without schemes, ports, paths, or wildcards; an entry does not
 its subdomains. The four built-in exceptions above remain available even with a list set.
 An empty list preserves the existing public/private host policy. Explicitly listed hosts
 may resolve to loopback. Link-local (including cloud metadata), unspecified, multicast, and
-reserved addresses stay refused, and so does `fd00:ec2::/32`, where Amazon serves metadata
-over IPv6, even for listed or internal names. The list and resolved
+reserved addresses stay refused, even for listed or internal names. So do four places outside
+link-local where a cloud serves metadata: `fd00:ec2::/32` (Amazon), `fd20:ce::254` (Google),
+`fd00:c1::a9fe:a9fe` (Oracle) and `100.100.100.200` (Alibaba). The list and resolved
 addresses are checked at save and again on every Test/delivery. Redirects are not followed.
 This application check does not replace a network firewall: DNS is resolved again by the
 HTTP client, so it is not protection against DNS rebinding.
