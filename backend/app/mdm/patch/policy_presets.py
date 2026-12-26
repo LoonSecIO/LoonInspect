@@ -81,6 +81,8 @@ class Preset:
 # and NCSC's resources page still links v3.3 as current.
 # Re-read 2026-12-23 for v1.9.0. Control 3 still matches the 14-day rule and its English and German guidance,
 # and NCSC's resources page still links v3.3 as current.
+# Re-read 2026-12-25 for v1.9.1. Control 3 still matches the 14-day rule and its English and German guidance,
+# and NCSC's resources page still names v3.3 as the current version.
 CYBER_ESSENTIALS_3_3 = Preset(
     id="cyber-essentials-3.3",
     framework="Cyber Essentials",
@@ -88,7 +90,7 @@ CYBER_ESSENTIALS_3_3 = Preset(
     published="April 2026",
     section="Security update management",
     url="https://www.ncsc.gov.uk/sites/default/files/2026-11/Cyber-Essentials-Requirements-for-IT-Infrastructure-v3-3.pdf",
-    verified_on=date(2026, 12, 23),
+    verified_on=date(2026, 12, 25),
     rule=Rule(max_days_behind=14),
 )
 

@@ -11,6 +11,7 @@ The two new update controls were ruled permanent on 2026-12-15 (#1166).
 The [v1.7.1 gate](#the-v171-gate) carries forward all 23 controls unchanged.
 The [v1.8.0 gate](#the-v180-gate) adds `agent`, kept off, and withholds `agent_standing_orders`.
 The [v1.9.0 gate](#the-v190-gate) carries forward all 24 controls unchanged and still withholds `agent_standing_orders`.
+The [v1.9.1 gate](#the-v191-gate) carries forward those 24 and adds `ADDIGY_PREVIEW`, kept off.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -59,6 +60,7 @@ pull request lands.
 | `fleet_maintained_apps` (Settings › Feature Flags) | area switch that also decides an outbound call | #794 | off | the registry, `core/fleet_catalog.py` (the daily check asks GitHub only while some organization has it on), `api/fleet_catalog.py` (off answers no titles), `core/fleet_history.py` (the version history is read only for titles installed in an organization that has it on, #838), `api/fleet_migration.py` (off, the report answers `enabled: false` and counts nothing, #895, and the two detail routes, observed upgrades included, answer `409` with the flag's sentence before reading anything, #899, #900), `api/fleet_briefing.py` (off, both briefing routes answer `409` with the flag's sentence and nothing is sent, #910) | not ruled at this gate: added 2026-11-15, after it. Lists Devices › Applications › Fleet catalog and has the instance read Fleet's maintained-apps catalog from GitHub once a day, and, from v1.2.0, the version history of the titles installed here from the same repository, slowly. From v1.4.0 it also gates the migration report's AI briefing, which also needs `ai_features`, inference consent and a saved provider, sends only aggregate counts, and is logged in the share log as `fleet_catalog_briefing`. It ships off because the catalog's files are under Fleet's `ee/` licence, which says production use needs a Fleet subscription ([fleet-catalog.md](fleet-catalog.md)). Ruled **keep off** at the v1.1.0 gate, below | as the v1.1.0 gate says |
 | `agent` (Settings › Feature Flags) | area switch | #1169 | off | `app/api/agent.py`: each of the three agent routes, before anything of a run is read; and a run in progress, before each model call. In the web app, the **Ask** entry in the navigation and the page at `/ask` (`frontend/src/features/ask`): on, the entry is listed and the page opens; off, the entry is not listed and the address says *Ask is off* and asks the routes nothing. `app/api/agent_orders.py`: a keep and a renewal of a standing order, which answer 409 with the same sentence while it is off | **keep off** at the v1.8.0 gate, below: added 2026-12-19, after the v1.7.1 gate. It is the switch for the agent's area, where a signed-in person asks a question and a listed local model answers it through the read-only tools as that person. Off, each agent route answers 409 with *The agent is off for this organization…*, no run starts and a stored answer is not read; a run in progress when it is turned off ends before its next model call. It ships off | as the v1.8.0 gate says |
 | `agent_standing_orders` (withheld from v1.8.0) | area switch | #1169 | off | `app/api/agent_orders.py`: a keep (`POST /api/agent/orders`) and a renewal (`POST /api/agent/orders/{order_id}/renew`), after the caller's own order is found; both also read `agent`, `ai_features` and the AI-inference consent. `app/core/auth.py` (`order_standing`): whether a standing order's run is granted, each read that run makes and, asked by `app/api/agent.py`, each model call it makes, by the same key (`run_grant.ORDER_SETTING`). `app/agent/worker.py`: each minute's pass reads it, with `agent`, `ai_features` and the AI-inference consent, before it runs an organization's orders. The other five order routes read no switch. In the web app, `frontend/src/features/ask/offered.ts` says whether the build offers standing orders, and a test holds it to the registry: while the key is withheld, the Ask page shows nothing of them and asks for none | **withheld** at the v1.8.0 gate, below: added 2026-12-21, after the v1.7.1 gate. The key is not in the registry, so nothing turns it on, and it reads as off whatever a stored row says. Offered, it is the organization's switch for standing orders, where a signed-in person keeps a question the agent has just answered. Off, a keep and a renewal answer 409 with *Standing orders are off for this organization…* and no order's run is granted. Turning it off deletes nothing: a person still lists, reads and deletes their own orders, an administrator still lists and stops every order, and an order's 30 days keep counting, as do the 30 days after which a stopped or expired order is deleted. While it is on, each kept question is asked again every 24 hours as the person who kept it, within the organization's daily model budget for standing orders; off, none is. It ships off | the gate of the release that offers it |
+| `ADDIGY_PREVIEW` | preview | #1228 | off | `app/mdm/addigy/connection.py`: whether an Addigy connection can be added, and whether Addigy is contacted at all | **keep off** at the v1.9.1 gate, below: added 2026-12-24, after the v1.9.0 gate. Off, every Addigy read stops, scheduled ones included, and what was collected stays | when the preview ends |
 
 ## The v1.1.0 gate
 
@@ -294,6 +296,20 @@ stays at 24 controls.
 - **Automatic** for device summaries (#1226) is a choice in **Settings › AI › Inventory summaries**, not a
   switch: it is offered once two private services qualify, and nobody is moved to it.
 
+## The v1.9.1 gate
+
+The 2026-12-25 comparison with v1.9.0 found one new switch and no changed default.
+`backend/app/core/config.py` gains `ADDIGY_PREVIEW`, and `core/feature_flags.py` has not changed since
+that tag. The inventory is 25 controls.
+
+- For review, **keep** the 24 controls carried by [the v1.9.0 gate](#the-v190-gate) with their existing
+  defaults, reasons and retirement conditions. `agent`, shown as **Ask**, stays off.
+- `ADDIGY_PREVIEW` (#1228): for review, **keep off**. This is the first release that carries it. The
+  preview has read one Addigy organization with one Mac ([addigy-preview.md](addigy-preview.md)). It is
+  expected to go when the preview ends.
+- `agent_standing_orders`: still **withheld**, as in v1.8.0. The gate of the release that offers it
+  rules it.
+
 ## Explain (#984)
 
 Generating a model answer requires the organization's `ai_features` flag, AI-inference consent,
@@ -351,3 +367,4 @@ release flag inventory, like other stored customer controls.
 | 2026-12-22 | The Ask page can show standing orders (#1169): keeping an answered question, a person's own orders with their findings, and an administrator's list with a stop. `agent_standing_orders` stays withheld, so the page shows none of it. No new switch, and no change to a default. The inventory stays at 24 controls. |
 | 2026-12-23 | The v1.9.0 gate: no switch was added or removed since v1.8.0. All 24 controls are carried forward for review with no change to defaults or retirement conditions, `agent` stays off, and `agent_standing_orders` stays withheld. |
 | 2026-12-24 | `ADDIGY_PREVIEW` added (#1228), an environment setting, off by default, read in `app/mdm/addigy/connection.py`: whether an Addigy connection can be added, and whether Addigy is contacted at all ([addigy-preview.md](addigy-preview.md)). Off, every Addigy read stops, scheduled ones included, and what was collected stays. Not ruled: the gate of the release that carries it does, and it is expected to go when the preview ends. The inventory holds 25. |
+| 2026-12-25 | The v1.9.1 gate: `ADDIGY_PREVIEW` is the one switch added since v1.9.0, and it is kept off for review. The other 24 controls are carried forward for review with no change to defaults or retirement conditions, `agent` stays off, and `agent_standing_orders` stays withheld. The inventory is 25 controls. |
