@@ -23,6 +23,8 @@ export const en = {
     removeCondition: (id: string) => `Remove condition ${id}`, remove: "Remove", field: "field", comparison: "comparison",
     attribute: "attribute", group: "group", value: "value", yes: "Yes", no: "No", days: "Days",
     connectionId: "Connection ID", groupId: "Group ID", eaKey: "EA name or definition ID", selectGroup: "Select observed group",
+    anyConnection: "any connection", unitName: "name", selectUnit: { department: "Select department", building: "Select building" },
+    unitHelp: "Without a connection ID, this matches the ID on every connection. Two Jamf servers can use one ID for different departments or buildings.",
     dateHelp: "UTC calendar date; the selected day is excluded.", regexHelp: "Case-insensitive regex search. Use ^ and $ for a whole-value match.",
     likeHelp: "Case-insensitive literal substring; % and _ are ordinary characters.",
   },

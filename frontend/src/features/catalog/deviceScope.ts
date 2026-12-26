@@ -31,6 +31,8 @@ export function operators(field: ScopeField): ScopeOperator[] {
 export function newRule(field: ScopeField = "managed"): ScopeRule {
   return { field, operator: operators(field)[0], value: field === "managed" || field === "supervised" ? "true" : field === "contact" || field === "inventory" ? "14" : "", key: "" };
 }
+/** A department or a building: a number one Jamf server gave it. The rule's `key` is that connection's ID, or empty for the number on every connection. */
+export function isOrgUnit(field: ScopeField): field is "department" | "building" { return field === "department" || field === "building"; }
 export function isScopeGroup(node: ScopeNode): node is ScopeGroup { return "rules" in node; }
 export function scopeSize(scope: ScopeGroup): { groups: number; conditions: number } {
   return scope.rules.reduce((total, node) => {
@@ -60,7 +62,7 @@ function boundedText(value: unknown, limit: number): value is string {
 }
 
 // Python 3.12's unicodedata.decimal zeroes. Each starts ten consecutive digits;
-// int() accepts these in a day count or Jamf group connection key, including mixed scripts.
+// int() accepts these in a day count or a Jamf connection key, including mixed scripts.
 const decimalZeroes = [
   0x0030, 0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6,
   0x0d66, 0x0de6, 0x0e50, 0x0ed0, 0x0f20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80,
@@ -109,6 +111,7 @@ export function readScope(raw: string): DeviceScope | null {
       if ((operator === "before" || operator === "after") && !validDate(ruleValue)) return fail();
       if ((field === "ea" || field === "group") && !hasText.test(key)) return fail();
       if (field === "group" && !positiveDigits(key, 2147483647)) return fail();
+      if (isOrgUnit(field as ScopeField) && key && (operator === "unknown" || !positiveDigits(key, 2147483647))) return fail();
       return { field, operator, value: ruleValue, key } as ScopeRule;
     }
     const parsed = JSON.parse(raw);
@@ -143,5 +146,7 @@ function validDate(value: string): boolean {
 }
 export function changeComparison(rule: ScopeRule, operator: ScopeOperator): ScopeRule {
   const changingDateType = isDateOperator(operator) !== isDateOperator(rule.operator);
-  return { ...rule, operator, value: operator === "unknown" || changingDateType ? "" : rule.value || newRule(rule.field).value };
+  // An unknown department has no connection either, and the row stops showing one to correct.
+  return { ...rule, operator, key: operator === "unknown" && isOrgUnit(rule.field) ? "" : rule.key,
+    value: operator === "unknown" || changingDateType ? "" : rule.value || newRule(rule.field).value };
 }

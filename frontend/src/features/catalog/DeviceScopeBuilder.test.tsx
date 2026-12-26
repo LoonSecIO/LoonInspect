@@ -13,7 +13,7 @@ vi.mock("@/features/auth/store", () => ({ useAuthStore: () => ({ id: "operator",
 const request = vi.mocked(apiRequest);
 beforeEach(() => {
   localStorage.clear();
-  request.mockImplementation(async path => path.includes("scope-options") ? { devices: 42, connections: [{ id: 7, name: "Jamf" }], groups: [], attributes: [] }
+  request.mockImplementation(async path => path.includes("scope-options") ? { devices: 42, connections: [{ id: 7, name: "Jamf" }], groups: [], attributes: [], orgUnits: [] }
     : { available: true, providers: [{ provider: "ollama", model: "qwen3.8:27b-mlx" }] });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -40,6 +40,58 @@ describe("device scope builder", () => {
     expect((screen.getByLabelText("Condition 1 comparison") as HTMLSelectElement).value).toBe(rule.operator);
     fireEvent.click(screen.getByText("Apply device filter"));
     expect(JSON.parse(change.mock.calls[0][0]).rules).toEqual([rule]);
+  });
+  it("offers each department by name with its Jamf server, and applies the pair", async () => {
+    const unit = (kind: string, connectionId: number, id: string, name: string) => ({ kind, connectionId, id, name });
+    request.mockImplementation(async path => path.includes("scope-options") ? { devices: 42, groups: [], attributes: [],
+      connections: [{ id: 7, name: "Jamf Berlin" }, { id: 9, name: "Jamf Oslo" }],
+      orgUnits: [unit("department", 7, "5", "Finance"), unit("department", 9, "12", "Finance"), unit("department", 9, "5", "Sales"), unit("building", 7, "5", "Tower")] }
+      : { available: true, providers: [] });
+    const change = setup();
+    await screen.findByText(/42 current Macs/);
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    fireEvent.change(screen.getByLabelText("Condition 1 field"), { target: { value: "department" } });
+    const names = screen.getByLabelText("Condition 1 name") as HTMLSelectElement;
+    expect([...names.options].map(option => option.text)).toEqual(
+      ["Select department", "Finance · Jamf Berlin · #5", "Finance · Jamf Oslo · #12", "Sales · Jamf Oslo · #5"]);
+    const help = /Without a connection ID, this matches the ID on every connection/;
+    expect(screen.getByText(help)).toBeTruthy();
+    fireEvent.change(names, { target: { value: "9:12" } });
+    expect(screen.queryByText(help)).toBeNull();
+    expect((screen.getByLabelText("Condition 1 Connection ID") as HTMLInputElement).value).toBe("9");
+    expect((screen.getByLabelText("Condition 1 Department ID") as HTMLInputElement).value).toBe("12");
+    fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
+    expect(JSON.parse(change.mock.calls[0][0]).rules).toEqual([{ field: "department", operator: "is", key: "9", value: "12" }]);
+    // The filter's own connection narrows the names, and is the connection of a number that names none.
+    fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "7" } });
+    expect([...names.options].map(option => option.text)).toEqual(["Select department", "Finance · Jamf Berlin · #5"]);
+    fireEvent.change(screen.getByLabelText("Condition 1 Connection ID"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Condition 1 Department ID"), { target: { value: "5" } });
+    expect(names.selectedOptions[0].text).toBe("Finance · Jamf Berlin · #5");
+    expect(screen.queryByText(help)).toBeNull();
+    // A part of an ID names no department, and an unknown one has no connection.
+    fireEvent.change(screen.getByLabelText("Condition 1 comparison"), { target: { value: "contains" } });
+    expect(screen.queryByLabelText("Condition 1 name")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Condition 1 comparison"), { target: { value: "unknown" } });
+    expect(screen.queryByLabelText("Condition 1 Connection ID")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
+    expect(JSON.parse(change.mock.calls[1][0]).rules).toEqual([{ field: "department", operator: "unknown", key: "", value: "" }]);
+  });
+  it("takes a building by its number where Jamf's names could not be read", async () => {
+    const change = setup("de");
+    await screen.findByText(/42 aktuelle Macs/);
+    fireEvent.click(screen.getByRole("button", { name: "Bedingung hinzufügen" }));
+    fireEvent.change(screen.getByLabelText("Bedingung 1 – Feld"), { target: { value: "building" } });
+    expect(screen.queryByLabelText("Bedingung 1 – Name")).toBeNull();
+    // One connection: its number can only mean one building.
+    expect(screen.queryByText(/Ohne Verbindungs-ID/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Bedingung 1 – Verbindungs-ID"), { target: { value: "Jamf" } });
+    fireEvent.change(screen.getByLabelText("Bedingung 1 – Gebäude-ID"), { target: { value: "5" } });
+    const apply = screen.getByRole("button", { name: "Gerätefilter anwenden" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Bedingung 1 – Verbindungs-ID"), { target: { value: "7" } });
+    fireEvent.click(apply);
+    expect(JSON.parse(change.mock.calls[0][0]).rules).toEqual([{ field: "building", operator: "is", key: "7", value: "5" }]);
   });
   it("edits indented groups and applies only on demand", async () => {
     const change = setup();

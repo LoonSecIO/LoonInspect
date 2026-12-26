@@ -5134,6 +5134,16 @@ Start in **Settings → AI connections**, with the intended organization selecte
   at a time. Group IDs belong to a specific Jamf connection. Missing EA values, contact
   dates or group observations are unknown; a negative filter does not treat them as a
   confirmed non-match. Collect fresh inventory if the values are missing or stale.
+- **A department or building condition shows Macs from another department:** read the
+  condition. *(any connection)* means it matches that ID on every Jamf server, and two
+  servers can use one ID for different departments. Remove it, and add it again with its
+  **Connection ID**. In **Devices → Applications → Installed Apps**, the device filter lists
+  each name with its Jamf connection and fills in both IDs. Filters saved before connection
+  IDs were asked for show *(any connection)* until you do this.
+- **A department or building is missing from the list of names, or there is no list:** the
+  names come from Jamf's department and building catalogs, read on every sweep. Check that
+  the API role has **Read Departments** and **Read Buildings**, then sync. Until then enter
+  the connection ID and the department or building ID.
 - **An application disappeared while building:** the selected app no longer has devices
   in the applied scope. Refresh the list and select the current application identities.
   Existing saved plans retain the inventory snapshot from when they were built.
@@ -5234,7 +5244,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
 - **Selected apps no longer match the application filters.** Inventory or vulnerability
   evidence changed after selection. Refresh the list, reselect the apps, and build again.
 - **Apply device filter is disabled.** Complete each value, remove empty inner brackets,
-  and keep within 20 conditions, ten groups and four group levels. The JSON importer uses
+  and keep within 20 conditions, ten groups and four group levels. A connection ID is the
+  number LoonInspect gave the connection, not its name. The JSON importer uses
   the same vocabulary; unsupported fields are rejected without replacing the draft.
 - **Smart group style cannot apply existing Managed rules.** Smart group style already
   includes only managed Macs, outside the brackets. Remove each Managed condition,

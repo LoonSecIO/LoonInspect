@@ -20,7 +20,7 @@ from app.core.audit import audit
 from app.core.device_scope import scoped_devices
 from app.core.device_scope_queries import prepare_scope
 from app.core.ollama import select_model, selected
-from app.schemas.patch_plans import DeviceScope, ScopeGroup, validate_proposal_scope
+from app.schemas.patch_plans import ORG_UNIT_FIELDS, DeviceScope, ScopeGroup, validate_proposal_scope
 
 FEATURE = "device_scope_proposal"
 DISCLOSED_FIELDS = [
@@ -45,7 +45,10 @@ group: is/is_not (key = supplied Jamf connection ID, value = supplied group ID);
 ea: is/is_not/like/not_like/matches_regex/does_not_match_regex/unknown (key = supplied attribute name or ID);
 EA like means literal substring, regex means PostgreSQL regex search; both are case-insensitive. Negative EA matches
 exclude missing values.
-site, department, building, os_version: is/is_not/contains/unknown. Department/building values are IDs, not names.
+site, department, building, os_version: is/is_not/contains/unknown.
+Department/building values are IDs, not names, and each Jamf connection numbers its own: key = the supplied Jamf
+connection ID the ID belongs to, or empty when the request names no connection. Keep the key currentScope already has.
+With unknown, key is empty.
 For all other fields key is empty. An unknown comparison has empty value. Use at most 20 conditions total,
 four group levels including root, and ten groups total. Nested groups must not be empty. Root empty means all Macs.
 Use only supplied connection/group/EA references; never invent IDs. Preserve the selected connection if one is selected.
@@ -134,6 +137,15 @@ def read_proposal(raw, context, selected_connection, selected_mode="advanced_sea
             raise ValueError(
                 "The model named a group outside the supplied Jamf scope. "
                 "Select the group manually or rephrase using its observed name."
+            )
+        elif (
+            rule.field in ORG_UNIT_FIELDS
+            and rule.key
+            and (int(rule.key) not in connections or (scope.connection_id is not None and int(rule.key) != scope.connection_id))
+        ):
+            raise ValueError(
+                "The model named a department or building outside the supplied Jamf scope. "
+                "Select it manually or name the Jamf connection it belongs to."
             )
         elif rule.field == "ea" and rule.key not in attributes:
             raise ValueError("The model named an unobserved extension attribute. Collect the attribute or select it manually.")
