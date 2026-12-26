@@ -167,6 +167,77 @@ controls:
     # The backend job's `Migration contract` step (#671), not a check of its own: it holds every
     # migration added since the newest vMAJOR.MINOR.PATCH tag to that tag's models (§1.1).
     check: ci-backend
+  - id: PR-11
+    title: A pull request from a fork that changes a listed path is approved at its head commit by the repository owner
+    severity: block
+    enforcement: ci
+    status: proposed
+    # A review aid for outside contributions (§7): `.github/scripts/check_outside_review.py` reads this
+    # entry and names the listed files such a pull request changes. `status` is `proposed` until the
+    # workflow that runs the script is on `main`.
+    check: outside-review
+    # Whose approving review on the head commit clears the check. The id is the account's, so a login
+    # that changed hands approves nothing.
+    approvers:
+      - { login: PazDak, id: 18309415 }
+    # The files a maintainer reads line by line whoever wrote them: where a small change runs with the
+    # repository's keys, runs on every install, or decides what a later reader is shown. Three kinds of
+    # line, and the test suite holds each to the tree (backend/tests/test_outside_review.py):
+    #   patterns  regular expressions over the path; each matches at least one tracked file
+    #   files     exact paths; each is tracked
+    #   absent    regular expressions for files this repository does not have, where one arriving is
+    #             the event; each matches no tracked file, and moves to `patterns` the day one is added
+    paths:
+      - group: the checks and the repository's settings
+        patterns: ['^\.github/', '^docs/controls\.yml$', '^\.githooks/']
+        absent: ['(^|/)\.gitattributes$', '^\.gitmodules$']
+      - group: instructions agents read, and the project's rules
+        patterns: ['(^|/)(CLAUDE|AGENTS)\.md$', '^(CONTRIBUTING|SECURITY)\.md$', '^LICENSE$']
+        absent: ['^\.(claude|codex|cursor|gemini|agents)/', '(^|/)GEMINI\.md$', '(^|/)\.mcp\.json$']
+      - group: the Mac app, its build, signing and update feed
+        patterns: ['^macos/']
+      - group: images and deployment
+        patterns: ['^ops/', '(^|/)Dockerfile[^/]*$', '^\.dockerignore$', '(^|/)(docker-)?compose[^/]*\.ya?ml$']
+      - group: dependencies and their lockfiles
+        patterns: ['(^|/)package(-lock)?\.json$', '^backend/(pyproject\.toml|uv\.lock|\.python-version)$']
+        absent:
+          - '(^|/)\.npmrc$'
+          - '(^|/)\.yarnrc(\.yml)?$'
+          - '(^|/)(yarn\.lock|pnpm-lock\.yaml)$'
+          - '(^|/)uv\.toml$'
+          - '(^|/)pip\.conf$'
+          - '(^|/)requirements[^/]*\.txt$'
+      - group: the frontend's build configuration
+        files:
+          - frontend/vite.config.ts
+          - frontend/vitest.config.ts
+          - frontend/eslint.config.js
+          - frontend/tsconfig.json
+          - frontend/index.html
+      - group: database migrations
+        patterns: ['^backend/migrations/', '^backend/alembic\.ini$']
+      - group: scripts
+        patterns: ['(^|/)scripts/']
+      - group: the server's sign-in, permissions, secrets and outbound connections
+        # By file name, under the application and its tests alike, so a module added later is listed
+        # the day it is named; then the modules whose names do not say what they guard.
+        patterns: ['^backend/(app|tests)/.*(auth|egress|credential|secret|crypto|token|passkey|permission|security|tls|rekey|mfa)[^/]*$']
+        files:
+          - backend/app/main.py
+          - backend/app/serve.py
+          - backend/app/core/bootstrap.py
+          - backend/app/core/config.py
+          - backend/app/core/database.py
+          - backend/app/core/local_inference.py
+          - backend/app/core/middleware.py
+          - backend/app/core/redact.py
+          - backend/app/core/run_grant.py
+          - backend/app/core/sensitive_text.py
+          - backend/app/core/sharing.py
+          - backend/app/core/tenancy.py
+          - backend/app/core/update_check.py
+          - backend/app/mcp/access.py
+          - backend/app/mcp/policy.py
 
   # ---- 6.4 merge controls ------------------------------------------------------------
   - { id: MG-01, title: Squash is the only permitted merge method, severity: block, enforcement: repo-setting, status: active }

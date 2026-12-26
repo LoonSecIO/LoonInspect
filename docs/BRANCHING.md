@@ -424,6 +424,7 @@ and is never reused.
 | PR-08 | Agent-authored changes are read in full by a human before merge | `review` | manual | proposed |
 | PR-09 | An `inspect-NNNN/` pull request body closes its issue with `Closes #NNNN` | `ci` | block | proposed |
 | PR-10 | No migration since the last release drops or renames a table or column that release reads | `ci` | block | active — the backend job's `Migration contract` step (§1.1, #671) |
+| PR-11 | A pull request from a fork that changes a listed path is approved at its head commit by the repository owner | `ci` | block | proposed — the check is written and tested (§7); it starts when its workflow is on `main` |
 
 PR-08 has no automated form and is deliberately listed anyway. Recording it as a
 control means its absence is a known gap rather than an oversight, and it
@@ -431,6 +432,13 @@ becomes enforceable as a required approval once a second maintainer exists.
 Since 2026-09-07 the pull request template's last checkbox is where the read is
 recorded: an agent session leaves it unticked, and the human who reads the diff
 ticks it before merge.
+
+PR-11 is a review aid for outside contributions, and it is where that read is recorded
+for a pull request from a fork. Such a pull request may change anything. What PR-11 adds
+is that the files a maintainer reads line by line whoever wrote them are named on the
+pull request, and the owner's approval is held against the exact commit that was read.
+The list is the control's `paths` in [`controls.yml`](controls.yml), by group; §7 says
+how it is read.
 
 ### 6.4 Merge controls
 
@@ -630,6 +638,43 @@ cd backend  && uv run --frozen pytest
 ```bash
 .github/scripts/check_migration_contract.py   # the backend job's `Migration contract` step; needs the release tags
 ```
+
+**PR-11** — a pull request from a fork that changes a listed path
+
+```bash
+GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
+```
+
+*Written and tested; not yet running. The workflow that runs it is the maintainer's to
+push, and PR-11 is `proposed` in the register until that workflow is on `main`.*
+
+A review aid for outside contributions: a list of where to look, not a judgement of the
+change. The script reads one pull request and answers in one of four ways.
+
+| The pull request | The check |
+| --- | --- |
+| Its head branch is in this repository | passes, and reads nothing else |
+| From a fork, changing no listed path | passes |
+| From a fork, changing a listed path | fails and names the files, until an account in the register's `approvers` has approved the head commit |
+| From a fork, and its files or reviews could not be read | fails, and says what could not be read |
+
+- **Outside** means the head branch lives in another repository. It is where the branch
+  is, not who pushed last: a maintainer's push to a contributor's branch leaves the pull
+  request outside, and so does the owner's own fork. Dependabot's branches are in this
+  repository and are not read.
+- **The list** is the control's `paths` in `controls.yml`: `patterns` (regular expressions
+  over the path), `files` (exact paths) and `absent` (patterns for files this repository
+  does not have, where one arriving is the event, such as an `.npmrc`). A file moved or
+  deleted counts by the path it left. `backend/tests/test_outside_review.py` holds every
+  line to the tree, so a rename that would leave a line listing nothing fails the pull
+  request that makes it.
+- **The approval** is an approving review by an account the register names, by login and
+  by account id. GitHub records the commit a review was given on, and the check compares
+  that commit with the head, so an approval never carries over to a later push. After
+  approving, the maintainer runs the check again; its message gives the command.
+- **What it is not.** It does not read the diff, and a listed path is not a finding. It
+  marks where a small change runs with the repository's keys, runs on every install, or
+  decides what a later reader is shown. Everything else is still read in review.
 
 **SP-01** — findings document exists for the branch
 
@@ -934,3 +979,4 @@ Appended 2026-09-05, immediately before the flip to public:
 | v1.21 | 2026-11-15 | §1.1: v1.1.0 is cut from `main` before v2.0.0, so it is the first release whose image reads the schema's release record and the first with published images: "from v2.0.0 on" reads "from v1.1.0 on", and the flag gate runs at v1.1.0 on the verdicts #652 ruled. |
 | v1.22 | 2026-11-16 | §1.1: a release is cut from a draft. The repository's releases are immutable, so the Mac app's files go onto a draft that `macOS release` makes from `main`, and publishing the draft creates the tag; and a release commit that changed nothing an image is built from needs `Publish images` run from `main` first. Both found by `v1.1.0-rc.1`. |
 | v1.23 | 2026-12-12 | §1.1: a release may ship without the requirement re-read (#809) by a maintainer's ruling that its notes record; CI passes the entries it ships unread with a warning each. First used by v1.6.1. |
+| v1.24 | 2026-12-26 | PR-11 (§6.3, §7) and its `controls.yml` entry: a review aid for pull requests from a fork. The listed paths such a pull request changes are named on it, and the owner approves the commit that was read. `proposed`: written and tested, and running once its workflow is on `main`. |
