@@ -5,6 +5,8 @@ export const REVIEW_DRAFT_PREFIX = "looninspect.patch-review.";
 // A tab that refuses browser storage still keeps notes through client-side navigation.
 const memory = new Map<string, ReviewDraft | null>();
 const pending = new Set<string>();
+// While a sign-out waits for its answer. sessionStorage outlives a reload; memory does not.
+let memoryOnly = false;
 let warningSuspensions = 0;
 const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
 function syncWarning() {
@@ -25,6 +27,7 @@ export function readReviewDraft(key: string): ReviewDraft | null {
 
 export function rememberReviewDraft(key: string, draft: ReviewDraft): boolean {
   watchReviewDraft(key);
+  if (memoryOnly) { memory.set(key, draft); return false; }
   try { sessionStorage.setItem(key, JSON.stringify(draft)); memory.delete(key); return true; }
   catch { memory.set(key, draft); return false; }
 }
@@ -37,8 +40,11 @@ export function forgetReviewDraft(key: string): boolean {
 
 /** An explicit sign-out leaves no account's notes in this tab and disarms their unload and
  *  organization-switch prompts for whoever signs in next. A 401 does not call this, so a
- *  user whose session expired gets their draft back after signing in again. */
-export function clearReviewDrafts(): void {
+ *  user whose session expired gets their draft back after signing in again. `waiting` is the call
+ *  before the sign-out's answer: until the next call, what is typed stays out of sessionStorage,
+ *  because a form still open writes the whole note back at each key. */
+export function clearReviewDrafts(waiting = false): void {
+  memoryOnly = waiting;
   pending.clear(); memory.clear(); syncWarning();
   let keys: string[];
   try { keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i) ?? "").filter(key => key.startsWith(REVIEW_DRAFT_PREFIX)); }

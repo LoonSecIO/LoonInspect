@@ -59,6 +59,7 @@ from app.core.vuln import loaded_corpus
 from app.core.vuln_answer import stored_corpus
 from app.core.vuln_library import read_tenant_tier
 from app.core.wire import ENVELOPE, envelope, instance_label
+from app.core.wire_vocabulary import DEVICE_ID_KEYS
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
@@ -68,7 +69,9 @@ from app.mdm.factory import (
     interpret_computer,
     log_unanswered_sections,
     read_computer,
+    refused_read_sentences,
     sections_to_read,
+    sweep_failure,
     webhook_failure,
 )
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
@@ -204,9 +207,12 @@ class ConnectionSyncResult:
     # and for connection-level runs that aggregate several).
     collection_id: int | None = None
     # A failure that will recur identically on every tick until a person edits the
-    # connection — a stored credential that is not a credential (#393). The run row still
-    # records it every time; `finish` gives the outbox at most one run.failed a day for it.
+    # connection — a stored credential that is not a credential (#393), or a base URL no
+    # save would accept now. The run row still records it every time; `finish` gives the
+    # outbox at most one run.failed a day for it.
     standing: bool = False
+    # The sentences other runs on the connection give that same failure, so the day's one alarm covers them all.
+    also_said_as: tuple[str, ...] = ()
 
 
 def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
@@ -232,6 +238,7 @@ def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
         "observations": dict(result.observations),
         "error": result.error,
         "standing": result.standing,
+        "also_said_as": result.also_said_as,
     }
 
 
@@ -319,10 +326,12 @@ async def sweep_jamf_connection(
         # generic handler, for three reasons: the sentence is the whole diagnosis so
         # there is no traceback worth logging, nothing was fetched so there is no
         # accounting to report, and it will happen again on the next tick and every tick
-        # after — which is what `standing` tells `finish` about the outbox.
+        # after — which is what `standing` tells `finish` about the outbox. A base URL no
+        # save would accept now (`BaseUrlRefused`) is refused here too.
         await db.rollback()
         logger.warning(
-            "jamf sweep refused: the stored credential is not a credential",
+            "jamf sweep refused: %s",
+            exc,
             extra={"connection_id": connection_id, "collection_id": collection_id, "trigger": trigger},
         )
         await db.refresh(connection)
@@ -373,9 +382,12 @@ async def sweep_jamf_connection(
         return ConnectionSyncResult(
             connection_id=connection_id,
             ok=False,
-            error=error_text(exc),
+            # A refused inventory read names the privilege and where to add it (#1378); anything else keeps its words.
+            error=sweep_failure(exc) or error_text(exc),
             collection_id=collection_id,
             observations={"requests": client.request_count} if client else {},
+            standing=bool(refused_read_sentences(exc)),
+            also_said_as=refused_read_sentences(exc),
         )
 
     logger.info(
@@ -459,7 +471,8 @@ async def run_jamf_catalog(
         # the pydantic report back into `runs.error` on every catalog tick (#393).
         await db.rollback()
         logger.warning(
-            "jamf catalog refresh refused: the stored credential is not a credential",
+            "jamf catalog refresh refused: %s",
+            exc,
             extra={"connection_id": connection_id, "collection_id": collection_id, "trigger": trigger},
         )
         return ConnectionSyncResult(
@@ -866,7 +879,9 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
         nonlocal run_id
         run_id = candidate.id
 
-    async def close(*, ok: bool, error: str | None = None, standing: bool = False, alarm: bool = True) -> None:
+    async def close(
+        *, ok: bool, error: str | None = None, standing: bool = False, also_said_as: tuple[str, ...] = (), alarm: bool = True
+    ) -> None:
         if run_id is None:
             return
         try:
@@ -882,6 +897,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                     ok=ok,
                     error=error,
                     standing=standing,
+                    also_said_as=also_said_as,
                     alarm=alarm,
                     device_count=1 if ok else 0,
                     devices_processed=1 if ok else 0,
@@ -973,7 +989,14 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
             error = (
                 None if committed else str(exc) if isinstance(exc, IngestBusy) else webhook_failure(exc, jamf_id=event.jamf_id)
             )
-            await close(ok=committed, error=error, alarm=not isinstance(exc, IngestBusy))
+            refused = refused_read_sentences(exc)
+            await close(
+                ok=committed,
+                error=error,
+                standing=bool(refused),
+                also_said_as=refused,
+                alarm=not isinstance(exc, IngestBusy),
+            )
             if committed:
                 logger.warning("Inventory was saved; closing bookkeeping failed. Check this run's log.", exc_info=True)
                 return result
@@ -1080,7 +1103,8 @@ def _device_meta(existing: Device) -> dict[str, object]:
         # Jamf's own primary key, and the half of a deep link that cannot be
         # reconstructed. Emitted as the stored string, not coerced to an int: Splunk
         # searches both identically, and a sibling MDM's id need not be numeric.
-        "jamfProID": existing.external_id,
+        # An Addigy Mac's goes under a key of its own (`DEVICE_ID_KEYS`), and this one is then absent.
+        DEVICE_ID_KEYS[existing.mdm_provider]: existing.external_id,
         # The cross-tool identity. Every other sourcetype in a customer's Splunk — EDR,
         # DHCP, VPN, identity — keys on the hostname and none of them know a serial.
         "hostName": existing.hostname or None,
@@ -1137,6 +1161,8 @@ async def process_sync(
     Asked for and not answered is not read either (#1265): when Jamf answers a read
     that asked for applications without the list, null or no key, `device.apps` is None
     and the observation leaves the section out, as for a section outside the aperture.
+    The same for extension attributes when any one of the lists Jamf answers them in is
+    missing (#1320): `device.extension_attributes` is None and every row stands.
     """
     for app in device.apps or ():
         apply_hashes(app)
@@ -1351,7 +1377,12 @@ async def process_sync(
     # The envelope rides on each payload and is lifted off again at delivery
     # (app.core.wire) — `_build_body` can reach neither the run nor the connection, so
     # this is the only moment `source` and the occurrence time are both in hand.
-    hints = envelope(occurred_at=occurred_at, host=existing.hostname, source=instance_label(connection.base_url))
+    hints = envelope(
+        occurred_at=occurred_at,
+        host=existing.hostname,
+        source=instance_label(connection.base_url),
+        vendor=connection.provider,
+    )
 
     # The snapshot, first and unconditionally (#241). Enqueued in the same transaction as
     # the ledger write above and the row updates, before the delta's early return below,

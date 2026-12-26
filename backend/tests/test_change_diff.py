@@ -187,7 +187,7 @@ async def _derive_definition(monkeypatch, section: str, before: dict, after: dic
     monkeypatch.setattr(derive, "enqueue_events", enqueue)
     rows = await derive.derive_and_record(
         db,
-        connection=SimpleNamespace(id=1, base_url="https://example.test"),
+        connection=SimpleNamespace(id=1, provider="jamf", base_url="https://example.test"),
         observation=observation,
         result=RecordResult("changed", "current-head", uuid.uuid4(), (section,), uuid.uuid4()),
         trigger="sweep",

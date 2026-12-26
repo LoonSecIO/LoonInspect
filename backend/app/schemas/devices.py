@@ -138,6 +138,8 @@ class DeviceOut(BaseModel):
     # The first clean census that did not name this Mac (#183). Null means Jamf returned it;
     # non-null starts the seven-day tail, after which it leaves the fleet and this list.
     departed_at: datetime | None = None
+    # When this Mac's connection was retired, which takes it out of the fleet from that instant. Null for a live one.
+    connection_retired_at: datetime | None = None
 
 
 class DeviceDetailOut(DeviceOut):

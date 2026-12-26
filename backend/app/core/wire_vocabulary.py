@@ -330,6 +330,23 @@ def ordered_event_keys(body: Mapping[str, object]) -> dict[str, object]:
     return ordered
 
 
+# The `deviceMeta` key that holds the device's own ID in its MDM, by vendor. Slot 2 of #189's block for Jamf; Addigy's
+# (Kyle, 2026-12-24) is the thirteenth and last, and an event carries one of the two, never both.
+DEVICE_ID_KEYS: dict[str, str] = {"jamf": "jamfProID", "addigy": "addigyAgentID"}
+
+
+def device_id_of(meta: Mapping[str, object]) -> object | None:
+    """The device's ID in its MDM, whichever key this `deviceMeta` block carries it under."""
+    return next((meta[key] for key in DEVICE_ID_KEYS.values() if meta.get(key)), None)
+
+
+def object_id_keys(vendor: str, object_id: str) -> dict[str, object]:
+    """`deviceMeta`'s ID for an object that is not a device: a group or an attribute definition. Jamf's have always been
+    `jamfProID`. Addigy's ruled key names an agent, which a policy is not, so an Addigy object is named by `subjectKind`
+    and `subjectLabel` and carries no ID until one is ruled (docs/addigy-preview.md)."""
+    return {DEVICE_ID_KEYS["jamf"]: object_id} if vendor == "jamf" else {}
+
+
 def sourcetype(wrapper: str, *, vendor: str = "jamf", platform: str = "mac", leaf: str | None = None) -> str:
     """`loon:<vendor>:<platform>:<entity>`, with an optional trailing compound leaf.
 

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from pydantic.alias_generators import to_camel
 
 from app.schemas.payload import MdmProvider
@@ -24,8 +24,27 @@ class JamfCredentials(_CredentialsBase):
     FINGERPRINT_FIELD: ClassVar[str] = "client_secret"
 
 
+class AddigyCredentials(_CredentialsBase):
+    """One Addigy organization and the API token that reads it (#1228).
+
+    The organization is typed beside the token rather than taken from it: a token from another organization is then a
+    refusal that names both, never a second fleet read into this connection. Both travel in a request's address or
+    header, so a pasted line break or space is trimmed or refused here, where the refusal cannot quote the value.
+    """
+
+    organization_id: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9-]{1,64}$")] = Field(
+        description="Organization ID"
+    )
+    api_token: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[\x21-\x7e]{1,512}$")] = Field(
+        description="API token", json_schema_extra={"secret": True}
+    )
+
+    FINGERPRINT_FIELD: ClassVar[str] = "api_token"
+
+
 CREDENTIAL_SCHEMAS: dict[MdmProvider, type[_CredentialsBase]] = {
     MdmProvider.jamf: JamfCredentials,
+    MdmProvider.addigy: AddigyCredentials,
 }
 
 
@@ -35,6 +54,7 @@ CREDENTIAL_SCHEMAS: dict[MdmProvider, type[_CredentialsBase]] = {
 # docs/diagnosability.md rule 3).
 CREDENTIAL_NOUN: dict[MdmProvider, str] = {
     MdmProvider.jamf: "Jamf API client",
+    MdmProvider.addigy: "Addigy API token",
 }
 
 

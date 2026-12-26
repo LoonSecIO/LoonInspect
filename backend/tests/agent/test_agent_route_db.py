@@ -26,10 +26,10 @@ from sqlalchemy import delete, select, update
 from app.agent import run
 from app.agent import runs as agent_runs
 from app.ai import adapters
-from app.ai.providers import Provider
+from app.ai.providers import Provider, effective_reach
 from app.api import agent as routes
 from app.core import run_grant
-from app.core.ai_configs import save_config
+from app.core.ai_configs import keep_window, save_config
 from app.core.database import session_for_tenant
 from app.core.feature_flags import AGENT_FLAG, AI_FEATURES_FLAG
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -843,6 +843,98 @@ async def test_the_switch_turned_off_ends_a_run_in_progress_at_its_next_model_ca
     assert (over["target_id"], over["outcome"], over["metadata"]) == (run_id, "agent_off", {"model_calls": 1, "tool_calls": 1})
     assert len(await _all(ShareLog)) == 1, "the call that was not sent is in no share log"
     assert [(work.outcome, work.reason) for work in await _all(AIUsageWork)] == [("skipped", "agent_off")]
+
+
+CARD_ROUTE = "/api/system/ai/configs/openai_compatible"
+OLD_KEY = "the-old-card's-fake-key"
+
+
+async def _save(admin: httpx.AsyncClient, base_url: str = CARD, **more: Any) -> None:
+    """The card as an administrator saves it on Settings > AI."""
+    saved = await admin.put(CARD_ROUTE, json={"baseUrl": base_url, "model": MODEL, **more})
+    assert saved.status_code == 200, saved.text
+
+
+async def _remove(admin: httpx.AsyncClient) -> None:
+    removed = await admin.delete(CARD_ROUTE)
+    assert removed.status_code == 204, removed.text
+
+
+CARD_CHANGES = {
+    "removed": _remove,
+    "another key": lambda admin: _save(admin, apiKey="another-fake-key"),
+    "its key removed": lambda admin: _save(admin, clearKey=True),
+    "another address": lambda admin: _save(admin, "http://127.0.0.1:10/v1", apiKey="another-fake-key"),
+    "saved again as it was": _save,
+}
+
+
+@pytest.mark.parametrize("change", CARD_CHANGES)
+async def test_a_card_saved_or_removed_while_a_run_uses_it_ends_the_run_at_the_next_call(ready, monkeypatch, change) -> None:
+    """A saved card is an administrator's permission to dial it. The run reads the card's stamp
+    before each model call, so the server the card no longer names is sent nothing more."""
+    server = _stands_in(monkeypatch, Server(asks(("list_connections", {})), says(answer(PROVIDER)), hold=True))
+    async with signed_in(ready.asker) as asker, signed_in(ready.admin) as admin:
+        await _save(admin, apiKey=OLD_KEY)
+        run_id = (await _ask(asker)).json()["id"]
+        await asyncio.wait_for(server.reached.wait(), 5)  # the first model call is with the model
+        await CARD_CHANGES[change](admin)
+        server.go.set()  # the reply comes back and its tool call runs; the next model call is the one not sent
+        done = await _ended(asker, run_id)
+    assert len(server.bodies) == 1 and len(await _all(ShareLog)) == 1, "nothing was sent, and nothing logged as sent"
+    assert (done["outcome"], done["outcomeLabel"]) == ("card_changed", "Stopped: the model card was changed or removed")
+    assert done["detail"] == routes.CARD_CHANGED and "127.0.0.1" not in done["detail"] and done["answer"] is None
+    assert [(call["call"], call["tool"], call["ok"]) for call in done["trail"]] == [(1, "list_connections", True)]
+    (over,) = _records("agent.run.ended", ready.asker_id)
+    assert (over["outcome"], over["metadata"]) == ("card_changed", {"model_calls": 1, "tool_calls": 1})
+    assert [(work.outcome, work.reason) for work in await _all(AIUsageWork)] == [("skipped", "card_changed")]
+
+
+async def test_a_window_measured_while_a_run_uses_the_card_does_not_end_the_run(ready, monkeypatch) -> None:
+    """A measurement is written on the card and is no save: no administrator changed what they stand behind."""
+    server = _stands_in(monkeypatch, Server(asks(("list_connections", {})), says(answer(PROVIDER)), hold=True))
+    async with signed_in(ready.asker) as asker:
+        run_id = (await _ask(asker)).json()["id"]
+        await asyncio.wait_for(server.reached.wait(), 5)
+        card = {"base_url": CARD, "model": MODEL, "host_reach": effective_reach(Provider.openai_compatible, None).value}
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            assert await keep_window(db, Provider.openai_compatible, **card, window={**card, "tokens": 32_768})
+        server.go.set()
+        done = await _ended(asker, run_id)
+    assert done["outcome"] == "answered" and len(server.bodies) == 2
+
+
+@pytest.mark.parametrize("removed", [True, False], ids=["removed", "left as it is"])
+async def test_a_card_that_prefers_a_loaded_model_is_asked_nothing_once_it_is_removed(ready, monkeypatch, removed) -> None:
+    """Which model is loaded is asked of the card's server with its key, before any model call."""
+    judged, go, real, arrived = asyncio.Event(), asyncio.Event(), routes.judged_endpoint, []
+
+    async def judge(*given, **named):
+        found = await real(*given, **named)
+        judged.set()
+        await go.wait()
+        return found
+
+    def ollama(request: httpx.Request) -> httpx.Response:
+        arrived.append(request.url.path)
+        loaded = {"/api/ps": {"models": [{"name": MODEL}]}, "/api/show": {"capabilities": ["completion"]}}
+        return httpx.Response(200, json=loaded.get(request.url.path) or says(answer()))
+
+    async with signed_in(ready.asker) as asker, signed_in(ready.admin) as admin:
+        await _save(admin, apiKey=OLD_KEY, ollamaPolicy={"preferences": [MODEL], "fallback": MODEL})
+        monkeypatch.setattr(routes, "judged_endpoint", judge)
+        monkeypatch.setattr(routes, "transport_override", httpx.MockTransport(ollama))
+        run_id = (await _ask(asker)).json()["id"]
+        await asyncio.wait_for(judged.wait(), 5)
+        if removed:
+            await _remove(admin)
+        go.set()
+        done = await _ended(asker, run_id)
+    ended = (done["outcome"], done["detail"], done["counts"]["modelCalls"])
+    if removed:
+        assert arrived == [] and await _all(ShareLog) == [] and ended == ("card_changed", routes.CARD_CHANGED, 0)
+    else:
+        assert arrived == ["/api/ps", "/api/show", "/v1/chat/completions"] and ended == ("no_answer", None, 1)
 
 
 async def test_a_run_whose_ending_could_not_be_written_is_recorded_once_when_its_row_is_settled(

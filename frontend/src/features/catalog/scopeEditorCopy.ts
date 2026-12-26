@@ -3,9 +3,9 @@
 // Text the server writes (a proposal's detail and warnings, a refusal's detail, connection and group names) is
 // shown as it arrives.
 const english = {
-  matching: (n: number) => n === 1 ? "1 current Jamf Mac matches the applied filter." : `${n.toLocaleString("en")} current Jamf Macs match the applied filter.`,
+  matching: (n: number) => n === 1 ? "1 current Mac matches the applied filter." : `${n.toLocaleString("en")} current Macs match the applied filter.`,
   choose: "Choose which devices contribute installed applications and patch plans.",
-  connection: "Jamf connection", allConnections: "All connections",
+  connection: "Connection", allConnections: "All connections",
   mode: "Search mode", modes: { advanced_search: "Advanced search", smart_group: "Smart group style" },
   modeNote: {
     advanced_search: "Advanced search includes managed and unmanaged devices unless you add a Managed condition.",
@@ -37,7 +37,7 @@ const english = {
   group: (id: string) => id ? `Group ${id}` : "Root group", operator: (group: string) => `${group} operator`,
   inside: { all: "All inside this bracket", any: "Any inside this bracket" },
   empty: {
-    advanced_search: "All current Jamf Macs in this connection. Add a condition to narrow the scope.",
+    advanced_search: "All current Macs in this connection. Add a condition to narrow the scope.",
     smart_group: "All current managed Jamf Macs in this connection. Add a condition to narrow the scope.",
     nested: "Add a condition or remove this empty group.",
   },
@@ -59,9 +59,9 @@ const english = {
 };
 
 const german: typeof english = {
-  matching: (n) => n === 1 ? "1 aktueller Jamf-Mac entspricht dem angewendeten Filter." : `${n.toLocaleString("de")} aktuelle Jamf-Macs entsprechen dem angewendeten Filter.`,
+  matching: (n) => n === 1 ? "1 aktueller Mac entspricht dem angewendeten Filter." : `${n.toLocaleString("de")} aktuelle Macs entsprechen dem angewendeten Filter.`,
   choose: "Wählen Sie, welche Geräte installierte Anwendungen und Patch-Pläne beisteuern.",
-  connection: "Jamf-Verbindung", allConnections: "Alle Verbindungen",
+  connection: "Verbindung", allConnections: "Alle Verbindungen",
   mode: "Suchmodus", modes: { advanced_search: "Erweiterte Suche", smart_group: "Im Stil smarter Gruppen" },
   modeNote: {
     advanced_search: "Die erweiterte Suche schließt verwaltete und nicht verwaltete Geräte ein, solange Sie keine Bedingung „Verwaltet“ hinzufügen.",
@@ -93,7 +93,7 @@ const german: typeof english = {
   group: (id) => id ? `Gruppe ${id}` : "Hauptgruppe", operator: (group) => `${group} – Verknüpfung`,
   inside: { all: "Alle in dieser Klammer", any: "Mindestens eine in dieser Klammer" },
   empty: {
-    advanced_search: "Alle aktuellen Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.",
+    advanced_search: "Alle aktuellen Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.",
     smart_group: "Alle aktuellen verwalteten Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.",
     nested: "Fügen Sie eine Bedingung hinzu oder entfernen Sie diese leere Gruppe.",
   },

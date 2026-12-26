@@ -63,6 +63,7 @@ pytestmark = [
 ]
 
 from app.core.runs import TRIGGER_SWEEP  # noqa: E402
+from tests.connection_rows import remove_connections  # noqa: E402
 from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
 
 ADMIN = ("e2e-devices-admin@build.example.com", "e2e-devices-admin-password")
@@ -104,7 +105,7 @@ async def connection(db):
     the tenancy sweep's connection listing down with them, so the row — and the devices,
     sync state, and spans that hang off it — is deleted on the way out.
     """
-    from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
+    from app.models.schema import MdmConnection
 
     row = MdmConnection(
         name=f"e2e jamf {uuidlib.uuid4().hex[:8]}",
@@ -119,16 +120,8 @@ async def connection(db):
     try:
         yield row
     finally:
-        # Plain DELETEs rather than ORM cascades: cascading through `Device.apps` would
-        # lazy-load the collection, which under asyncio is MissingGreenlet, not a query.
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        # Spans and apertures cascade in the database.
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await remove_connections(db, connection_id)
         await db.commit()
 
 

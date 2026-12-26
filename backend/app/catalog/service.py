@@ -54,7 +54,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, delete, null, or_, select, update
+from sqlalchemy import and_, case, delete, null, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -65,6 +65,7 @@ from app.core.content_keys import app_full_key
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.vuln_answer import VULN_ANSWER_COLUMNS
 from app.core.vuln_library import loaded_epoch_signature, read_tenant_tier
+from app.core.vuln_names import answering_key
 from app.mdm.patch.matching import CATALOG_PROBE_INTERVAL, Catalog, TitleMatch, load_catalog, match_app, summarize
 from app.mdm.patch.requirements import Facts, jamf_platform_name
 from app.models.schema import (
@@ -92,10 +93,11 @@ CATALOG_INSERT_BATCH = 1000
 
 
 def catalog_signature(catalog: Catalog) -> str:
-    """The match shape and catalog revision; v2 re-matches existing rows for per-title targets (#526)."""
+    """The match shape and catalog revision. v2 re-matched existing rows for per-title targets (#526);
+    v3 re-judges them so a build held under another name gets its answer (`app.core.vuln_names`)."""
     count, newest = (*catalog.signature, None, None)[:2]
     stamp = newest.isoformat() if isinstance(newest, datetime) else ""
-    return f"titles-v2:{count or 0}:{stamp}"
+    return f"titles-v3:{count or 0}:{stamp}"
 
 
 def _released_at(matches: Sequence[TitleMatch]) -> datetime | None:
@@ -159,7 +161,8 @@ async def judge_vuln(
     (ruling R-D): a build with a row is `covered` with that row's aggregates — clean when its
     ids are empty — and a build without one is left NULL, which reads `unknown_app`. The
     coverage metadata in `vuln_library_titles` is not consulted and must never become an
-    input here.
+    input here. The key is the build's own, or, where that has no row, the one Jamf lists the
+    same bundle ID and version under (`app.core.vuln_names`): a renamed copy is the same build.
 
     The outer join is what makes it one statement rather than two: the same pass that writes
     an answer onto the rows the epoch assessed clears it off the rows it did not.
@@ -222,6 +225,14 @@ async def judge_vuln(
         # the first is — a target the new epoch dropped must stop reading `covered` — and in
         # THIS statement so the two answers on a row can never come from two epochs.
         target = aliased(row_type)
+        by_build = and_(AppCatalogEntry.platform == "macos", AppCatalogEntry.short_version.is_(None))
+
+        def answering(key, version):
+            build = {"bundle_id": AppCatalogEntry.bundle_id, "version": version, "by_build": by_build}
+            return answering_key(row_type, matching, key_full=key, **build)
+
+        installed_key = answering(AppCatalogEntry.key_full, AppCatalogEntry.version)
+        target_key = answering(AppCatalogEntry.vuln_target_key, AppCatalogEntry.latest_version)
         # `vuln_target_version` is the record of WHICH release this pass looked up, so it may
         # only be written where a lookup happened — hence the `case` rather than the column.
         # The two clocks make the difference a real state and not a theoretical one: the key
@@ -251,10 +262,14 @@ async def judge_vuln(
                 target.truncated.label("target_truncated"),
             )
             .select_from(AppCatalogEntry)
-            .outerjoin(row_type, matching(row_type, AppCatalogEntry.key_full))
-            .outerjoin(target, matching(target, AppCatalogEntry.vuln_target_key))
+            .outerjoin(installed_key, true())
+            .outerjoin(row_type, matching(row_type, installed_key.c.key_full))
+            .outerjoin(target_key, true())
+            .outerjoin(target, matching(target, target_key.c.key_full))
             .where(scope)
-            .subquery()
+            # Worked out once and then joined to the rows it updates, whatever the planner expects.
+            .cte("judged_builds")
+            .prefix_with("MATERIALIZED")
         )
         stmt = (
             update(AppCatalogEntry)
@@ -288,6 +303,7 @@ async def judge_vuln(
             .values(**dict.fromkeys([name for name in VULN_ANSWER_COLUMNS if name.startswith("vuln_target_")], None))
         )
     else:
+        title_key = answering(match.vuln_target_key, match.latest_version)
         target_rows = (
             select(
                 match.id.label("id"),
@@ -299,9 +315,11 @@ async def judge_vuln(
             )
             .select_from(match)
             .join(AppCatalogEntry, AppCatalogEntry.id == match.app_catalog_id)
-            .outerjoin(row_type, matching(row_type, match.vuln_target_key))
+            .outerjoin(title_key, true())
+            .outerjoin(row_type, matching(row_type, title_key.c.key_full))
             .where(scope)
-            .subquery()
+            .cte("judged_targets")
+            .prefix_with("MATERIALIZED")
         )
         titles = (
             update(match)
@@ -480,9 +498,10 @@ async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
     answer = answer_columns(AppCatalogEntry)
     # A new Jamf release can change the target build's vulnerability answer within the
     # same corpus epoch. Copy both answers together whenever the Jamf columns differ.
-    jamf_changed = or_(
-        *(getattr(app, name).is_distinct_from(value) for name, value in answer.items() if name not in VULN_ANSWER_COLUMNS)
-    )
+    # The vulnerability answer is compared whole, not by its epoch: a name Jamf adds, drops or
+    # changes can move a renamed build's findings within one epoch (`app.core.vuln_names`).
+    differs = {name: getattr(app, name).is_distinct_from(value) for name, value in answer.items()}
+    jamf_changed = or_(*(changed for name, changed in differs.items() if name not in VULN_ANSWER_COLUMNS))
     stale = (
         select(
             app.id,
@@ -494,7 +513,7 @@ async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
         .join(
             AppCatalogEntry, and_(AppCatalogEntry.platform == Device.platform, AppCatalogEntry.version_hash == app.version_hash)
         )
-        .where(jamf_changed | app.vuln_signature.is_distinct_from(AppCatalogEntry.vuln_signature))
+        .where(or_(*differs.values()))
         # A device writer can already own an app row while waiting for the catalog row
         # this refresh judged. Leave that copy eligible for the next pass.
         .with_for_update(of=app, skip_locked=True)
@@ -513,8 +532,8 @@ async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime 
     """`process_sync`'s hook, after the device's app rows are flushed: every app the device
     reports is seen now (first_seen_at on creation; last_seen_at moved when older than the
     granularity), rows the current catalog has not judged are judged, and app rows that are new,
-    whose row's answer moved, or whose stored corpus epoch is not the one their catalog row
-    now carries get their copy. Returns the rows judged."""
+    whose row's answer moved, or whose stored vulnerability answer is not the one their
+    catalog row now carries get their copy. Returns the rows judged."""
     if settings.vuln_tenant_selection:
         from app.core.vuln_selection import prepare_assessment
 
@@ -591,12 +610,13 @@ async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime 
         if entry is None:
             continue
         # A copy costs an UPDATE per app row; only when the row is new (no answer yet), when
-        # the catalog row it points at was just judged, or when this row's stored epoch is
+        # the catalog row it points at was just judged, or when this row's stored answer is
         # not the one its catalog row now carries. That last clause is the build ANOTHER
         # Mac's sweep judged: nothing this device did put it in `moved`, and without it this
         # device would keep reading `unknown_app` for an assessed build until the hourly
         # pass. Refreshes after a catalog sync update the copies in bulk (refresh_tenant).
-        if row.last_patch_check_at is None or row.version_hash in moved or row.vuln_signature != entry.vuln_signature:
+        behind = any(getattr(row, name) != getattr(entry, name) for name in VULN_ANSWER_COLUMNS)
+        if row.last_patch_check_at is None or row.version_hash in moved or behind:
             copy_answer(entry, row, now=now)
     return judged
 

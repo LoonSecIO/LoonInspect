@@ -6,6 +6,10 @@ B with a Mac 1 of its own: the same Jamf id, another device. Every value is synt
 runs one step and compares what it wrote or moved, and what the caller got back, with
 `fixtures/jamf_baseline/<name>.jsonl`, one record per line, failing with the paths that differ.
 Rewrite the files on purpose only: UPDATE_JAMF_BASELINE=1 uv run pytest tests/test_jamf_baseline_db.py
+
+Those Macs carry no extension attributes. The `extension_attributes_*` files are the case that does (#1320): Macs with
+attributes in three of Jamf's six lists, read in full, read short of a list, and read in full again. A Mac's attribute
+rows ride its `device` record only when it has any, so the files recorded before that case read as they did.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ CHANGE = "subject_id span_id previous_span_id observed_at trigger section entry_
 DEVICE = "mdm_provider platform external_id serial_number hostname last_check_in last_inventory_at managed supervised"
 DEVICE += " os_version os_build model_identifier cpu_arch site building_id department_id"
 APP, HISTORY = "name bundle_id version short_version app_hash version_hash", "span_id observed_at collected_at assessment"
+ATTRIBUTE = "definition_id name values source enabled"
 
 
 def _mac(server: str, jamf_id: str, day: int, *apps: str) -> dict:
@@ -68,6 +73,31 @@ def _mac(server: str, jamf_id: str, day: int, *apps: str) -> dict:
         for n, v in (app.split() for app in apps)
     ]
     return mac
+
+
+def _attributes(mac: dict, **lists: dict[str, str]) -> dict:
+    """`mac` with extension attributes. Each keyword is one of Jamf's six lists, `extensionAttributes` for the top-level
+    one and its display section for another, and maps "101 Asset Tier" to that attribute's one value."""
+    for place, attributes in lists.items():
+        (mac if place == "extensionAttributes" else mac[place])["extensionAttributes"] = [
+            {"definitionId": key.split()[0], "name": key.split(None, 1)[1], "description": "", "enabled": True}
+            | {"multiValue": False, "values": [value], "dataType": "STRING", "options": [], "inputType": "TEXT"}
+            for key, value in attributes.items()
+        ]
+    return mac
+
+
+def _attributed(day: int, sensor: str = "7.1") -> list[dict]:
+    """Server A's two Macs on 2025-06-`day` with extension attributes in three lists: A:1 has two in the top-level list,
+    its sensor version under general and a cost center under purchasing; A:2 one in the top-level list and a cost center."""
+    one = _attributes(
+        _mac("A", "1", day, "Editor 1.0"),
+        extensionAttributes={"101 Asset Tier": "gold", "102 Disk Health": "ok"},
+        general={"201 Sensor Version": sensor},
+        purchasing={"301 Cost Center": "CC-1"},
+    )
+    two = _mac("A", "2", day, "Editor 1.0")
+    return [one, _attributes(two, extensionAttributes={"101 Asset Tier": "silver"}, purchasing={"301 Cost Center": "CC-2"})]
 
 
 class _Server(FakeJamf):
@@ -90,8 +120,9 @@ def normalise(value, names: dict[str, str], since: datetime, key: str | None = N
     first write) to now as ISO text or epoch seconds, becomes `<now>`, that window's date (`shortDate`) `<today>`
     (device time, all in 2025 here, lies outside the window: a value moving between the clocks fails);
     `removedApps` is sorted, listed today in whatever order Postgres returns the Mac's app rows (no ORDER BY); and
-    an `error` naming an HTTP status and then a URL, which today is httpx's own text stored raw ("Client error
-    '403 Forbidden' for url '…'"), becomes `<HTTP 403 for the URL less its query>`: httpx may reword it."""
+    an `error` naming an HTTP status and then a URL, httpx's own text where a run still stores it raw ("Server error
+    '500 Internal Server Error' for url '…'"), becomes `<HTTP 500 for the URL less its query>`: httpx may reword it.
+    No recorded file holds one since a read Jamf refused began to name its privilege instead (#1378)."""
     if key == "connectionID":
         return names.get(f"connection {value}", value)
     if key == "error" and isinstance(value, str) and (said := HTTP_ERROR.search(value)):
@@ -169,6 +200,10 @@ class Baseline:
         point = s.DeviceHistoryPoint
         points = await self._rows(point, point.device_id.in_(named), order=point.collected_at)
         held = {key: [_cols(app, APP) for app in apps if app.device_id == key] for key in named}
+        attribute = s.DeviceExtensionAttribute
+        attributes = await self._rows(attribute, attribute.device_id.in_(named), order=attribute.definition_id)
+        reported = {key: [_cols(row, ATTRIBUTE) for row in attributes if row.device_id == key] for key in named}
+        reported = {key: {"extension_attributes": rows} for key, rows in reported.items() if rows}
         self.names = {f"connection {key}": value for key, value in label.items()}
         for number, run in enumerate(runs, 1):
             self.names[str(run.id)], server = f"job{number}", label[run.mdm_connection_id]
@@ -184,7 +219,9 @@ class Baseline:
             "change": {row.id: _cols(row, CHANGE, connection=label[row.mdm_connection_id]) for row in changes},
             "history": {row.id: _cols(row, HISTORY, device=named[row.device_id]) for row in points},
             "span": {row.id: _cols(row, SPAN, connection=label[row.mdm_connection_id]) for row in spans},
-            "device": {row.id: _cols(row, DEVICE, device=named[row.id], apps=held[row.id]) for row in devices},
+            "device": {
+                row.id: _cols(row, DEVICE, device=named[row.id], apps=held[row.id]) | reported.get(row.id, {}) for row in devices
+            },
         }
 
     async def record(self, name: str, step) -> None:
@@ -216,6 +253,7 @@ async def baseline(db, monkeypatch):
     async def purge() -> None:
         devices = select(s.Device.id).where(s.Device.mdm_connection_id.in_(mine))
         await db.execute(delete(s.InstalledApp).where(s.InstalledApp.device_id.in_(devices)))
+        await db.execute(delete(s.DeviceExtensionAttribute).where(s.DeviceExtensionAttribute.device_id.in_(devices)))
         await db.execute(delete(s.Device).where(s.Device.mdm_connection_id.in_(mine)))
         await db.execute(delete(s.MdmSyncState).where(s.MdmSyncState.mdm_connection_id.in_(mine)))
         await db.execute(delete(s.MdmConnection).where(s.MdmConnection.name.like("Jamf baseline %")))
@@ -351,3 +389,146 @@ async def test_targeted_reads(baseline) -> None:
     await baseline.record("targeted_refresh", lambda: baseline.refresh("A", "1"))
     baseline.servers["A"].macs[0] = _mac("A", "1", 3, "Editor 1.0", "Notes 2.4", "Viewer 3.0")
     await baseline.record("webhook_event", lambda: baseline.webhook("A", 1))
+
+
+def _attribute_rows(state: dict, device: str) -> list[tuple[str, list, str]]:
+    (row,) = [row for row in state["device"].values() if row["device"] == device]
+    return [(each["definition_id"], each["values"], each["source"]) for each in row.get("extension_attributes", [])]
+
+
+def _since(before: dict, after: dict) -> tuple[list[dict], list[dict]]:
+    """The change rows written and the SIEM events queued between two states."""
+    changes = [row for key, row in after["change"].items() if key not in before["change"]]
+    return changes, [hec["event"] for key in after["event"].keys() - before["event"].keys() for hec in after["event"][key]["hec"]]
+
+
+async def test_extension_attributes(baseline) -> None:
+    """The case with extension attributes (#1320), in three of Jamf's six lists. A first read in full. Then a sweep Jamf
+    answers one list short: A:1 with no top-level list, while its sensor version under general moved to 7.2; A:2 with
+    `null` for the list under purchasing. Neither Mac's attributes are read, so every row stands and nothing is
+    recorded or sent about them. Then in full again: A:1 at 7.2 and without Disk Health, A:2 with an empty list under
+    purchasing, which is an answer and removes its cost center."""
+    baseline.servers["A"].macs = _attributed(1)
+    await baseline.record("extension_attributes_read", lambda: baseline.sweep("A"))
+    one, two = baseline.servers["A"].macs = _attributed(2, sensor="7.2")
+    del one["extensionAttributes"]
+    two["purchasing"]["extensionAttributes"] = None
+    await baseline.record("extension_attributes_unanswered", lambda: baseline.sweep("A"))
+    one, two = baseline.servers["A"].macs = _attributed(3, sensor="7.2")
+    one["extensionAttributes"] = one["extensionAttributes"][:1]
+    two["purchasing"]["extensionAttributes"] = []
+    await baseline.record("extension_attributes_answered_again", lambda: baseline.sweep("A"))
+
+
+@pytest.mark.parametrize("left_out", ["unrequested", "top-level null", "top-level absent", "display null", "display absent"])
+async def test_an_omitted_extension_attribute_list_keeps_the_values_and_emits_no_removal(baseline, left_out) -> None:
+    """For each way a list of A:1's extension attributes can be missing from a sweep (the section not asked for, #98;
+    the top-level list or the one under purchasing answered null or not at all, #1320), its four attribute rows stand,
+    those from the lists that did arrive too, and nothing recorded or sent says anything about an attribute."""
+    baseline.servers["A"].macs = _attributed(1)
+    start = await baseline.state()
+    await baseline.sweep("A")
+    mac = baseline.servers["A"].macs[0]
+    if left_out == "unrequested":
+        unrequested = update(schema.Collection).where(schema.Collection.mdm_connection_id == baseline.connections["A"].id)
+        await baseline.db.execute(unrequested.values(sections=[name for name in V0_SECTIONS if name != "extension_attributes"]))
+    else:
+        holder = mac if left_out.startswith("top-level") else mac["purchasing"]
+        if left_out.endswith("null"):
+            holder["extensionAttributes"] = None
+        else:
+            del holder["extensionAttributes"]
+    before = await baseline.state()
+    await baseline.sweep("A")
+    after = await baseline.state()
+    assert sum("ea" in event for event in _since(start, before)[1]) == 6  # the first read sent every attribute
+    changes, sent = _since(before, after)
+    about_it = [event for event in sent if event.get("deviceMeta", {}).get("serialNumber") == "BASELINEA1"]
+    assert {event["event"] for event in about_it} == {"device.inventory"}  # its snapshot went out, section by section
+    said = [event for event in about_it if "ea" in event or "change" in event]
+    assert (_attribute_rows(after, "A:1"), changes, said) == (_attribute_rows(before, "A:1"), [], [])
+    assert [row[0] for row in _attribute_rows(after, "A:1")] == ["101", "102", "201", "301"]
+
+
+async def test_an_empty_extension_attribute_list_still_removes(baseline) -> None:
+    """`[]` is an answer (#1320). A:1's top-level list comes back empty: its two attributes there are gone, each
+    recorded and sent as removed once, and the two under general and purchasing stand."""
+    baseline.servers["A"].macs = _attributed(1)
+    await baseline.sweep("A")
+    baseline.servers["A"].macs[0]["extensionAttributes"] = []
+    before = await baseline.state()
+    await baseline.sweep("A")
+    after = await baseline.state()
+    changes, sent = _since(before, after)
+    removed = [("removed", "extension_attributes", label) for label in ("Asset Tier", "Disk Health")]
+    assert sorted((row["change"], row["section"], row["entry_label"]) for row in changes) == removed
+    assert sorted((event["change"], event["section"], event["entryLabel"]) for event in sent if "change" in event) == removed
+    assert [row[0] for row in _attribute_rows(after, "A:1")] == ["201", "301"]
+    assert sorted(event["ea"]["definitionId"] for event in sent if "ea" in event) == ["101", "201", "301", "301"]
+
+
+async def test_after_an_unanswered_extension_attribute_list_a_complete_read_records_only_real_changes(baseline) -> None:
+    """A:1 answers two sweeps without its top-level list and A:2 without the list under purchasing: the second sweep opens
+    no span and records nothing, and each run says so once, naming both lists. Then both answer in full, A:1 with a new
+    sensor version: the change log carries that one change, and nothing is added again or removed. Last, Update this
+    device meets A:1's short answer and says so on its own run."""
+    baseline.servers["A"].macs = _attributed(1)
+    await baseline.sweep("A")
+    one, two = baseline.servers["A"].macs
+    top_level = one.pop("extensionAttributes")
+    del two["purchasing"]["extensionAttributes"]
+    await baseline.sweep("A")
+    quiet = await baseline.state()
+    await baseline.sweep("A")
+    after = await baseline.state()
+    assert [after[kind].keys() - quiet[kind].keys() for kind in ("span", "change", "history")] == [set()] * 3
+    baseline.servers["A"].macs = _attributed(1, sensor="7.2")
+    await baseline.sweep("A")
+    final = await baseline.state()
+    changes, sent = _since(after, final)
+    assert [(row["subject_id"], row["change"], row["old_value"]["values"], row["new_value"]["values"]) for row in changes] == [
+        ("1", "updated", ["7.1"], ["7.2"])
+    ]
+    assert [(event["change"], event["entryLabel"]) for event in sent if "change" in event] == [("updated", "Sensor Version")]
+    log = schema.RunLogLine
+    said = select(log.run_id, log.message, log.fields).where(log.run_id.in_(list(final["run"])), log.message.startswith("Jamf "))
+    lines = (await baseline.db.execute(said.order_by(log.ts))).all()
+    unanswered = {"section": "extension_attributes", "computers": 2, "jamfId": "1"}
+    unanswered["lists"] = {"extensionAttributes": 1, "purchasing.extensionAttributes": 1}
+    assert [(baseline.names[str(line.run_id)], line.fields) for line in lines] == [("job2", unanswered), ("job3", unanswered)]
+    assert lines[0].message == (
+        "Jamf answered 2 computers with an extension attribute list missing; the first was Jamf ID 1. Missing for one or "
+        "more of them: the top-level list and the list under purchasing. LoonInspect read none of their extension attributes, "
+        "kept each one's earlier values and recorded nothing as removed. Next: look for that computer's extension attributes "
+        "in Jamf Pro (troubleshooting.md §1 step 9)."
+    )
+    step = RUNBOOK.split("\n## 1. ")[1].split("\n## 2. ")[0].split("\n9. **The run log says *Jamf answered ")[1]
+    assert "with an extension attribute list missing*" in " ".join(step.split("\n10. ")[0].split())
+    del baseline.servers["A"].macs[0]["extensionAttributes"]
+    assert top_level and (await baseline.refresh("A", "1"))[0]["result"][1] == 200
+    refreshed = (await baseline.state())["run"].keys() - final["run"].keys()
+    said = select(log.fields).where(log.run_id.in_(list(refreshed)), log.message.startswith("Jamf "))
+    alone = unanswered | {"computers": 1, "lists": {"extensionAttributes": 1}}
+    assert (await baseline.db.execute(said)).scalars().all() == [alone]  # Update this device says it on its own run
+
+
+async def test_the_line_for_every_list_missing_across_a_large_fleet_is_not_cut_short(baseline) -> None:
+    """The run log keeps 512 characters of a line. With all six lists missing for a million computers and the longest
+    Jamf ID there is, the line still names every list and ends with its next check."""
+    from app.mdm.jamf.contract import unanswered_extension_attribute_lists
+    from app.mdm.jamf.inventory import Unanswered, log_unanswered
+
+    await baseline.sweep("A")
+    (run,) = (
+        await baseline.db.execute(select(schema.Run).where(schema.Run.id.in_(list((await baseline.state())["run"]))))
+    ).scalars()
+    lists = unanswered_extension_attribute_lists({"id": "1"}, V0_SECTIONS)
+    assert len(lists) == 6
+    tally = Unanswered({"extension_attributes": (1_000_000, "9" * 20)}, dict.fromkeys(lists, 1_000_000))
+    await log_unanswered(baseline.db, run, tally)
+    log = schema.RunLogLine
+    (line,) = (
+        await baseline.db.execute(select(log.message).where(log.run_id == run.id, log.message.startswith("Jamf ")))
+    ).scalars()
+    assert "the top-level list and the lists under general, hardware, operating_system, user_and_location, purchasing." in line
+    assert line.endswith("(troubleshooting.md §1 step 9).")

@@ -76,11 +76,11 @@ describe("the Ask page's words", () => {
     }
   });
 
-  it("keep a German label for each of the 23 outcome words, and none of its own in English", () => {
-    expect(Object.keys(ENDED_BY_WORD)).toHaveLength(23);
+  it("keep a German label for each of the 24 outcome words, and none of its own in English", () => {
+    expect(Object.keys(ENDED_BY_WORD)).toHaveLength(24);
     expect(Object.keys(askGerman.outcomeWords).sort()).toEqual(Object.keys(ENDED_BY_WORD).sort());
     expect(askEnglish.outcomeWords).toEqual({});
-    expect(new Set(Object.values(askGerman.outcomeWords)).size).toBe(23);
+    expect(new Set(Object.values(askGerman.outcomeWords)).size).toBe(24);
   });
 
   it("word the two limits and the switch's ending as they were ruled, in the server's label and in German", () => {

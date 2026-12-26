@@ -41,6 +41,11 @@ export function deleteConnection(id: number): Promise<void> {
   return apiRequest<void>(`/mdm/connections/${id}`, { method: "DELETE" });
 }
 
+/** Stop using a connection and keep everything it collected. */
+export function retireConnection(id: number): Promise<MdmConnection> {
+  return apiRequest<MdmConnection>(`/mdm/connections/${id}/retire`, { method: "POST" });
+}
+
 export function testConnection(input: MdmConnectionTestInput): Promise<MdmConnectionTestResult> {
   return apiRequest<MdmConnectionTestResult>("/mdm/connections/test", { method: "POST", json: input });
 }

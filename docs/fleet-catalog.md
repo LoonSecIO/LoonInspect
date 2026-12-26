@@ -155,7 +155,8 @@ the version changes while this instance is watching.
 
 The hosts are fixed in the code and no setting points the check elsewhere. A redirect is not
 followed; it is reported. Before dialling, each name is resolved and refused if it resolves to
-loopback or link-local, the rule every other outbound call's host passes.
+loopback or link-local, as a destination's is at every delivery and the store's is before each of
+LoonSec's signed downloads.
 
 ## Version history
 
@@ -474,7 +475,8 @@ Macs. It asks GitHub and Jamf nothing. With the flag off it answers
   ([troubleshooting §23](troubleshooting.md#23-out-of-policy-is-missing-a-title-is-not-judged-or-the-rule-draft-fills-nothing)).
   An installed build's findings are its stored answer as served, so one judged by another corpus
   release is unknown, never clean. Only a target version no selected Mac carries is asked of the
-  corpus, from the same release.
+  corpus, from the same release: under the installed app's own name, then under the names Jamf lists
+  for that bundle ID and version ([the rule](vulnerabilities.md#4f-the-corpus-interface-what-findings-answers)).
 - **One known difference from a patch plan.** When an app's one Jamf Patch title is in the synced
   Jamf Patch catalog but missing from some of its builds or Macs, this reads `exact`, while a
   patch plan withholds Fleet's version as its target and asks for identity review.

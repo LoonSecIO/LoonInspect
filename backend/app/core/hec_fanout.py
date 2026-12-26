@@ -90,7 +90,7 @@ import logging
 from collections.abc import Mapping
 
 from app.core.vuln import mint_hec_sentinels
-from app.core.wire import hec_event
+from app.core.wire import hec_event, vendor_of
 from app.core.wire_vocabulary import SUB_EVENT_KEYS, ordered_event_keys, registry_rows
 from app.mdm.jamf.contract import SECTIONS
 from app.schemas.payload import SNAPSHOT_HEAD_KEYS
@@ -134,7 +134,7 @@ def fan_out(payload: Mapping[str, object], hints: Mapping[str, object]) -> list[
 
     events: list[dict[str, object]] = []
     emitted: set[str] = set()
-    for section, _response_key, wrapper, sourcetype in registry_rows():
+    for section, _response_key, wrapper, sourcetype in registry_rows(vendor=vendor_of(hints)):
         if wrapper not in payload:
             # Outside this read's aperture: nothing is asserted about it (the 2026-08-29
             # ruling, per section).

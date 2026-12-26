@@ -1,0 +1,177 @@
+{
+ "agent_audit_date": "2026-12-24T20:10:18.806Z",
+ "agentid": "aaaaaaaa-0001-4000-8000-000000000001",
+ "audit_date": "2026-12-24T20:10:18.821Z",
+ "facts": {
+  "bootstrap_token_allowed_for_authentication": {
+   "error_msg": "",
+   "type": "string",
+   "value": "disallowed"
+  },
+  "build_version": {
+   "error_msg": "",
+   "type": "string",
+   "value": "26B131"
+  },
+  "device_model_name": {
+   "error_msg": "",
+   "type": "string",
+   "value": "Apple Virtual Machine 1"
+  },
+  "device_name": {
+   "error_msg": "",
+   "type": "string",
+   "value": "Test Mac 1"
+  },
+  "enrolled_via_dep": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": false
+  },
+  "ethernet_mac_address": {
+   "error_msg": "",
+   "type": "string",
+   "value": "02:00:00:00:00:01"
+  },
+  "external_boot_level": {
+   "error_msg": "",
+   "type": "string",
+   "value": "allowed"
+  },
+  "filevault_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": false
+  },
+  "firewall_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": false
+  },
+  "gatekeeper_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": true
+  },
+  "hardware_model": {
+   "error_msg": "",
+   "type": "string",
+   "value": "VirtualMac2,1"
+  },
+  "has_mdm": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": true
+  },
+  "has_mdm_profile_approved": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": true
+  },
+  "installed_profiles": {
+   "error_msg": "",
+   "type": "list",
+   "value": [
+    "com.addigy.servicemanagement.addigy-watchdog",
+    "com.addigy.servicemanagement.go-agent",
+    "com.addigy.pppc.install-collector",
+    "com.addigy.pppc.install-auditor",
+    "com.addigy.pppc.compliance-agent",
+    "com.addigy.pppc.maintenance-scheduler",
+    "com.addigy.pppc.install-self-service",
+    "com.addigy.pppc.agent-config",
+    "com.github.addigy.mdm.mdm",
+    "com.apple.ManagedSettings.macOS.dddddddd-0001-4000-8000-000000000001",
+    "com.addigy.pppc.install-create-user-script"
+   ]
+  },
+  "is_activation_lock_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": false
+  },
+  "is_apple_silicon": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": true
+  },
+  "is_recovery_lock_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": false
+  },
+  "is_supervised": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": true
+  },
+  "last_online": {
+   "error_msg": "",
+   "type": "date",
+   "value": "2026-12-24T20:05:17.648Z"
+  },
+  "os_version": {
+   "error_msg": "",
+   "type": "string",
+   "value": "27.2.1"
+  },
+  "policy_ids": {
+   "error_msg": "",
+   "type": "list",
+   "value": [
+    "cccccccc-0001-4000-8000-000000000001"
+   ]
+  },
+  "processor_speed_ghz": {
+   "error_msg": "",
+   "type": "number",
+   "value": 4.5
+  },
+  "processor_type": {
+   "error_msg": "",
+   "type": "string",
+   "value": "Apple M4 Max (Virtual)"
+  },
+  "registration_date": {
+   "error_msg": "",
+   "type": "date",
+   "value": "2026-12-24T20:00:58.605Z"
+  },
+  "remote_desktop_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": false
+  },
+  "secure_boot_level": {
+   "error_msg": "",
+   "type": "string",
+   "value": "full"
+  },
+  "serial_number": {
+   "error_msg": "",
+   "type": "string",
+   "value": "TESTSERIAL1"
+  },
+  "software_update_device_id": {
+   "error_msg": "",
+   "type": "string",
+   "value": "VMA2MACOSAP"
+  },
+  "system_integrity_protection_enabled": {
+   "error_msg": "",
+   "type": "boolean",
+   "value": true
+  },
+  "total_memory_gb": {
+   "error_msg": "",
+   "type": "number",
+   "value": 8
+  },
+  "udid": {
+   "error_msg": "",
+   "type": "string",
+   "value": "BBBBBBBB-0001-4000-8000-000000000001"
+  }
+ },
+ "orgid": "0f0f0f0f-1111-4222-8333-444444444444"
+}

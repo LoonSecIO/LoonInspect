@@ -49,10 +49,11 @@ per-computer write lock. An observation older than the ledger's current reading 
 refused after the lock is acquired, so the comparison and write stay atomic.
 
 **The run is acquired before the Jamf client is built (#477).** Building the client is
-where a connection's stored credential is validated, so a credential that is not a
-credential refuses there — and above the acquisition that refusal had no row to be written
-on and no previous failed run to be rationed against, which on the one lock-exempt path is
-where an unbounded alarm hurts most. Inside the run it is the sweep's refusal exactly:
+where a connection's stored credential is validated and its base URL judged again, so a
+credential that is not a credential refuses there — and above the acquisition that refusal
+had no row to be written on and no previous failed run to be rationed against, which on the
+one lock-exempt path is where an unbounded alarm hurts most. Inside the run it is the sweep's
+refusal exactly:
 the sentence on `runs.error`, one `run.failed` per connection per UTC day
 ([`troubleshooting.md`](troubleshooting.md) §12). The two event guards stay *above* the
 acquisition — a `ComputerCheckIn` must still mint nothing and cost nothing (#76).
@@ -496,7 +497,9 @@ for `off`, 54 for `unknown_app`, 1,067 for `covered` at the fifty-id cap.
 
 - **A section wrapper absent** — the section was outside this read's aperture, or the read
   asked for it and Jamf answered that Mac without the section's list, null or no key
-  (#1265). The 2026-08-29 ruling applied per section: a webhook collection scoped to
+  (#1265). `ea` is absent too when any one of the six lists Jamf answers extension attributes
+  in was missing (#1320): the list is whole or it is not sent, never the part that arrived.
+  The 2026-08-29 ruling applied per section: a webhook collection scoped to
   `["general", "hardware", "operating_system"]` produces three wrappers and no `app` key;
   the snapshot never asserts an absence the read did not observe. This is a per-event
   exception to additive-only clause 4 ("absence means the event predates the key"),
@@ -873,23 +876,32 @@ lines (the run id is the pointer to the full story):
 | `windowEnd` | When it died — the instant the row's `window_end` was stamped |
 | `error` | The stored run error, truncated to 500 characters |
 
-**The one refusal that is rationed (#393).** A sweep whose connection has no usable
+**The refusals that are rationed (#393).** A sweep whose connection has no usable
 credential — the stored credential decrypts and is not a credential, an empty object or
 one missing a field — is refused before a request leaves, with one sentence in
 `runs.error` naming the connection, the missing field and Settings › Connections
 (*Re-enter the Jamf API client for "t1 jamf" on Settings › Connections — the stored
-credential has no clientId or clientSecret.*). It is the only failure that will recur
-identically on every tick until a person edits the connection, and it is therefore the
-only one whose `run.failed` is rate-limited: **at most one event per connection per UTC
-day for the same error text.** Every refusal is still a `failed` run row with the sentence
-on it, and the run whose event was withheld records that in its own log (*run.failed not
-emitted: this connection already reported this failure today*), so nothing is lost from
-the evidence trail — only from the pager. The mechanism is a SELECT against `runs`, "did
-another run on this connection close with this error today", which needs no new table, no
-column and no process memory, and works across a restart because the previous failed run
-is already durable. Nothing else in this section is rationed: an ordinary sweep failure
-still emits one event per failure. The operator's walk-through is
-[`troubleshooting.md`](troubleshooting.md) §12.
+credential has no clientId or clientSecret.*). So is one whose saved base URL has a scheme, a
+form or a literal address no save would accept now, such as `http://` after
+`ALLOW_INSECURE_MDM_BASE_URL` was turned off (*The Base URL saved for "lab jamf" on Settings ›
+Connections cannot be used, so nothing is sent to Jamf Pro. …*). A third kind reaches Jamf Pro
+and is refused there: the API Role lacks **Read Computers** (*Jamf Pro refused to read computer
+inventory (403): …*), or Jamf Pro accepts the sign-in and then refuses the read (401). These recur
+on every run until a person changes something, and their `run.failed` is therefore rate-limited:
+**at most one event per connection per UTC day for the same failure**, told by its error text. A
+refused read is worded by what was being read, so a sweep, a webhook and **Update this device** count
+each other's sentences as the same failure. Every refusal is still a `failed` run row
+with the sentence on it, and the run whose event was withheld records that in its own log
+(*run.failed not emitted: this connection already reported this failure today*), so nothing is
+lost from the evidence trail — only from the pager. The mechanism is a SELECT against the outbox,
+"was this connection's alarm for this error raised today", which needs no new table, no
+column and no process memory, and works across a restart because the alarm raised is already
+durable. A run asks and raises in one transaction, under a lock of the connection's, so runs refused
+at the same moment raise one alarm between them. **Sync now** and **Update this device** are held to
+it too: pressed again, or pressed after a scheduled run said the same, each records its run and sends
+no second event.
+Nothing else in this section is rationed: an ordinary sweep failure still emits one event per
+failure. The operator's walk-through is [`troubleshooting.md`](troubleshooting.md) §12.
 
 ## 8. The stamp: what a rendered run id claims (#105)
 

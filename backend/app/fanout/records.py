@@ -57,7 +57,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from app.core.wire import ENVELOPE
+from app.core.wire import ENVELOPE, vendor_of
 from app.core.wire_vocabulary import SUB_EVENT_KEYS, ordered_event_keys
 from app.fanout.expand import expand
 from app.schemas.payload import SNAPSHOT_HEAD_KEYS
@@ -107,14 +107,14 @@ def record_events(payload: Mapping[str, object]) -> list[dict[str, object]]:
     retry — and every other destination's — without it.
     """
     body = dict(payload)
-    body.pop(ENVELOPE, None)
+    vendor = vendor_of(body.pop(ENVELOPE, None))
 
     head = {key: body[key] for key in _RECORD_HEAD_KEYS if key in body}
     occurred_at = {key: head.pop(key) for key in (_OCCURRED_AT,) if key in head}
     meta = body.get(_DEVICE_META)
 
     records: list[dict[str, object]] = []
-    for item, sourcetype in expand(body):
+    for item, sourcetype in expand(body, vendor=vendor):
         record: dict[str, object] = {**head, **item}
         if isinstance(meta, Mapping):
             record[_DEVICE_META] = dict(meta)

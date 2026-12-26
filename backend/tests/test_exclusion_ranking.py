@@ -72,7 +72,22 @@ def test_only_loopback_and_private_networks_are_local(address):
 
 
 @pytest.mark.parametrize(
-    "address", ["8.8.8.8", "1.1.1.1", "169.254.169.254", "0.0.0.0", "::", "fe80::1", "192.0.2.1", "::ffff:8.8.8.8"]
+    "address",
+    [
+        "8.8.8.8",
+        "1.1.1.1",
+        "169.254.169.254",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "fd00:c1::a9fe:a9fe",
+        "fd00:a9fe:a9fe::1",
+        "100.100.100.200",
+        "0.0.0.0",
+        "::",
+        "fe80::1",
+        "192.0.2.1",
+        "::ffff:8.8.8.8",
+    ],
 )
 def test_public_metadata_and_special_networks_are_refused(address):
     assert not local_address(address)
@@ -95,6 +110,45 @@ async def test_dns_is_fail_closed_and_rejects_mixed_answers(monkeypatch):
     monkeypatch.setattr(loop, "getaddrinfo", failed)
     with pytest.raises(BlockedBaseUrl, match="could not be resolved"):
         await pinned_address("https://model.internal/v1")
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_name_is_looked_up_as_the_name_the_request_carries(monkeypatch):
+    """Python would look `fa\u00df.internal` up as `fass.internal`."""
+    asked, seen = [], []
+
+    async def resolve(name, *args, **kwargs):
+        asked.append(name.encode("idna").decode())
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 0))]
+
+    def answer(request):
+        seen.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+    url = "https://fa\u00df.internal:8443/v1"
+    address = await pinned_address(url)
+    await complete(
+        Wire.openai_chat,
+        CompletionRequest(base_url=url, model="local", prompt="data", connect_ip=address),
+        transport=httpx.MockTransport(answer),
+    )
+    assert seen[0].url.host == address == "10.1.2.3"
+    assert asked == ["xn--fa-hia.internal"] and seen[0].headers["host"] == "xn--fa-hia.internal:8443"
+
+
+@pytest.mark.asyncio
+async def test_a_name_no_request_can_go_to_is_never_pinned(monkeypatch):
+    with pytest.raises(BlockedBaseUrl, match="could not be resolved"):
+        await pinned_address("https://a..internal/v1")  # Python refuses the empty label before it asks anybody
+
+    async def explodes(name, *args, **kwargs):
+        raise AssertionError(f"resolved {name}, which httpx will not dial")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", explodes)
+    for host in ("\ufb00.internal", "xn--a.internal"):
+        with pytest.raises(BlockedBaseUrl):
+            await pinned_address(f"https://{host}/v1")
 
 
 @pytest.mark.asyncio

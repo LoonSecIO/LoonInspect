@@ -116,6 +116,9 @@ class MdmConnection(Base):
     provider: Mapped[str] = mapped_column(String(32), index=True)
     base_url: Mapped[str] = mapped_column(String(512))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # When an operator retired it: not read again, its credentials removed, and its Macs out of the fleet with their
+    # history kept (`app.observations.departure.gone_for_good`). Always inactive too. New credentials clear it.
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Provider-specific auth (Jamf's client_id/client_secret, SimpleMDM's api_key, etc.) —
     # shape is defined per-provider in app.mdm.credentials, stored as one JSON blob so

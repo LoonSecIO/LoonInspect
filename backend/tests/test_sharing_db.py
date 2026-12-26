@@ -200,7 +200,16 @@ async def _exchange_rows(db) -> list:
     return (await db.execute(select(ShareLog).where(ShareLog.tier != "ai"))).scalars().all()
 
 
-async def test_a_200_that_is_not_json_is_logged_and_consumes_the_day(db, clean, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("body", "says"),
+    [
+        (b"<html>Sign in to the guest network</html>", "not JSON"),
+        (b"[" * 200_000, "not JSON"),
+        (b" " * (8 * 1024 * 1024 + 1), "more than 8 MiB"),
+    ],
+    ids=["a page", "nested too deeply", "too large"],
+)
+async def test_a_200_that_cannot_be_read_is_logged_and_consumes_the_day(db, clean, monkeypatch, body, says) -> None:
     """The captive-portal shape: 200, text/html, undecodable. It must behave exactly
     like any other failed attempt — no exception out of run_exchange, one share-log
     row recording the failure, and a day that is now spent rather than retried on
@@ -213,7 +222,7 @@ async def test_a_200_that_is_not_json_is_logged_and_consumes_the_day(db, clean, 
     monkeypatch.setattr(app_settings, "community_sharing", True)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="<html>Sign in to the guest network</html>")
+        return httpx.Response(200, content=body)
 
     # Midnight as the jittered slot, so "due" is decided by the log alone and not by
     # where in the day the suite happens to run.
@@ -225,7 +234,7 @@ async def test_a_200_that_is_not_json_is_logged_and_consumes_the_day(db, clean, 
 
     (row,) = await _exchange_rows(db)
     assert row.outcome == "failed"
-    assert row.error  # the decode error, recorded rather than swallowed
+    assert says in row.error  # recorded rather than swallowed
     assert row.payload is not None  # exactly what would have left, logged as always
 
     last = await _last_attempt_at(db)

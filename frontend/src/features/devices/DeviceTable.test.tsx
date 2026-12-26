@@ -20,6 +20,7 @@ const device: Device = {
   supervised: null, building: null, department: null, buildingId: null, departmentId: null,
   lastSeenAt: null, lastInventoryAt: null, lastCheckIn: null, departedAt: "2024-01-01T00:00:00Z"
 };
+const retired: Device = { ...device, id: 9, externalId: "9", hostname: "Retired Mac", departedAt: null, connectionRetiredAt: "2026-12-24T12:00:00Z" };
 const second: Device = { ...device, id: 8, externalId: "8", hostname: "Second Mac", departedAt: null };
 const words = en.devices;
 const answer = (items: Device[], total = items.length, corpusAsOf: string | null = null) => ({ items, total, corpusAsOf });
@@ -55,6 +56,14 @@ it("is the Devices page's table when no column and no slot are passed", async ()
   expect(screen.getAllByRole("columnheader")).toHaveLength(8);
   expect(screen.getAllByRole("cell")).toHaveLength(8);
   expect(screen.getByText(words.leftChip).tagName).toBe("SPAN");
+});
+
+it("says a Mac's connection was retired, whatever its own departure says", async () => {
+  vi.mocked(apiRequest).mockResolvedValue(answer([retired, { ...retired, id: 10, departedAt: "2026-12-23T12:00:00Z" }, second]));
+  render(table({}));
+  await screen.findByRole("link", { name: second.hostname });
+  expect(screen.getAllByText(words.retiredChip)).toHaveLength(2);
+  expect(screen.queryByText(words.tailChip)).toBeNull();
 });
 
 it.each([408, 409, 422])("prints a %i refusal in the API's own words, with no rows, count or pager", async (status) => {

@@ -26,7 +26,7 @@ from app.core.permissions import Permission
 from app.mdm.jamf.contract import SUBJECT_COMPUTER_GROUP
 from app.mdm.jamf.group_cost import RANKING_VERSION, assess_criteria, rank_key
 from app.models.schema import ObservationEntry
-from app.observations.departure import open_departures
+from app.observations.departure import gone_definitions
 from app.schemas.smart_groups import SmartGroupCostOut, SmartGroupCostResponse, SmartGroupCriterionOut
 
 router = APIRouter(prefix="/api/smart-groups", tags=["smart-groups"])
@@ -62,7 +62,7 @@ async def smart_group_cost(db: AsyncSession = Depends(get_db)) -> SmartGroupCost
     # out of agreement with the first. `tests/test_smart_group_cost_db.py` is what
     # proves the one boundary holds, under a non-superuser role, for this join.
     rows = await group_definitions(db)
-    departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
+    departed = await gone_definitions(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     ordered = await ranked_groups(db, rows, departed)
     return SmartGroupCostResponse(items=ordered, total=len(ordered), ranking=RANKING_VERSION, advisory=ADVISORY)
 

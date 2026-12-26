@@ -44,12 +44,29 @@ from app.schemas.destinations import DestinationCreate, DestinationUpdate
         ("https://hooks.example.com/ingest#fragment", "fragment"),
         ("https://splunk.example.com:notaport", "not a URL this server can parse"),
         ("https://", "must name a host"),
+        ("https://.", "must name a host"),
         ("https://127.0.0.2:8088/services/collector", "loopback address"),
         ("https://[::ffff:127.0.0.1]", "loopback address"),
         ("https://siem.localhost", "loopback name"),
+        # The same places with a last dot, with another script's full stops, and as an
+        # IPv6-only network writes them.
+        ("https://siem.localhost.", "loopback name"),
+        ("https://siem\u3002localhost", "loopback name"),
+        ("https://127.0.0.2.:8088/services/collector", "loopback address"),
+        ("https://169\uff0e254\uff0e169\uff0e254/", "link-local"),
+        ("https://[64:ff9b::7f00:1]", "loopback address"),
+        # A zone id made of dots does not turn an address into a name.
+        ("https://[::1%.]", "loopback address"),
+        ("https://[::ffff:169.254.169.254%.]", "link-local"),
+        ("https://[fe80::1%\u3002]", "link-local"),
         ("https://169.254.169.254/latest/meta-data/", "link-local"),
         ("https://169.254.170.2/v2/credentials", "link-local"),
         ("https://[fe80::1]", "link-local"),
+        ("https://[fd00:ec2::254]/latest/meta-data/", "cloud service address"),
+        ("https://[fd20:ce::254]/computeMetadata/v1", "cloud service address"),
+        ("https://[fd00:c1::a9fe:a9fe]/opc/v2/", "cloud service address"),
+        ("https://[fd00:a9fe:a9fe::1]/v1/token", "cloud service address"),
+        ("https://100.100.100.200/latest/meta-data/", "cloud service address"),
         ("https://0.0.0.0", "unspecified"),
         ("https://224.0.0.1", "multicast"),
         ("https://240.0.0.1", "reserved"),
@@ -74,6 +91,10 @@ def test_a_refused_destination_url_says_which_rule_refused_it(url: str, because:
         "https://host.docker.internal:8088/services/collector",
         # A query string is allowed: webhook receivers carry a token or a source id there.
         "https://hooks.example.com/ingest?token=abc&source=loon",
+        # The named loopbacks are allowed here, so they are with a last dot too.
+        "https://localhost.:8088/services/collector",
+        "https://127.0.0.1.:8088/services/collector",
+        "https://siem.internal./hook",
     ],
 )
 def test_a_legitimate_destination_url_is_accepted(url: str) -> None:
@@ -155,6 +176,22 @@ def _destination(url: str) -> Destination:
     return Destination(name="siem", type="generic_webhook", url=url, auth_type="none", enabled=True)
 
 
+async def test_delivery_asks_about_the_name_it_will_dial(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`fa\u00df.example` is dialled as `xn--fa-hia.example`. Python would look up `fass.example`."""
+
+    async def _getaddrinfo(name, port, **kwargs):
+        address = {"fass.example": "203.0.113.10", "xn--fa-hia.example": "169.254.169.254"}[name.encode("idna").decode()]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _getaddrinfo)
+    reason = await blocked_delivery_reason(_destination("https://fa\u00df.example/hook"))
+    assert reason is not None and reason.startswith("url may not point at fa\u00df.example: it resolves to 169.254.169.254")
+    assert await blocked_delivery_reason(_destination("https://fass.example/hook")) is None
+
+    unsendable = await blocked_delivery_reason(_destination("https://\ufb00.example/hook"))
+    assert unsendable == "url is not a URL this server can parse: check the host and the port, which is a number after the host"
+
+
 async def test_a_row_stored_before_the_rule_is_refused_at_delivery_even_as_a_literal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -169,6 +206,12 @@ async def test_a_row_stored_before_the_rule_is_refused_at_delivery_even_as_a_lit
     assert "loopback" in (await blocked_delivery_reason(_destination("https://127.0.0.2:8088/services/collector")) or "")
     assert "loopback name" in (await blocked_delivery_reason(_destination("https://siem.localhost:8088/x")) or "")
     assert "link-local" in (await blocked_delivery_reason(_destination("https://169.254.169.254/x")) or "")
+    # Refused in the operator's spelling, which is what they have to find and change.
+    assert await blocked_delivery_reason(_destination("https://siem.localhost.:8088/x")) == (
+        "url may not point at siem.localhost.: that is a loopback name"
+    )
+    assert "link-local" in (await blocked_delivery_reason(_destination("https://169.254.169.254./x")) or "")
+    assert "link-local" in (await blocked_delivery_reason(_destination("https://169\u3002254\u3002169\u3002254/x")) or "")
     assert await blocked_delivery_reason(_destination("https://10.0.5.20:8088/services/collector")) is None
 
 
@@ -262,6 +305,25 @@ async def test_builtin_local_hosts_bypass_allowlist_but_require_http_choice(host
     assert "unencrypted" in await blocked_delivery_reason(destination)
 
 
+@pytest.mark.parametrize("host", ["localhost.", "127.0.0.1.", "10.0.5.20.", "siem.internal."])
+async def test_a_last_dot_does_not_skip_the_lookup_at_delivery(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each may be saved, and each is a name that DNS can send to the metadata address."""
+    destination = _destination(f"https://{host}:8088/hook")
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to("169.254.169.254"))
+    assert "it resolves to 169.254.169.254" in (await blocked_delivery_reason(destination) or "")
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to("10.0.5.20"))
+    assert await blocked_delivery_reason(destination) is None
+
+
+async def test_a_local_name_may_not_lead_to_a_translated_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The exception is for this machine. 127.0.0.1 behind an IPv6 translator is the translator."""
+    url = "https://host.docker.internal:8088/hook"
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to("64:ff9b::7f00:1"))
+    assert "loopback" in (await blocked_delivery_reason(_destination(url)) or "")
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to("64:ff9b::a00:514"))
+    assert await blocked_delivery_reason(_destination(url)) is None
+
+
 @pytest.mark.parametrize("host", ["siem.example.com.attacker.com", "other.example.com", "internal", "internal.attacker.com"])
 async def test_allowlist_rejects_unlisted_hosts_at_save_and_delivery(host, monkeypatch):
     monkeypatch.setattr(settings, "destination_allowed_hosts", ["siem.example.com"])
@@ -270,7 +332,21 @@ async def test_allowlist_rejects_unlisted_hosts_at_save_and_delivery(host, monke
     assert "DESTINATION_ALLOWED_HOSTS" in await blocked_delivery_reason(_destination(f"https://{host}"))
 
 
-@pytest.mark.parametrize("address", ["169.254.169.254", "169.254.170.2", "fe80::1", "0.0.0.0", "224.0.0.1"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "169.254.169.254",
+        "169.254.170.2",
+        "fe80::1",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "fd00:c1::a9fe:a9fe",
+        "fd00:a9fe:a9fe::1",
+        "100.100.100.200",
+        "0.0.0.0",
+        "224.0.0.1",
+    ],
+)
 async def test_local_and_allowlisted_hosts_cannot_reach_unsafe_addresses(address, monkeypatch):
     monkeypatch.setattr(settings, "destination_allowed_hosts", ["siem.example.com", address])
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to(address))

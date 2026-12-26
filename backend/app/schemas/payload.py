@@ -20,10 +20,14 @@ from pydantic.alias_generators import to_camel
 
 
 class MdmProvider(StrEnum):
-    # Jamf only, deliberately (#79). The enum, the `provider` column, and the
-    # credential-schema registry are the seam a second provider plugs into; the seam
-    # stays, the stub implementations behind it did not survive to launch.
     jamf = "jamf"
+    # A preview, off unless ADDIGY_PREVIEW is set (#1228). A row can hold it while the preview is off, so it is always a
+    # value a connection or a device may have; app.mdm.addigy.connection decides whether Addigy is contacted.
+    addigy = "addigy"
+
+
+# What a sentence calls each MDM. A product name, so it is the same in every language.
+PROVIDER_NAMES: dict[MdmProvider, str] = {MdmProvider.jamf: "Jamf", MdmProvider.addigy: "Addigy"}
 
 
 class SyncStatus(StrEnum):
@@ -146,12 +150,13 @@ class NormalizedDevice(BaseModel):
     # has no apps. The two must never collapse:
     # process_sync wipes app rows on [], and a scoped webhook read must not wipe (#93).
     apps: list[NormalizedApp] | None = []
-    # Same sentinel as apps: None when extension_attributes was outside the aperture,
-    # [] when it was read and the device genuinely has none (#98).
+    # Same sentinel as apps: None when extension_attributes was outside the aperture, or
+    # Jamf answered without one of the lists they are gathered from (#1320); [] when it
+    # was read and the device genuinely has none (#98).
     extension_attributes: list[NormalizedExtensionAttribute] | None = []
     # The read aperture this view was normalized under, as contract section names —
     # stamped by normalize_computer from the same `sections` the ledger canonicalized,
-    # less any list section Jamf did not answer (#1265).
+    # less any list section Jamf did not answer (#1265, #1320).
     # None means an aperture-less constructor (tests, fixtures) and reads as everything.
     sections: frozenset[str] | None = None
 
@@ -685,7 +690,7 @@ class InventorySnapshotEvent(BaseModel):
 
     * a wrapper ABSENT — the section was outside this read's aperture, or the
       read asked for it and Jamf answered that Mac without the section's list,
-      null or no key (#1265) (the 2026-08-29
+      null or no key (#1265), or for `ea` without one of its lists (#1320) (the 2026-08-29
       ruling, per section): never assert an absence the read did not observe. A scoped
       webhook read of `["general", "hardware", "operating_system"]` produces three
       wrappers and no `app` key. `None` here means exactly that and is dropped from the

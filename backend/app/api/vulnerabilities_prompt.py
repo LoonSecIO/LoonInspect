@@ -18,9 +18,13 @@ filters*, running nothing until it is pressed (ruling 9). ``invalid`` is text th
 not a question about this list — a question about Macs, departments or sites among it, which
 the device list answers and this page cannot (``NOT_ABOUT_VULNERABILITIES``).
 
-The question and the reply are never logged, audited or returned. Viewers hold ``vuln:read``
-and the lever is theirs, so both routes ask for exactly that; every role holding it holds
-``app:read`` too (``_INVENTORY_READ``), which is what the count below reads under.
+The question and the reply are never logged, audited or returned.
+
+Asking takes ``vuln:read`` and ``app:read``: the count is ``GET /api/catalog``'s, called as a
+function, so that route's own ``app:read`` check never runs and this route names it. Every role
+holds both (``_INVENTORY_READ``), viewers included, so only an API token narrowed to one of them
+is refused. The status route counts nothing and asks for ``vuln:read`` alone, so a token without
+``app:read`` can read there that the lever is available and still be refused the question.
 """
 
 from __future__ import annotations
@@ -151,7 +155,7 @@ def _audited(outcome: str, provider: Provider, destination: str, latency_ms: int
     )  # fmt: skip
 
 
-@router.post("", response_model=VulnPromptOut, dependencies=[Depends(require(Permission.VULN_READ))])
+@router.post("", response_model=VulnPromptOut, dependencies=[Depends(require(Permission.VULN_READ, Permission.APP_READ))])
 async def ask(payload: PromptIn, db: AsyncSession = Depends(get_db)) -> VulnPromptOut:
     if len(payload.question) > QUESTION_MAX_LENGTH:
         raise HTTPException(status_code=422, detail=QUESTION_TOO_LONG)

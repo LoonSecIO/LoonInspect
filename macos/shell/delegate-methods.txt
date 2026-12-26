@@ -1,4 +1,4 @@
-# The methods AppKit, WebKit and Sparkle call on the shell by name, one for each delegate method it implements.
+# The methods AppKit, WebKit, URLSession and Sparkle call on the shell by name, one for each delegate method it implements.
 # In the Swift 6 language mode a method whose declaration only nearly matches builds with a warning and is never
 # called (#1165). macos/scripts/check-delegate-methods.sh looks for each of these in the program that was built.
 # A delegate method added to the shell, or renamed by a new SDK or Sparkle, changes this list.
@@ -22,6 +22,7 @@ AppDelegate webView:navigationAction:didBecomeDownload:
 AppDelegate webView:navigationResponse:didBecomeDownload:
 AppDelegate webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:
 AppDelegate webViewWebContentProcessDidTerminate:
+NoRedirects URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:
 PageFindController control:textView:doCommandBySelector:
 PageFindController controlTextDidChange:
 PageFindController userContentController:didReceiveScriptMessage:

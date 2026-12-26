@@ -206,10 +206,13 @@ default `DEFAULT_SWEEP_PAGE_SIZE` = 400) is the admin's knob; the width is the m
   the webhook that names a computer, and the read of one computer.
 - `app/mdm/patch/*` — Jamf's patch-title catalog (`jamf_catalog.py`), pulled hourly and
   held global, outside tenancy, and the matcher that answers per title.
+- `app/mdm/addigy/*` — the first sibling, a preview that is off by default (#1228): its
+  client, the translation into this contract, and its sweep. [`addigy-preview.md`](addigy-preview.md)
+  is what it reads and what it does not.
 - `app/api/webhooks.py` — the inbound route and its `X-API-Key` scheme. The payload itself
   is Jamf's shape, parsed by `parse_webhook_event` in the client above.
 - `app/mdm/credentials.py` — the credential-schema registry; Jamf's client id and secret
-  is one entry in it.
+  is one entry in it, Addigy's organization and token the other.
 
 **Shared, and reused unchanged:** collections and their claim (`app/mdm/collections.py`),
 the run object (`app/core/runs.py`), the observation ledger (`app/observations/*`), change
@@ -218,20 +221,21 @@ destination types (`app/core/outbox.py`, `app/fanout/*`), the posture tape
 (`app/core/posture.py`), `ingest_observation` and `process_sync`, the census and departures
 (`app/mdm/census.py`).
 
-**Addigy, once selected (#165).** What a sibling vertical adds is the left edge of Figure 1
-and nothing to the right of `ingest_observation`: a client with its own auth, paging and
-section contract, a canonicalizer into the same observation shape, its own webhook parse,
-one credential entry, and one dispatch in `app.mdm.factory` — which is
-deliberately Jamf-only today rather than a registry pretending to dispatch, because that
-pretence hid how Jamf-shaped every caller was. What it reuses is everything else: an
-Addigy Mac becomes an observation span, a change row, a catalog answer and the same
-`device.inventory` on the wire as a Jamf Mac, under the same run, the same mutex, the same
-outbox and the same posture keys. Two facts worth holding before that work starts. First,
-the seam does not fall on a module boundary in one place: `app/mdm/service.py` holds
-`sweep_jamf_connection` and `_stream_jamf_fleet` (Jamf's) beside `ingest_observation` and `process_sync`
-(everyone's), so the split there is by function, not by file. Second, a `Device` is found
-by connection, platform and external id together — never by an id assumed unique across
-providers.
+**What a sibling adds, as Addigy did (#1228).** The left edge of Figure 1 and nothing to the
+right of `ingest_observation`: a client with its own auth and paging, a translation into the
+section documents of `app/mdm/jamf/contract.py`, one credential entry, and its own sweep,
+which `app.mdm.collections` picks by the connection's provider. An Addigy Mac is then an
+observation span, a change row, a catalog answer and the same `device.inventory` on the wire
+as a Jamf Mac, under the same run, the same mutex, the same outbox and the same posture keys.
+`app.mdm.factory` answers what the shared callers ask of either MDM (test a connection, which
+permissions, is the preview on) and refuses to hand Jamf's client another MDM's connection.
+Three facts worth holding before the next one. The seam does not fall on a module boundary in
+one place: `app/mdm/service.py` holds `sweep_jamf_connection` and `_stream_jamf_fleet` (Jamf's)
+beside `ingest_observation` and `process_sync` (everyone's), so the split there is by function,
+not by file. A `Device` is found by connection, platform and external id together, never by an
+id assumed unique across providers. And the wire names the vendor twice, in the sourcetype and
+in the key that holds the device's ID (`DEVICE_ID_KEYS` in `app/core/wire_vocabulary.py`), so a
+new MDM needs both ruled before its first event.
 
 ## 7. Glossary
 

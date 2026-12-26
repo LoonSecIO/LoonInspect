@@ -225,6 +225,31 @@ async def test_a_first_failure_that_loses_the_insert_race_adopts_the_winners_row
         await db.commit()
 
 
+async def test_a_failure_whose_row_a_sign_in_just_cleared_is_not_a_500(db, monkeypatch) -> None:
+    """The row is found, and a sign-in from the same address clears it before the count is written. It used to be
+    a StaleDataError. Nothing is left to count on, which is right: the address just signed in."""
+    from app.api import auth as auth_module
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.models.schema import LoginAttempt
+
+    identifier, ip = f"races-{uuidlib.uuid4().hex[:8]}@example.com", "203.0.113.8"
+    db.add(LoginAttempt(identifier=identifier, ip=ip, failure_count=1, last_failure_at=datetime.now(UTC)))
+    await db.commit()
+    real_get_attempt = auth_module._get_attempt
+
+    async def cleared_after_it_is_found(session, who, where):
+        found = await real_get_attempt(session, who, where)
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as signing_in:
+            await signing_in.execute(delete(LoginAttempt).where(LoginAttempt.identifier == identifier))
+            await signing_in.commit()
+        return found
+
+    monkeypatch.setattr(auth_module, "_get_attempt", cleared_after_it_is_found)
+    await auth_module._record_failure(db, identifier, ip)  # used to raise StaleDataError
+    assert (await db.scalars(select(LoginAttempt).where(LoginAttempt.identifier == identifier))).all() == []
+
+
 async def test_two_concurrent_first_failures_never_500(client, db) -> None:
     """The black-box half. This cannot prove the interleaving happened — see the module
     docstring — but with the fix no interleaving can 500, so it can never flake either.

@@ -459,6 +459,7 @@ class TestTheFactory:
         return MdmConnection(
             id=412,
             tenant_id=TENANT,
+            provider="jamf",
             base_url=HOST,
             credentials_encrypted=json.dumps({"clientId": "client", "clientSecret": "secret"}),
             token_cache_mode=mode,

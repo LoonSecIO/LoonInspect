@@ -37,6 +37,7 @@ pytestmark = [
 ]
 
 from app.core.runs import TRIGGER_SWEEP  # noqa: E402
+from tests.connection_rows import remove_connections  # noqa: E402
 from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
 
 SECRET = "last-read-webhook-secret-7c41e2"
@@ -50,14 +51,7 @@ async def connections(db):
     `test_jamf_sync_e2e.connection` removes them, and the outbox events these sweeps queued,
     so a pending pile is not left for the next suite's fan-out pass."""
     from app.mdm.collections import ensure_default_collections
-    from app.models.schema import (
-        Device,
-        DeviceExtensionAttribute,
-        EventOutbox,
-        InstalledApp,
-        MdmConnection,
-        MdmSyncState,
-    )
+    from app.models.schema import EventOutbox, MdmConnection
 
     floor = await db.scalar(select(EventOutbox.id).order_by(EventOutbox.id.desc()).limit(1)) or 0
     rows = [
@@ -81,13 +75,7 @@ async def connections(db):
         yield ids
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id.in_(ids))
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id.in_(ids)))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id.in_(ids)))
-        # Spans, apertures, collections and change rows cascade in the database.
-        await db.execute(delete(MdmConnection).where(MdmConnection.id.in_(ids)))
+        await remove_connections(db, *ids)
         await db.execute(delete(EventOutbox).where(EventOutbox.id > floor))
         await db.commit()
 

@@ -16,6 +16,7 @@ ends with a reading order through the rest.
 | --- | --- | --- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | map, 2026-09-18 (#562) | The whole data path in two figures, the scheduler, what a pull costs Jamf, the provider seam, the glossary. |
 | [`BRANCHING.md`](BRANCHING.md) | v1, enforcement partial | How work enters `main`: release milestones and labels (§1.1), branch names, commit subjects, and the control register CI enforces. |
+| [`addigy-preview.md`](addigy-preview.md) | preview, off by default (#1228) | What an Addigy connection reads, how it stays inside one organization, how its events are named, and what it does not do yet. |
 | [`alerts.md`](alerts.md) | v0, 2026-09-04 (#101) | Latches the product holds open while something is true, and what closes them. |
 | [`app-catalog.md`](app-catalog.md) | v0, 2026-08-22 (#67) | The tenant's distinct apps, first and last seen, and what Jamf says about each. |
 | [`application-patch-plans.md`](application-patch-plans.md) | 2026-11-22 | Installed-app device scopes, saved Jamf patch plans, background investigation and auditor PDF exports. |

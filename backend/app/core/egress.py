@@ -15,7 +15,8 @@ attack its own admin has no need to mount — a worse outcome than the SSRF. Wha
 refused is the narrower set nothing legitimate is served from and an attacker wants
 most: loopback (the app's own container, and anything sharing its network namespace),
 link-local (169.254.169.254 on AWS/Azure/GCP, and the ECS task credential endpoint at
-169.254.170.2 — the reason this is HIGH on a pod rather than a lab curiosity), and the
+169.254.170.2 — the reason this is HIGH on a pod rather than a lab curiosity), the places
+outside link-local where five clouds serve such things (`_CLOUD_SERVICES`), and the
 unspecified/multicast/reserved space.
 
 Destinations have separate transport and host choices: local exceptions and an optional
@@ -34,6 +35,8 @@ import socket
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+import httpx
+
 from app.core.config import settings
 
 # mdm_connections.base_url is String(512); a longer value reaches the database as an
@@ -45,6 +48,25 @@ MAX_BASE_URL_LENGTH = 512
 _RESOLVE_TIMEOUT_SECONDS = 2.0
 
 _IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+# Where a DNS64 resolver puts an IPv4 address for a network that has only IPv6 (RFC 6052).
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+# Where these clouds answer their own machines at an address that is not link-local, so no other
+# rule here covers it: unique-local, or for Alibaba carrier-grade NAT. Amazon has a range, with
+# instance metadata at ::254 and EKS pod credentials at ::23. The others are one address each and
+# refused no wider, because the space around them is where customers number their own networks.
+_CLOUD_SERVICES = (
+    (ipaddress.ip_network("fd00:ec2::/32"), "Amazon serves instance metadata over IPv6 from fd00:ec2::/32"),
+    (ipaddress.ip_network("fd20:ce::254"), "Google serves instance metadata over IPv6 at fd20:ce::254"),
+    (ipaddress.ip_network("fd00:c1::a9fe:a9fe"), "Oracle serves instance metadata over IPv6 at fd00:c1::a9fe:a9fe"),
+    (ipaddress.ip_network("fd00:a9fe:a9fe::1"), "Akamai serves instance metadata over IPv6 at fd00:a9fe:a9fe::1"),
+    (ipaddress.ip_network("100.100.100.200"), "Alibaba serves instance metadata at 100.100.100.200"),
+)
+
+# The other full stops that end a label in an international host name (RFC 3490). httpx turns
+# each into "." before it dials.
+_FULL_STOPS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 
 
 class BlockedBaseUrl(ValueError):
@@ -96,7 +118,8 @@ def blocked_address_reason(address: _IpAddress) -> str | None:
     """Why this address may not be dialled, or None if it may.
 
     Deliberately does not test `is_private`: 10/8, 172.16/12, 192.168/16 and IPv6
-    unique-local are where on-premises Jamf Pro lives (see the module docstring).
+    unique-local are where on-premises Jamf Pro lives (see the module docstring). What
+    `_CLOUD_SERVICES` lists is refused all the same.
     """
     return _blocked_reason(address, allow_loopback=False)
 
@@ -124,10 +147,18 @@ def inference_blocked_reason(address: _IpAddress) -> str | None:
 
 def _blocked_reason(address: _IpAddress, *, allow_loopback: bool) -> str | None:
     ip = _unwrap(address)
+    if ip in _NAT64:
+        # Judged by the IPv4 address inside. The whole reads as reserved, which would refuse
+        # every IPv4-only host on such a network. A loopback address in there is the
+        # translator's and never this machine's, so no exception for loopback covers it.
+        ip, allow_loopback = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF), False
     if ip.is_loopback and not allow_loopback:
         return "a loopback address"
     if ip.is_link_local:
         return "a link-local address — cloud instance metadata is served at 169.254.169.254"
+    for addresses, what in _CLOUD_SERVICES:
+        if ip in addresses:
+            return f"a cloud service address — {what}"
     if ip.is_unspecified:
         return "the unspecified address"
     if ip.is_multicast:
@@ -141,6 +172,37 @@ def _as_ip(host: str) -> _IpAddress | None:
     try:
         return ipaddress.ip_address(host)
     except ValueError:
+        return None
+
+
+def _judged_host(host: str) -> str:
+    """The host as the refusals that go by spelling read it: small letters, every full stop a
+    dot, and none at the end, so `localhost.` is refused wherever `localhost` is. An IPv6
+    address is left as it is: a dot in its zone id ends no label, and without it the address
+    would read as a name.
+
+    Only for refusing. What is stored stays as typed, what is looked up is `dialled_host`, and
+    passing here does not say where a host leads: with a last dot even an address is a name to
+    look up.
+    """
+    # `urlsplit` leaves whatever follows a "%" in the case it was typed in.
+    return host if ":" in host else host.translate(_FULL_STOPS).rstrip(".").lower()
+
+
+def dialled_host(url: str) -> str | None:
+    """The host httpx will connect to, spelled as it will look it up, or None for a URL it cannot
+    send a request to.
+
+    Python's resolver and httpx write a name with letters outside ASCII for DNS by different
+    rules (IDNA 2003 and IDNA 2008). `faß.example` is `fass.example` under one and
+    `xn--fa-hia.example` under the other, which can be two owners' names, and some names only
+    one of them can write at all. So whatever looks a name up for a request asks about this one.
+    """
+    try:
+        parsed = httpx.URL(url)
+        _ = parsed.host  # Every request reads it, and not every `xn--` name can be read back.
+        return parsed.raw_host.decode("ascii") or None
+    except (httpx.InvalidURL, UnicodeError):
         return None
 
 
@@ -188,14 +250,18 @@ def _refuse_blocked_host(
 ) -> None:
     """The host rules shared by both sinks: a loopback name is as good as the literal,
     and a literal is judged here, exhaustively, so the resolver is never asked about
-    one."""
+    one written plainly."""
+    name = _judged_host(host)
+    if not name:
+        raise refusal(f"{field} must name a host")
+
     # RFC 6761 reserves these for the loopback interface, so the name is as good as the
     # literal and refusing it by name makes the answer deterministic when the container
     # has no resolver to ask.
-    if (host == "localhost" or host.endswith(".localhost")) and reason_for(ipaddress.ip_address("127.0.0.1")):
+    if (name == "localhost" or name.endswith(".localhost")) and reason_for(ipaddress.ip_address("127.0.0.1")):
         raise refusal(f"{field} may not point at {host}: that is a loopback name")
 
-    literal = _as_ip(host)
+    literal = _as_ip(name)
     if literal is not None:
         reason = reason_for(literal)
         if reason is not None:
@@ -221,7 +287,11 @@ def _destination_address_policy(host: str) -> Callable[[_IpAddress], str | None]
 
 async def refuse_destination_resolution(url: str) -> None:
     """Apply the deployment host policy and DNS safety at save and every delivery."""
-    host = urlsplit(url).hostname
+    try:
+        parsed = urlsplit(url)
+        _, host = parsed.port, parsed.hostname
+    except ValueError as exc:  # A row the schema never judged can hold one.
+        raise BlockedDestinationUrl(f"url is not a URL this server can parse: {UNPARSEABLE_URL}") from exc
     if not host:
         raise BlockedDestinationUrl("url must name a host")
     await refuse_blocked_resolution(
@@ -341,27 +411,36 @@ async def refuse_blocked_resolution(
     a connection before the name resolves from inside the container — split-horizon
     DNS, a VPN that is not up yet, an air-gapped install with no resolver at all — and
     refusing to save a Jamf URL because DNS is down is an outage this product should
-    not cause on its own.
+    not cause on its own. A URL httpx cannot send a request to is another matter, and refused.
 
     `field` and `refusal` name the sink in the message and the exception (#131 covers
     two). `judge_literals` is for the outbox: at write time a literal was already judged
     by the schema, but a destination row stored before the rule existed can still carry
     one, and delivery is the only place left to refuse it.
     """
-    host = urlsplit(url).hostname
-    if host is None:
-        return
-    if _as_ip(host) is not None or host == "localhost" or host.endswith(".localhost"):
-        if judge_literals:
+    unusable = f"{field} is not a URL this server can parse: {UNPARSEABLE_URL}"
+    host, dialled = urlsplit(url).hostname, dialled_host(url)
+    if host is None or dialled is None:
+        raise refusal(unusable)
+    name = _judged_host(host)
+    if _as_ip(name) is not None or name == "localhost" or name.endswith(".localhost"):
+        # A caller may only have judged the plain spelling, so another one is judged here for all.
+        if judge_literals or name != host:
             _refuse_blocked_host(host, field=field, refusal=refusal, reason_for=reason_for)
-        return  # otherwise a literal was already judged, exhaustively, by the schema
+        if name == host:
+            return  # otherwise a literal was already judged, exhaustively, by the schema
+        # Not the end of it for another spelling: `10.0.5.20.` is a name to the resolver, which
+        # may send it anywhere, and the request will ask.
 
     loop = asyncio.get_running_loop()
     try:
-        infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), _RESOLVE_TIMEOUT_SECONDS)
-    except (OSError, UnicodeError):
-        # gaierror and TimeoutError are both OSError; UnicodeError is what an
-        # undecodable IDNA label raises. All of them mean "no answer", not "blocked".
+        infos = await asyncio.wait_for(loop.getaddrinfo(dialled, None, type=socket.SOCK_STREAM), _RESOLVE_TIMEOUT_SECONDS)
+    except UnicodeError as exc:
+        # Python will not ask about a label DNS cannot carry: an empty one, or one of more than 63
+        # characters. The request would, so this is no answer to go by.
+        raise refusal(unusable) from exc
+    except OSError:
+        # gaierror and TimeoutError are both OSError. They mean "no answer", not "blocked".
         return
 
     for info in infos:
@@ -426,7 +505,7 @@ def validate_inference_base_url(value: str, *, carries_key: bool) -> str:
     host = parsed.hostname
     if not host:
         raise BlockedBaseUrl("baseUrl names no host")
-    literal = _as_ip(host)
+    literal = _as_ip(_judged_host(host))
     if literal is not None:
         reason = inference_blocked_reason(literal)
         if reason is not None:

@@ -7,12 +7,14 @@ all files live in a temporary directory, and that executable never instantiates 
 test_supervisor_stop.py, which this file runs in a process of its own, does, in a temporary home.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -57,6 +59,13 @@ case "port-busy":
         return 60000
     }
     print("\(chosen):\(requests.map(String.init).joined(separator: ","))")
+case "socket-directory":
+    // Arguments: the run folder, and the account's temporary folder ("-" for none).
+    let temporary = CommandLine.arguments[3]
+    do { print(try Supervisor.socketDirectory(run: URL(fileURLWithPath: CommandLine.arguments[2]), temporary: temporary == "-" ? nil : temporary).path) }
+    catch { print(error) }
+case "account-temporary-folder":
+    print(Supervisor.accountTemporaryFolder() ?? "none")
 case "log":
     let log = ShellLog(url: URL(fileURLWithPath: CommandLine.arguments[2]))
     log.info("survived a failed log sink")
@@ -242,17 +251,28 @@ case "health-wait":
     do {
         try Supervisor.waitForOwnHealth(
             port: Int(CommandLine.arguments[2])!,
-            backend: Supervisor.BackendStart(process: child, instanceID: CommandLine.arguments[3]),
+            backend: Supervisor.BackendStart(process: child, instanceID: CommandLine.arguments[3], shellToken: "fake-token"),
             seconds: Double(CommandLine.arguments[5])!, logURL: URL(fileURLWithPath: CommandLine.arguments[6]))
         print("accepted")
     } catch let refused as Supervisor.HealthRefusal {
-        print("refused \(refused.answer)")
+        print("refused \(refused.status) \(refused.answer)")
         print(refused.failure)
     } catch {
         print("failed")
         print(error)
     }
     if child.isRunning { child.terminate(); child.waitUntilExit() }
+case "ask":
+    // Arguments: port, token, timeout. The question about runs, as collectionRunsInProgress asks it, and how long it took.
+    let began = Date()
+    let answer = Supervisor.ask(port: Int(CommandLine.arguments[2])!, path: InAppUpdate.runsPath,
+                                token: CommandLine.arguments[3], timeout: Double(CommandLine.arguments[4])!)
+    print(answer.status.map(String.init) ?? answer.failure ?? "nothing")
+    print(Date().timeIntervalSince(began))
+    // One given up on is over for its listener too, which sees the connection close while this program still runs.
+    if answer.status == nil { Thread.sleep(forTimeInterval: 2) }
+case "probe-proxies":
+    print(Supervisor.probeConfiguration().connectionProxyDictionary.map { "\($0.count) settings" } ?? "this Mac's settings")
 default:
     fatalError("Unknown harness operation")
 }
@@ -333,6 +353,83 @@ class ShellReliabilityTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "60000:49152,0")
+
+    def socket_directory(self, place, account, temporary="t/"):
+        # `temporary` is relative to `place`, so that the limit on the whole path does not depend on where the tests run.
+        run = f"/Users/{account}/Library/Application Support/LoonInspect/run"
+        (said,) = self.run_harness("socket-directory", run, temporary, cwd=place)
+        return run, said
+
+    def test_a_long_home_directory_moves_the_socket_and_a_shorter_one_does_not(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as place:
+            temporary = Path(place, "t")
+            temporary.mkdir()
+            run, said = self.socket_directory(place, "a" * 38)
+            self.assertEqual((said, len(f"{run}/.s.PGSQL.5432")), (run, 103))
+            self.assertEqual(list(temporary.iterdir()), [], "a folder was made that nothing uses")
+            folder = temporary / "io.loonsec.looninspect.db"
+            for account in ["a" * 39, "\u00e9" * 20]:  # bytes, not characters
+                with self.subTest(account=account):
+                    _, said = self.socket_directory(place, account)
+                    self.assertTrue(os.path.samefile(said, folder), said)
+                    self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+            # This user's own from an earlier start is used again, and closed to everyone else.
+            (folder / "kept").touch()
+            folder.chmod(0o755)
+            self.socket_directory(place, "a" * 39)
+            self.assertEqual((stat.S_IMODE(folder.stat().st_mode), [path.name for path in folder.iterdir()]), (0o700, ["kept"]))
+
+    def test_a_socket_folder_that_cannot_be_used_stops_the_start_and_says_what_to_do(self):
+        makes = {
+            "a link": lambda path: path.symlink_to(path.parent.parent),
+            "a link to nothing": lambda path: path.symlink_to(path.parent / "nothing"),
+            "a file": lambda path: path.write_text("kept"),
+        }
+        for what, make in makes.items():
+            with self.subTest(what), tempfile.TemporaryDirectory(dir=self.root) as place:
+                folder = Path(place, "t/io.loonsec.looninspect.db")
+                folder.parent.mkdir()
+                make(folder)
+                before = folder.lstat()
+                run, said = self.socket_directory(place, "a" * 39)
+                self.assertTrue(said.startswith(f"The database socket would be {run}/.s.PGSQL.5432, 104 bytes, and macOS allows 103"), said)
+                self.assertTrue(said.endswith("the folder used instead, t/io.loonsec.looninspect.db, is not a directory owned by this user. "
+                                              "Move it aside, or shorten the home directory path, and open LoonInspect again."), said)
+                self.assertEqual((folder.lstat(), os.listdir(folder.parent)), (before, [folder.name]))
+        # Nothing of that name is in the way: the sentence does not ask for it to be moved.
+        for what, mode, why in [("no such folder", None, "No such file or directory"), ("a folder closed to its owner", 0o500, "Permission denied")]:
+            with self.subTest(what), tempfile.TemporaryDirectory(dir=self.root) as place:
+                if mode:
+                    Path(place, "t").mkdir(mode)
+                _, said = self.socket_directory(place, "a" * 39)
+                self.assertTrue(said.endswith(f"the folder used instead, t/io.loonsec.looninspect.db, could not be made ({why}). Check that the "
+                                              "startup disk has room, or shorten the home directory path, and open LoonInspect again."), said)
+        for temporary in ["-", "t" * 70 + "/"]:
+            with self.subTest(temporary=temporary), tempfile.TemporaryDirectory(dir=self.root) as place:
+                Path(place, "t" * 70).mkdir()
+                _, said = self.socket_directory(place, "a" * 39, temporary)
+                self.assertIn("macOS named no temporary folder for this account with room for it either", said)
+                self.assertEqual(list(Path(place, "t" * 70).iterdir()), [])
+
+    def test_the_socket_folder_is_in_this_accounts_own_temporary_folder(self):
+        # As macOS names it, whatever TMPDIR says. It is read here and nothing is made in it.
+        (named,) = self.run_harness("account-temporary-folder", env={**os.environ, "TMPDIR": "/tmp"})
+        self.assertEqual(named, os.confstr(65537))  # _CS_DARWIN_USER_TEMP_DIR, in <unistd.h>
+        info, resolved = os.stat(named), os.path.realpath(named)
+        self.assertEqual((info.st_uid, stat.S_IMODE(info.st_mode)), (os.getuid(), 0o700))
+        self.assertLessEqual(len(os.fsencode(f"{resolved}/io.loonsec.looninspect.db/.s.PGSQL.5432")), 103)
+        # The app and the helper that removes the folder are two programs, and each names it. WebKit has the folder
+        # named for the bundle identifier alone, and /tmp is every account's.
+        supervisor, helper = ((MACOS / name).read_text() for name in ("shell/Sources/LoonInspect/Supervisor.swift", "uninstall/main.swift"))
+        self.assertIn('static let socketFolderName = "io.loonsec.looninspect.db"', supervisor)
+        self.assertIn("Self.socketDirectory(run: runDir, temporary: Self.accountTemporaryFolder())", supervisor)
+        self.assertIn('socket: String(cString: temporary) + "/io.loonsec.looninspect.db")', helper)
+        self.assertIn("confstr(_CS_DARWIN_USER_TEMP_DIR, &named, named.count)", helper)
+        self.assertIn("let temporary = realpath(named, nil)", helper)  # macOS names it through its /var link, which a plan refuses
+        # Whose folder it is, held here only: a test cannot make a folder that belongs to someone else.
+        self.assertIn("(status.st_mode & S_IFMT) == S_IFDIR, status.st_uid == getuid(),", supervisor)
+        for source in (supervisor, helper):
+            self.assertNotRegex(source, r'"(/private)?/tmp')
 
     def test_closed_stderr_does_not_prevent_file_logging(self):
         target = self.root / "broken-stderr.log"
@@ -553,8 +650,8 @@ class ShellReliabilityTests(unittest.TestCase):
         # With both keys the updater starts, and the line is the ready one (SparkleUpdater.start).
         self.assertEqual(self.run_harness("in-app-update-off", "2.10.1", feed, key), ["on"])
 
-    def run_harness(self, *arguments):
-        result = subprocess.run([str(self.executable), *arguments], check=False, capture_output=True, text=True, timeout=10)
+    def run_harness(self, *arguments, **options):
+        result = subprocess.run([str(self.executable), *arguments], check=False, capture_output=True, text=True, timeout=10, **options)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()
 
@@ -786,6 +883,8 @@ class ShellReliabilityTests(unittest.TestCase):
             )
             elapsed = time.monotonic() - began
         self.assertEqual(result.returncode, 0, result.stderr)
+        # Who answers is not known until this wait is over, so no question it asks carries this start's token.
+        self.assertEqual(set(listener.tokens), {None}, "the health check carried a token")
         return result.stdout.splitlines(), elapsed, listener.requests, listener.port
 
     def test_health_from_another_program_is_refused_at_once(self):
@@ -799,7 +898,7 @@ class ShellReliabilityTests(unittest.TestCase):
         ]:
             with self.subTest(body=body):
                 lines, elapsed, requests, port = self.wait_for_health([(200, body)], THIS_INSTANCE, "live")
-                self.assertEqual(lines[0], f"refused {said}")
+                self.assertEqual(lines[0], f"refused 200 {said}")
                 sentence = "\n".join(lines[1:])
                 self.assertIn(f"Another program on this Mac answered on 127.0.0.1:{port}", sentence)
                 self.assertIn("your workspace was not opened", sentence)
@@ -807,6 +906,55 @@ class ShellReliabilityTests(unittest.TestCase):
                 self.assertNotIn(THIS_INSTANCE, sentence)
                 self.assertEqual(requests, 1)
                 self.assertLess(elapsed, 15)
+
+    def test_a_redirect_is_refused_at_once_and_never_followed(self):
+        # By the wait for the server's health, and by the question about runs, which carries this start's token: a
+        # URLSession that follows a redirect sends the request's own headers along.
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status), HealthListener([(200, {"runs": []})]) as elsewhere:
+                moved = (status, {}, ("Location", f"http://localhost:{elsewhere.port}/"))
+                lines, elapsed, requests, port = self.wait_for_health([moved], THIS_INSTANCE, "live")
+                self.assertEqual(lines[0], f"refused {status} with a redirect")
+                self.assertIn(f"Another program on this Mac answered on 127.0.0.1:{port}", lines[1])
+                self.assertLess(elapsed, 15)
+                with HealthListener([moved]) as listener:
+                    said, _ = self.run_harness("ask", str(listener.port), "fake-token", "5")
+                self.assertEqual((said, listener.tokens), (str(status), ["fake-token"]))
+                self.assertEqual((requests, elsewhere.requests), (1, 0))
+
+    def test_an_answer_that_never_completes_ends_at_the_limit(self):
+        # A quit waits for this answer on the main thread. One byte at a time restarts a request's own timeoutInterval.
+        # 120 bytes take 30 s, so 15 tells a wait that ended from one that did not, on a busy Mac too.
+        for drips in (0, 120):
+            with self.subTest(drips=drips), HealthListener([(200, {})], owes=1000, drips=drips) as listener:
+                asked = [str(self.executable), "ask", str(listener.port), "fake-token", "1.2"]
+                said, took = subprocess.run(asked, check=True, capture_output=True, text=True, timeout=25).stdout.splitlines()
+                self.assertEqual(said, "no complete answer within 1.2 s")
+                self.assertGreater(float(took), 1.1)
+                self.assertLess(float(took), 15)
+                self.assertGreater(time.monotonic() - listener.hung_up, 0.5, "the request went on after its answer was given up on")
+
+    def test_this_macs_proxy_settings_are_not_asked_about_the_backend(self):
+        # Empty, not nil: nil means this Mac's settings, and a PAC file is asked about 127.0.0.1 too.
+        self.assertEqual(self.run_harness("probe-proxies"), ["0 settings"])
+        supervisor = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text()
+        self.assertEqual(re.findall(r"URLSession\(.*", supervisor), ["URLSession(configuration: probeConfiguration(), delegate: NoRedirects(), delegateQueue: nil)"])
+
+    def test_the_runs_question_carries_the_token_which_is_kept_only_once_this_starts_backend_has_answered(self):
+        # looninspectctl can have the question asked from the moment the app opens.
+        supervisor = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text()
+        def body(head):
+            return supervisor.split(head)[1].split("\n    }\n")[0]
+        self.assertEqual(re.findall(r"^ +(?:self\.)?shellToken = \S+", supervisor, re.M), ["        self.shellToken = nil", "        shellToken = backend.shellToken"])
+        self.assertLess(body("func startBackend(").index("self.shellToken = nil"), body("func startBackend(").index("try launch(process"))
+        wait = body("func waitUntilHealthy(")
+        self.assertLess(wait.index("try Self.waitForOwnHealth("), wait.index("throw refused.failure"))
+        refused, answered = wait.split("            throw refused.failure\n        }\n")
+        self.assertNotIn("shellToken", refused, "kept before the answer, or after another program's")
+        self.assertIn("shellToken = backend.shellToken", answered)
+        self.assertIn("/api/health answered \\(refused.status) \\(refused.answer) while", refused)
+        # Without it the server answers 403, and an update would go in without the question.
+        self.assertIn("Self.ask(port: port, path: InAppUpdate.runsPath, token: token, timeout: timeout)", body("func collectionRunsInProgress("))
 
     def test_this_starts_identity_from_an_exited_backend_is_refused(self):
         lines, _, _, _ = self.wait_for_health([(200, {"status": "ok", "instanceId": THIS_INSTANCE})], THIS_INSTANCE, "exited")
@@ -1046,24 +1194,44 @@ MCP_DESCRIPTOR_ID = r"[a-fA-F0-9-]{36}"
 
 class HealthListener:
     """A loopback HTTP listener on an ephemeral port that answers every request with the next of
-    `answers` (status, JSON object or text), repeating the last. Stands where another program or
-    the backend would answer on the shell's port; nothing else is listening or reached."""
+    `answers` (status, JSON object or text, then any more headers), repeating the last. One that `owes`
+    bytes never completes: it promises that many more, sends `drips` of them a quarter of a second
+    apart, and holds the connection until the shell closes it, at `hung_up`. `tokens` has what each
+    request carried as the shell's token. Stands where another program or the backend would answer on
+    the shell's port; nothing else is listening or reached."""
 
-    def __init__(self, answers):
+    def __init__(self, answers, owes=0, drips=0):
         self.answers = list(answers)
+        self.closing = threading.Event()
+        self.hung_up = float("inf")
         self.requests = 0
+        self.tokens = []
         listener = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                status, body = listener.answers[min(listener.requests, len(listener.answers) - 1)]
+                status, body, *headers = listener.answers[min(listener.requests, len(listener.answers) - 1)]
                 listener.requests += 1
+                listener.tokens.append(self.headers.get("X-LoonInspect-Shell-Token"))
                 data = (json.dumps(body) if isinstance(body, dict) else body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json" if isinstance(body, dict) else "text/html")
-                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Length", str(len(data) + owes))
+                for name, value in headers:
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
+                for _ in range(drips):
+                    if listener.closing.wait(0.25):
+                        break
+                    try:
+                        self.wfile.write(b" ")
+                    except OSError:  # the shell has hung up
+                        break
+                if owes:
+                    with contextlib.suppress(OSError):
+                        self.rfile.read(1)  # nothing comes: it ends with the connection
+                    listener.hung_up = time.monotonic()
 
             def log_message(self, *args):
                 pass
@@ -1076,6 +1244,7 @@ class HealthListener:
         return self
 
     def __exit__(self, *exc):
+        self.closing.set()
         self.server.shutdown()
         self.server.server_close()
 

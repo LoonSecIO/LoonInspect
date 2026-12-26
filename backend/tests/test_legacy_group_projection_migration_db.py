@@ -24,6 +24,9 @@ async def test_legacy_group_projection_upgrade(monkeypatch, tmp_path, cleared):
         scripts = archived_passkey_scripts(tmp_path, "cleared") if cleared else None
         await _alembic(url, "upgrade", "f958d63e1b20" if cleared else "c1044a7e1b20", scripts)
         monkeypatch.setattr(database, "_session_factory", async_sessionmaker(engine, expire_on_commit=False))
+        # Today's model writes every column it carries, so the old schema lends it the one it lacks until the upgrade.
+        async with engine.begin() as schema:
+            await schema.execute(text("ALTER TABLE mdm_connections ADD COLUMN retired_at timestamptz"))
         async with database.unscoped_session() as db:
             await bootstrap_tenants(db)
 
@@ -62,6 +65,8 @@ async def test_legacy_group_projection_upgrade(monkeypatch, tmp_path, cleared):
                     cid = connection.id
                 await db.commit()
 
+        async with engine.begin() as schema:
+            await schema.execute(text("ALTER TABLE mdm_connections DROP COLUMN retired_at"))
         # To head, not to the revision that fixed the projections: the reviewer below signs in
         # through today's app, which reads every column the models carry.
         await _alembic(url, "upgrade", "head")

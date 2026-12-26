@@ -10,7 +10,8 @@ import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { listDestinations } from "@/features/destinations/api";
 import type { Destination } from "@/features/destinations/types";
-import { deleteConnection, listConnections, listSyncStatus, reEmitConnection, syncConnection } from "@/features/mdm/api";
+import { deleteConnection, listConnections, listSyncStatus, reEmitConnection, retireConnection, syncConnection } from "@/features/mdm/api";
+import { mdmName } from "@/features/mdm/provider";
 import type { MdmConnection, MdmSyncStatus } from "@/features/mdm/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -33,7 +34,8 @@ export function ConnectionsPage() {
   const [formMode, setFormMode] = useState<FormMode>("closed");
   // A save on its way: Edit waits for the answer, which is about the form that sent it.
   const [saving, setSaving] = useState(false);
-  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  // The row being asked about, and whether the question is to retire it or to delete it.
+  const [pending, setPending] = useState<{ id: number; act: "retire" | "delete" } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [syncStatuses, setSyncStatuses] = useState<Record<number, MdmSyncStatus>>({});
@@ -164,18 +166,17 @@ export function ConnectionsPage() {
     }
   }
 
-  async function handleDelete(id: number) {
+  async function handlePending({ id, act }: { id: number; act: "retire" | "delete" }) {
     setDeleting(true);
     setDeleteError(null);
     try {
-      await deleteConnection(id);
-      setPendingDeleteId(null);
+      await (act === "retire" ? retireConnection(id) : deleteConnection(id));
+      setPending(null);
       await refresh();
     } catch (caught) {
-      // refresh() reports its own failures, so this catch is the delete call's.
-      setDeleteError(
-        caught instanceof ApiError && caught.detail ? caught.detail : t.settings.errorDeleting
-      );
+      // refresh() reports its own failures, so this catch is the call's own.
+      const own = act === "retire" ? t.settings.errorRetiring : t.settings.errorDeleting;
+      setDeleteError(caught instanceof ApiError && caught.detail ? caught.detail : own);
     } finally {
       setDeleting(false);
     }
@@ -262,7 +263,7 @@ export function ConnectionsPage() {
                 <td className="px-4 py-2">
                   {connection.name}
                   {/* The sweep's refusal, on the row that can fix it (#393). The sentence is
-                      the server's — it names this connection and the missing field — so only
+                      the server's — it names this connection and what to change — so only
                       the label around it is translated. */}
                   {connection.credentialProblem && (
                     <p className="mt-1 max-w-md text-xs text-destructive">
@@ -270,11 +271,31 @@ export function ConnectionsPage() {
                       {connection.credentialProblem}
                     </p>
                   )}
+                  {/* The preview's own switch, off on this server (#1228): the row says why nothing runs. */}
+                  {connection.unavailableReason && (
+                    <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                      <span className="font-medium">{t.settings.unavailable}</span> {connection.unavailableReason}
+                    </p>
+                  )}
                 </td>
-                <td className="px-4 py-2">{connection.provider}</td>
-                <td className="px-4 py-2">{connection.baseUrl}</td>
+                <td className="px-4 py-2">
+                  {mdmName(connection.provider)}
+                  {connection.provider === "addigy" && (
+                    <span className="ml-2 rounded border px-1.5 py-0.5 text-xs text-muted-foreground">{t.settings.preview}</span>
+                  )}
+                </td>
+                <td className="px-4 py-2">
+                  {connection.baseUrl}
+                  {connection.organizationId && (
+                    <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{t.settings.organization(connection.organizationId)}</p>
+                  )}
+                </td>
                 <td className="px-4 py-2">{connection.patchManagementProvider}</td>
-                <td className="px-4 py-2">{connection.isActive ? t.settings.active : t.settings.inactive}</td>
+                <td className="px-4 py-2">
+                  {connection.retiredAt
+                    ? t.settings.retired(new Date(connection.retiredAt).toLocaleDateString(locale))
+                    : connection.isActive ? t.settings.active : t.settings.inactive}
+                </td>
                 <td className="px-4 py-2 text-xs">
                   {(() => {
                     const state = syncStatuses[connection.id];
@@ -292,36 +313,45 @@ export function ConnectionsPage() {
                   })()}
                 </td>
                 <td className="px-4 py-2">
-                  {pendingDeleteId === connection.id ? (
-                    <div className="flex items-center justify-end gap-2">
-                      <span className="text-xs text-muted-foreground">{t.settings.deleteConfirm(connection.name)}</span>
+                  {pending?.id === connection.id ? (
+                    // The question sits over its answers and is narrower than a phone, so a table scrolled to its
+                    // buttons still shows every word of what they do.
+                    <div className="ml-auto flex w-72 flex-wrap justify-end gap-2">
+                      <span className="w-full whitespace-normal text-right text-xs text-muted-foreground">
+                        {pending.act === "retire"
+                          ? t.settings.retireConfirm(connection.name)
+                          : t.settings.deleteConfirm(connection.name, Boolean(connection.retiredAt))}
+                      </span>
                       <Button
-                        variant="destructive"
+                        variant={pending.act === "retire" ? "default" : "destructive"}
                         size="sm"
                         disabled={deleting}
-                        onClick={() => handleDelete(connection.id)}
+                        onClick={() => handlePending(pending)}
                       >
-                        {deleting ? t.settings.deleting : t.settings.confirm}
+                        {pending.act === "retire"
+                          ? deleting ? t.settings.retiring : t.settings.retire
+                          : deleting ? t.settings.deleting : t.settings.confirm}
                       </Button>
                       <Button
                         variant="outline"
                         size="sm"
                         disabled={deleting}
-                        onClick={() => setPendingDeleteId(null)}
+                        onClick={() => setPending(null)}
                       >
                         {t.settings.cancel}
                       </Button>
                     </div>
                   ) : (
                     <div className="flex justify-end gap-2">
-                      {canSync && (
+                      {canSync && !connection.retiredAt && (
                         <Button
                           variant="outline"
                           size="sm"
                           disabled={
                             syncingId === connection.id ||
                             syncStatuses[connection.id]?.status === "syncing" ||
-                            !connection.isActive
+                            !connection.isActive ||
+                            Boolean(connection.unavailableReason)
                           }
                           onClick={() => handleSync(connection.id)}
                         >
@@ -335,7 +365,7 @@ export function ConnectionsPage() {
                           {t.settings.syncNow}
                         </Button>
                       )}
-                      {canReEmit && (
+                      {canReEmit && !connection.retiredAt && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -346,8 +376,9 @@ export function ConnectionsPage() {
                         </Button>
                       )}
                       {/* A link, not a download (#536): the report is a page now, Download is on it, and the
-                          link carries this row's connection so the page opens on the one that was clicked. */}
-                      {canAudit && (
+                          link carries this row's connection so the page opens on the one that was clicked. The
+                          report's rules describe Jamf's own reporting, so only a Jamf row has one. */}
+                      {canAudit && connection.provider === "jamf" && (
                         <Link to={`/posture/compliance?connectionID=${connection.id}`} className="inline-flex h-9 items-center rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent hover:text-accent-foreground">
                           <FileText className="mr-1 h-3 w-3" />{t.settings.evidenceReport}
                         </Link>
@@ -355,9 +386,14 @@ export function ConnectionsPage() {
                       {canWrite && (
                         <>
                           <Button variant="outline" size="sm" disabled={saving} onClick={() => setFormMode(connection.id)}>
-                            {t.settings.edit}
+                            {connection.retiredAt ? t.settings.reconnect : t.settings.edit}
                           </Button>
-                          <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(connection.id)}>
+                          {!connection.retiredAt && (
+                            <Button variant="outline" size="sm" onClick={() => setPending({ id: connection.id, act: "retire" })}>
+                              {t.settings.retire}
+                            </Button>
+                          )}
+                          <Button variant="destructive" size="sm" onClick={() => setPending({ id: connection.id, act: "delete" })}>
                             {t.settings.delete}
                           </Button>
                         </>
@@ -378,7 +414,7 @@ export function ConnectionsPage() {
                   <td className="px-4 pb-3" colSpan={7}>
                     <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-sm">
                       <p className="font-medium">{t.settings.reEmitTitle}</p>
-                      <p className="text-muted-foreground">{t.settings.reEmitHelp(devices, megabytes)}</p>
+                      <p className="text-muted-foreground">{t.settings.reEmitHelp(mdmName(connection.provider), devices, megabytes)}</p>
                       <label className="flex flex-wrap items-center gap-2">
                         <span>{t.settings.reEmitDestination}</span>
                         <select
@@ -436,10 +472,10 @@ export function ConnectionsPage() {
         </table>
       </div>
 
-      {/* What each Jamf connection collects, and when (#27). The connection holds
+      {/* What each connection collects, and when (#27). The connection holds
           credentials; the pulls live here. */}
       {connections
-        .filter((connection) => connection.provider === "jamf")
+        .filter((connection) => !connection.retiredAt)
         .map((connection) => (
           <CollectionsPanel
             key={connection.id}

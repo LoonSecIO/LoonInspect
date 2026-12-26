@@ -7,8 +7,12 @@ here (#231) against a stub session."""
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 import socket
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -250,6 +254,111 @@ async def test_a_200_that_is_not_json_is_a_failed_attempt_not_an_escape() -> Non
     assert calls == 4
 
 
+# --- how much of an answer is read ------------------------------------------------
+#
+# Over a real connection: a mock transport's answer is in memory before the code under test
+# sees it, so it cannot show what was left unread.
+
+LIMIT = 64 * 1024
+
+
+@asynccontextmanager
+async def _collector(monkeypatch: pytest.MonkeyPatch, head: bytes, *pieces: bytes) -> AsyncIterator[list[int]]:
+    """A collector on a loopback port that answers every request with `head`, then `pieces`
+    for as long as it is read. Yields how many bytes of body each connection could write."""
+    from app.core.config import settings as app_settings
+
+    monkeypatch.setattr(sharing, "_MAX_ANSWER_BYTES", LIMIT)
+    monkeypatch.setattr(sharing, "_RETRY_DELAYS", ())
+    written: list[int] = []
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        at = len(written)
+        written.append(0)
+        try:
+            request = await reader.readuntil(b"\r\n\r\n")
+            assert b"accept-encoding: identity\r\n" in request.lower()
+            await reader.readexactly(len(b'{"contract":"v1"}'))
+            writer.write(b"HTTP/1.1 " + head + b"\r\nConnection: close\r\n\r\n")
+            for piece in pieces:
+                writer.write(piece)
+                await writer.drain()
+                written[at] += len(piece)
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(app_settings, "sharing_endpoint", f"http://127.0.0.1:{port}/v1/exchange")
+        yield written
+
+
+@pytest.mark.asyncio
+async def test_an_answer_is_read_up_to_the_limit_and_no_further(monkeypatch) -> None:
+    whole = b'"' + b"a" * (LIMIT - 2) + b'"'
+    async with _collector(monkeypatch, b"200 OK", whole[:1000], whole[1000:]):
+        assert len((await post_exchange({"contract": "v1"})).response) == LIMIT - 2
+
+    async with _collector(monkeypatch, b"200 OK", whole, b" "):
+        with pytest.raises(sharing.AnswerTooLarge):
+            await post_exchange({"contract": "v1"})
+
+
+@pytest.mark.asyncio
+async def test_an_endless_answer_is_dropped_where_it_passes_the_limit(monkeypatch) -> None:
+    """Dropped, not read and then measured: the collector cannot get the rest of it out."""
+    pieces = [b" " * LIMIT] * 1000
+    async with _collector(monkeypatch, b"200 OK", *pieces) as written:
+        with pytest.raises(sharing.AnswerTooLarge):
+            await post_exchange({"contract": "v1"})
+    assert written[0] < len(pieces) * LIMIT
+
+
+@pytest.mark.asyncio
+async def test_a_compressed_answer_is_never_unpacked(monkeypatch) -> None:
+    """Nobody asked for one, and a small one can unpack to a thousand times its size."""
+    packed = gzip.compress(b'{"contract":"v1","pad":"' + b"0" * (LIMIT * 100) + b'"}')
+    assert len(packed) < LIMIT
+    async with _collector(monkeypatch, b"200 OK\r\nContent-Encoding: gzip", packed):
+        with pytest.raises(ValueError) as refused:
+            await post_exchange({"contract": "v1"})
+    assert "a body that is not JSON" in sharing._failure_sentence(refused.value)
+
+
+@pytest.mark.asyncio
+async def test_the_body_of_a_refusal_is_not_read(monkeypatch) -> None:
+    """The status is the whole answer, so an endless error page costs nothing either."""
+    pieces = [b" " * LIMIT] * 1000
+    async with _collector(monkeypatch, b"503 Service Unavailable", *pieces) as written:
+        with pytest.raises(httpx.HTTPStatusError):
+            await post_exchange({"contract": "v1"})
+    assert written[0] < len(pieces) * LIMIT
+
+
+@pytest.mark.asyncio
+async def test_an_answer_nested_too_deeply_is_a_failed_attempt() -> None:
+    """`json` raises a RecursionError for one, which is not a ValueError: it went past the
+    retries and past `run_exchange`, so the day had no row and the next tick sent again."""
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, content=b"[" * 200_000)
+
+    with pytest.raises(ValueError):
+        await post_exchange({"contract": "v1"}, transport=httpx.MockTransport(handler))
+    assert calls == 4
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_brings_nothing() -> None:
+    result = await post_exchange({"contract": "v1"}, transport=httpx.MockTransport(lambda _: httpx.Response(200)))
+    assert result.response == {}
+
+
 # --- due-ness ---------------------------------------------------------------------
 
 
@@ -415,6 +524,17 @@ async def test_a_200_that_is_not_json_says_something_else_answered(endpoint) -> 
     assert "captive portal" in sentence
 
 
+@pytest.mark.asyncio
+async def test_an_answer_too_large_says_so(endpoint, monkeypatch) -> None:
+    handler = httpx.MockTransport(lambda _: httpx.Response(200, content=b" " * (8 * 1024 * 1024 + 1)))
+    with pytest.raises(sharing.AnswerTooLarge) as refused:
+        await post_exchange({"contract": "v1"}, transport=handler)
+    assert sharing._failure_sentence(refused.value) == (
+        "collector.example.test answered with more than 8 MiB, far more than the collector sends, so something else "
+        "probably answered — usually a proxy or a captive portal. Tried 4 times."
+    )
+
+
 def test_every_failure_shape_has_its_line_in_the_step_through(endpoint) -> None:
     """`docs/diagnosability.md` rule 4: the words ship with their step-through. Each shape
     the sentence can take is looked for, by its opening words, in troubleshooting.md §5
@@ -433,6 +553,7 @@ def test_every_failure_shape_has_its_line_in_the_step_through(endpoint) -> None:
         (httpx.ReadTimeout("timed out", request=request), "No answer from"),
         (httpx.ConnectError("[Errno -2] Name or service not known", request=request), "Could not connect to"),
         (ValueError("Expecting value"), "answered 200 with a body that is not JSON"),
+        (sharing.AnswerTooLarge("too large"), "answered with more than 8 MiB"),
     ):
         sentence = sharing._failure_sentence(exc)
         assert words in sentence, f"the sentence no longer says {words!r}: {sentence}"

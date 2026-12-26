@@ -21,7 +21,13 @@ from app.mdm.jamf.client import (
     parse_webhook_event,
 )
 from app.mdm.jamf.contract import V0_SECTIONS, canonicalize_computer, with_extension_attribute_carriers
-from app.mdm.jamf.errors import computer_read_error, fetch_error, refused_value_error
+from app.mdm.jamf.errors import (
+    WEBHOOK_COMPUTER,
+    computer_read_error,
+    fetch_error,
+    refused_read_error,
+    refused_value_error,
+)
 from app.mdm.jamf.inventory import capture_aperture, log_unanswered, note_unanswered
 from app.models.schema import Run
 from app.observations.contract import Aperture, Observation
@@ -101,8 +107,9 @@ def interpret_computer(
 
 
 async def log_unanswered_sections(db: AsyncSession, run: Run, raw: dict, sections: Sequence[str]) -> None:
-    """One read's version of the sweep's line for a list section Jamf answered without (#1265)."""
-    await log_unanswered(db, run, note_unanswered({}, raw, sections))
+    """One read's version of the sweep's line for a list section Jamf answered without (#1265), and of its line for an
+    extension attribute list (#1320)."""
+    await log_unanswered(db, run, note_unanswered(None, raw, sections))
 
 
 def refresh_failure(exc: BaseException, *, jamf_id: str) -> str | None:
@@ -113,5 +120,6 @@ def refresh_failure(exc: BaseException, *, jamf_id: str) -> str | None:
 
 
 def webhook_failure(exc: BaseException, *, jamf_id: str) -> str:
-    """The same for a webhook's run, which records every failure under some sentence."""
-    return refused_value_error(exc, jamf_id=jamf_id) or fetch_error(exc)
+    """The same for a webhook's run, which records every failure under some sentence. A read Jamf Pro refused names
+    the privilege the API Role needs, in the words Update this device uses (#1378)."""
+    return refused_value_error(exc, jamf_id=jamf_id) or refused_read_error(exc, read=WEBHOOK_COMPUTER) or fetch_error(exc)

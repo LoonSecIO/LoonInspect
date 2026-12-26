@@ -16,7 +16,7 @@ import uuid as uuidlib
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -24,6 +24,7 @@ pytestmark = [
 ]
 
 from app.core.runs import TRIGGER_SWEEP  # noqa: E402
+from tests.connection_rows import remove_connections  # noqa: E402
 from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
 
 KIND = "extension_attribute_definition"
@@ -33,7 +34,7 @@ KIND = "extension_attribute_definition"
 async def connection(db):
     """A Jamf connection, removed with everything under it afterwards; the spans and
     apertures cascade in the database."""
-    from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
+    from app.models.schema import MdmConnection
 
     row = MdmConnection(
         name=f"ea census {uuidlib.uuid4().hex[:8]}",
@@ -49,12 +50,7 @@ async def connection(db):
         yield row
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await remove_connections(db, connection_id)
         await db.commit()
 
 

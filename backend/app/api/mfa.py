@@ -28,7 +28,7 @@ from app.api.auth import (
 )
 from app.core import mfa
 from app.core.audit import AuditAction, audit
-from app.core.auth import Principal, as_utc, authorize_factor_change, current_principal
+from app.core.auth import Principal, as_utc, authorize_factor_change, current_principal, lock_active_session
 from app.core.database import get_db, session_for_tenant
 from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID
 from app.models.schema import AuthIdentity
@@ -130,9 +130,9 @@ async def regenerate_recovery_codes(
     second step is locked this is refused too."""
     _session_only(principal)
     account = principal.account
-    identity = mfa.confirmed(account)
-    if identity is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This account has no second factor. Set one up first.")
+    no_factor = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This account has no second factor. Set one up first.")
+    if mfa.confirmed(account) is None:
+        raise no_factor
     ip, now = _client_ip(request), datetime.now(UTC)
     account_locked = HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=_SECOND_STEP_LOCKED)
     # Finish the browser read before opening the counts session. A commit returns the connection
@@ -157,8 +157,16 @@ async def regenerate_recovery_codes(
             # Sent together with the answer that used the budget up: not checked.
             await _lock_second_step(counts, account, ip, now, at="recovery codes")
             raise account_locked
+        # As the sign-in step does it: on the factor as reread under the account row's lock, which is
+        # taken at home whichever tenant this session acts for. A session ended meanwhile is a 401.
+        account, _ = await lock_active_session(db, principal)
+        identity = mfa.confirmed(account)
+        if identity is None:
+            raise no_factor
         step = mfa.verify_code(identity.secret_encrypted or "", payload.code, identity.last_otp_step, now=now)
         if step is None:
+            # Ends the lock, and hands the connection back before the refusal is counted on the other session.
+            await db.commit()
             await _record_failure(counts, account.email, ip)
             if refused >= _SECOND_STEP_ACCOUNT_BUDGET:
                 await _lock_second_step(counts, account, ip, now, at="recovery codes")

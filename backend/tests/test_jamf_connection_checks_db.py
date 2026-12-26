@@ -121,7 +121,7 @@ async def test_test_connection_answers_and_audits_as_before(client, audit_record
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == answer
+    assert response.json() == answer | {"organizationId": None}  # an Addigy token's, so never Jamf's (#1228)
     [record] = [record for record in audit_records if record["action"] == "connection.tested"]
     reason = {key: value for key, value in record["metadata"].items() if key in ("reason", "status_code")}
     assert (record["outcome"], reason) == audited

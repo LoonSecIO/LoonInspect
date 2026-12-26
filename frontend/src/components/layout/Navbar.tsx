@@ -15,6 +15,7 @@ export function Navbar() {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
+  const signingOut = useAuthStore((state) => state.signingOut);
 
   async function handleSignOut() {
     await logout();
@@ -54,10 +55,11 @@ export function Navbar() {
               </span>
               <button
                 type="button"
-                aria-label={t.auth.signOut}
-                title={t.auth.signOut}
+                aria-label={signingOut ? t.auth.signingOut : t.auth.signOut}
+                title={signingOut ? t.auth.signingOut : t.auth.signOut}
                 onClick={handleSignOut}
-                className="flex h-9 w-9 items-center justify-center rounded-md border border-input bg-background hover:bg-accent"
+                disabled={signingOut}
+                className="flex h-9 w-9 items-center justify-center rounded-md border border-input bg-background hover:bg-accent disabled:opacity-50"
               >
                 <LogOut className="h-4 w-4" />
               </button>

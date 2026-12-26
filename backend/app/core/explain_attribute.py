@@ -19,6 +19,7 @@ from app.core.local_inference import sensitive_text_destination
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.models.schema import ChangePolicy, Device, DeviceChange, ObservationSection, ObservationSpan
 from app.schemas.patch_plans import DeviceScope
+from app.schemas.payload import PROVIDER_NAMES, MdmProvider
 
 FIELDS_BY_SOURCE = {
     "inventory": frozenset({"current_value", "attribute_label", "origin", "data_type", "same_value_count", "top_value"})
@@ -133,6 +134,7 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
     if mac is None:
         raise ValueError("attribute_subject_unavailable")
     ref = Reference("attribute", key)
+    mdm = PROVIDER_NAMES[MdmProvider(mac.mdm_provider)]
     ea = key.startswith("ea:")
     attribute = None
     if ea:
@@ -148,12 +150,12 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
         elif await db.scalar(definition.with_only_columns(ObservationSpan.id)) is None:
             raise ValueError("attribute_subject_unavailable")
         chartable = ea_chartable(await db.scalar(select(ChangePolicy.overrides)) or {}, key)
-        origin = "Jamf extension attribute"
+        origin = f"{mdm} extension attribute"
     else:
         attribute = next((item for item in inventory_attributes(EffectivePolicy()) if item.key == key), None)
         if attribute is None:
             raise ValueError("attribute_subject_unavailable")
-        origin = "Jamf inventory"
+        origin = f"{mdm} inventory"
         chartable = attribute.chartable
         metadata = [
             Fact("attribute_label", "Attribute", attribute.label, ref, model_eligible=True),

@@ -35,25 +35,39 @@ interface IntelligenceStore {
   /** `visibleNavigation`'s data gate, held as state so a selector never builds a new Set. */
   answering: ReadonlySet<string>;
   load: () => Promise<void>;
+  /** Back to off when the account it was read for leaves (`NavigationProvider`). An answer
+   *  still out then is dropped. */
+  forget: () => void;
 }
 
 const NONE: ReadonlySet<string> = new Set();
 const OFFERED: ReadonlySet<string> = new Set([INTELLIGENCE_ACCESS]);
 const OFF = { enabled: false, submissions: false, receipts: false, answering: NONE };
 
+/** Which account's session the contents belong to, as `attentionStore` counts it: bumped by
+ *  `forget`, and read back by a `load` once its answer is in. */
+let generation = 0;
+
 export const useIntelligenceStore = create<IntelligenceStore>((set) => ({
   ...OFF,
 
   async load() {
+    const mine = generation;
     try {
       const status = await apiRequest<Status>("/system/intelligence");
+      if (mine !== generation) return;
       const enabled = status.enabled === true;
       const receipts = status.receipts === true;
       const listed = enabled || receipts || status.casesToWithdraw === true;
       set({ enabled, submissions: status.submissions === true, receipts, answering: listed ? OFFERED : NONE });
     } catch {
-      set(OFF);
+      if (mine === generation) set(OFF);
     }
+  },
+
+  forget() {
+    generation += 1;
+    set(OFF);
   }
 }));
 

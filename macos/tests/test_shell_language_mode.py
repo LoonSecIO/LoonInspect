@@ -25,7 +25,7 @@ from shell_build import MACOS, environment, language_mode
 SOURCES = MACOS / "shell/Sources/LoonInspect"
 GATE = '"/private/var/run/io.loonsec.looninspect.maintenance"'
 REAL = ["InventorySocket", "AppDelegate", "WorkspacePrivacy", "InAppUpdating", "ManagedSettings", "StatusView", "MacGuideWindow",
-        "ExportDestination", "PageFindController", "PageFindBridge", "WindowNavigationController"]
+        "ExportDestination", "ExternalLink", "PageFindController", "PageFindBridge", "WindowNavigationController"]
 CHECK = MACOS / "scripts/check-delegate-methods.sh"
 # What WebKit, AppKit and Sparkle ask each class for by name: the list the app's build is held to.
 METHODS = [line.split() for line in (MACOS / "shell/delegate-methods.txt").read_text().splitlines() if line and line[0] != "#"]
@@ -118,11 +118,12 @@ class ShellLanguageMode(unittest.TestCase):
         self.assertEqual(self.not_answered("webView:noSuchMethod:"), ["webView:noSuchMethod:"])
 
     def test_the_builds_own_check_reads_the_same_from_the_program(self):
-        # This program has every class but the two that need Sparkle, so the check names their methods and no other.
+        # This program has every class but the two that need Sparkle and the supervisor's own, for which a fake stands
+        # in, so the check names their methods and no other.
         checked = subprocess.run([CHECK, self.shell], env=environment(), capture_output=True, text=True, timeout=60)
         self.assertEqual(checked.returncode, 1, checked.stderr)
         for owner, method in METHODS:
-            self.assertIs(f" {owner}.{method}" in checked.stderr, owner in ("SparkleUpdater", "UserDriver"), f"{owner} {method}")
+            self.assertIs(f" {owner}.{method}" in checked.stderr, owner in ("NoRedirects", "SparkleUpdater", "UserDriver"), f"{owner} {method}")
 
     def test_no_method_only_nearly_matches_its_protocol(self):
         # In any of the files, and for a method not listed above: the compiler says so and builds it anyway.

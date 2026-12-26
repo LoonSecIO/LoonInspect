@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { answeringKeys } from "./corpusStore";
+import { describe, expect, it, vi } from "vitest";
+import { apiRequest } from "@/config/api";
+import { answeringKeys, useCorpusStore } from "./corpusStore";
+
+vi.mock("@/config/api", () => ({ apiRequest: vi.fn() }));
 
 /** The one decision this store makes (#529), held where the node lane can hold it: what the
  *  navigation tree is handed, for each of the three reads. */
@@ -17,5 +20,32 @@ describe("answeringKeys", () => {
     // A date left over from a previous answer cannot list the entry under either of them.
     expect([...answeringKeys("failed", "2026-09-17")]).toEqual([]);
     expect([...answeringKeys("loading", "2026-09-17")]).toEqual([]);
+  });
+});
+
+describe("forget", () => {
+  const store = () => useCorpusStore.getState();
+  const FRESH = { read: "loading", corpusAsOf: null, answering: new Set() };
+
+  it("goes back to what a page load gives when the account it was read for leaves", async () => {
+    vi.mocked(apiRequest).mockResolvedValue({ corpusAsOf: "2026-09-17" });
+    await store().load();
+    expect(store()).toMatchObject({ read: "read", corpusAsOf: "2026-09-17", answering: new Set(["corpus"]) });
+    store().forget();
+    expect(store()).toMatchObject(FRESH);
+  });
+
+  it.each(["an answer", "a failure"])("takes nothing from %s that arrives after the next account's own", async (late) => {
+    let arrive!: () => void;
+    vi.mocked(apiRequest).mockReturnValueOnce(new Promise((resolve, reject) => {
+      arrive = () => (late === "an answer" ? resolve({ corpusAsOf: "2026-09-17" }) : reject(new Error("no answer")));
+    }));
+    const slow = store().load();
+    store().forget();
+    vi.mocked(apiRequest).mockResolvedValue({ corpusAsOf: null });
+    await store().load();
+    arrive();
+    await slow;
+    expect(store()).toMatchObject({ read: "read", corpusAsOf: null, answering: new Set() });
   });
 });

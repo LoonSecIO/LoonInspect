@@ -29,6 +29,8 @@ export interface Device {
   department: string | null;
   /** The first clean census that did not name this Mac (#183): null means Jamf returned it, non-null starts the seven-day tail. */
   departedAt: string | null;
+  /** When its connection was retired, which takes it out of the fleet at once. Null for a live connection. */
+  connectionRetiredAt?: string | null;
   /** The list's per-Mac rollup (#535) — apps, never findings summed across them — counted
    *  server-side over this Mac's own copies. Absent on the device detail response, which
    *  computes the same three numbers from the app rows it already holds; null on the list

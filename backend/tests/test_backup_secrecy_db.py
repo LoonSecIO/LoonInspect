@@ -125,9 +125,10 @@ async def _write_this_modules_rows(db) -> None:
     )
 
 
-@pytest_asyncio.fixture(scope="session", loop_scope="session")
+@pytest_asyncio.fixture(scope="module", loop_scope="session")
 async def stored():
-    """The three rows this module reads, cleared away either side of the run."""
+    """The three rows this module reads, cleared away either side of it. Not session-scoped: that teardown waits for
+    the run's last test, and a later file that saves an Anthropic card only when there is none would use this one."""
     from app.core.bootstrap import bootstrap_tenants
     from app.core.database import init_db, session_for_tenant, unscoped_session
     from app.core.tenancy import OPERATIONAL_TENANT_ID

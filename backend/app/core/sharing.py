@@ -25,6 +25,7 @@ signature moves, checked whole, and held for the organizations whose tier earns 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from dataclasses import dataclass
@@ -336,6 +337,9 @@ logger = logging.getLogger(__name__)
 
 _RETRY_DELAYS = (2, 8, 30)
 _TIMEOUT_SECONDS = 10.0
+# The most of an answer that is read. Today's is a few kilobytes, and the collector runs where
+# an answer cannot pass 6 MB, so a richer one still fits.
+_MAX_ANSWER_BYTES = 8 * 1024 * 1024
 _LOG_RETENTION = timedelta(days=90)
 
 # What started an exchange, on its share-log row (#408). `manual` is the runs table's word
@@ -447,6 +451,30 @@ class ExchangeResult:
     promotions_shed: bool = False
 
 
+class AnswerTooLarge(ValueError):
+    """The exchange was answered with more than `_MAX_ANSWER_BYTES`."""
+
+
+async def _read_answer(response: httpx.Response) -> dict:
+    """The answer's JSON, `{}` for an empty body, or a `ValueError` when it cannot be read.
+
+    Bounded while it streams, so what is refused is never held whole. Counted as sent, because
+    httpx undoes a Content-Encoding before it hands a chunk over, which is too late for a limit.
+    The exchange asks for `identity`, so an answer compressed anyway reads as not JSON.
+    """
+    body = bytearray()
+    # A transport that answers from memory, as the test suite's does, has nothing left to stream.
+    async for chunk in response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw():
+        body += chunk
+        if len(body) > _MAX_ANSWER_BYTES:
+            raise AnswerTooLarge(f"the answer passed {_MAX_ANSWER_BYTES} bytes")
+    try:
+        return json.loads(body) if body else {}
+    except RecursionError:
+        # Not a ValueError, so it would pass every handler between here and the share log.
+        raise ValueError("the answer is nested too deeply to read") from None
+
+
 async def post_exchange(request_body: dict, *, transport: httpx.AsyncBaseTransport | None = None) -> ExchangeResult:
     """POST with in-run backoff. A 413 sheds the reveals and resends on the next
     attempt in the same schedule, per the contract; anything else exhausts the delays
@@ -460,12 +488,12 @@ async def post_exchange(request_body: dict, *, transport: httpx.AsyncBaseTranspo
     body too large with them must still be able to arrive without them.
 
     "Anything else" includes a 200 whose body is not JSON — a captive portal or a
-    misconfigured CDN answering with text/html. `response.json()` raises
-    `json.JSONDecodeError`, a `ValueError` and not an `httpx.HTTPError`, so it is
+    misconfigured CDN answering with text/html — and one too large to read.
+    `_read_answer` raises a `ValueError` for both, not an `httpx.HTTPError`, so it is
     caught alongside one here (the same pairing `update_check._ask` uses against the
     same hazard). Without it the decode error escaped the loop and the
     caller both, and the day's attempt was never logged."""
-    headers = {"User-Agent": build_user_agent("exchange")}
+    headers = {"User-Agent": build_user_agent("exchange"), "Accept-Encoding": "identity"}
     async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
         body = request_body
         # Sticky rather than recomputed from `body`: it is the record of what this run
@@ -477,14 +505,14 @@ async def post_exchange(request_body: dict, *, transport: httpx.AsyncBaseTranspo
             if delay:
                 await asyncio.sleep(delay)
             try:
-                response = await client.post(app_settings.sharing_endpoint, json=body, headers=headers)
-                if response.status_code == 413 and (body.get("reveals") or body.get("promotions")):
-                    reveals_shed = reveals_shed or bool(body.get("reveals"))
-                    promotions_shed = promotions_shed or bool(body.get("promotions"))
-                    body = {key: value for key, value in body.items() if key != "promotions"} | {"reveals": []}
-                    continue
-                response.raise_for_status()
-                return ExchangeResult(response.json() if response.content else {}, reveals_shed, promotions_shed)
+                async with client.stream("POST", app_settings.sharing_endpoint, json=body, headers=headers) as response:
+                    if response.status_code == 413 and (body.get("reveals") or body.get("promotions")):
+                        reveals_shed = reveals_shed or bool(body.get("reveals"))
+                        promotions_shed = promotions_shed or bool(body.get("promotions"))
+                        body = {key: value for key, value in body.items() if key != "promotions"} | {"reveals": []}
+                        continue
+                    response.raise_for_status()  # a refusal's body is never read
+                    return ExchangeResult(await _read_answer(response), reveals_shed, promotions_shed)
             except (httpx.HTTPError, ValueError) as exc:
                 last_error = exc
         raise last_error if last_error else RuntimeError("exchange failed")
@@ -509,6 +537,11 @@ def _failure_sentence(exc: Exception) -> str:
         return f"No answer from {host} within {_TIMEOUT_SECONDS:g} seconds." + tried
     if isinstance(exc, httpx.ConnectError):
         return f"Could not connect to {host}: {transport_failure(exc)}" + tried
+    if isinstance(exc, AnswerTooLarge):
+        return (
+            f"{host} answered with more than {_MAX_ANSWER_BYTES // 1024**2} MiB, far more than the collector sends, so "
+            "something else probably answered — usually a proxy or a captive portal." + tried
+        )
     if isinstance(exc, ValueError):
         # post_exchange's undecodable-200 case (#82).
         return (

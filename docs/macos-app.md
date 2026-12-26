@@ -131,12 +131,13 @@ web view: `~/Library/WebKit/io.loonsec.looninspect` (the page's site data),
 temporary and cache entries under `/var/folders` that WebKit's own processes make.
 
 **The socket path.** `sockaddr_un.sun_path` is 104 bytes on macOS, terminator included, and
-`/Users/<name>/Library/Application Support/LoonInspect/run/.s.PGSQL.5432` leaves about 30
-characters for the account name. A longer home directory path gets the socket in
-`/tmp/io.loonsec.looninspect.<uid>`, a 0700 directory of this user's, where Postgres puts its
-own by default; the shell checks that directory is a directory and this user's before using it,
-and `shell.log` says when it did. The lock, the port file and the logs stay in the support
-directory either way.
+`/Users/<name>/Library/Application Support/LoonInspect/run/.s.PGSQL.5432` leaves 38 bytes for the
+account name. A longer home directory path gets the socket in `io.loonsec.looninspect.db`, a 0700
+folder in the temporary folder macOS keeps for this account alone (`getconf DARWIN_USER_TEMP_DIR`
+prints it, under `/var/folders`); the shell checks that it is a folder and this user's before using
+it, and `shell.log` says when it did. The lock, the port file and the logs stay in the support
+directory either way. `LoonInspect-Uninstall` lists and removes that folder. Through 1.9.0 the socket
+went in `/tmp/io.loonsec.looninspect.<uid>`: nothing uses that folder now, and macOS clears it.
 
 **The secrets** are three generic passwords in the login keychain under the service
 `LoonInspect`: `ENCRYPTION_KEY` (a Fernet key), `postgres-looninspect_app` and
@@ -173,10 +174,13 @@ environment below, polls `/api/health` behind a waiting page until it answers 20
 names the log if it never does), and only then writes `run/mcp.json` and loads
 `http://127.0.0.1:<port>/`. The port is free from the moment the shell checks it until the backend
 binds it after its migrations, and any account's program could answer there first; a 200 without
-this start's identity stops the start at once with a sentence that names the port
+this start's identity, or a redirect, stops the start at once with a sentence that names the port
 ([`troubleshooting.md`](troubleshooting.md), *LoonInspect.app says another program answered on its
 port*), so the window does not load from that program, and neither the setup claim token nor
-`run/mcp.json` points at it. Links that leave the instance open in the default browser. Downloads ask where to save the file and report
+`run/mcp.json` points at it. Web links (http and https) that leave the instance open in the default
+browser when they are clicked. The app opens no other kind of address a page asks for, and none a page
+goes to by itself; `shell.log` says so, once for each kind ([`troubleshooting.md`](troubleshooting.md)
+§25 step 12). Downloads ask where to save the file and report
 completion or failure; cancelling the save dialog cancels that download.
 
 | Setting | Container | App | Why |
@@ -582,7 +586,9 @@ name is the organization's data, where a count would not be. Decided in the pull
 [#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089): **nothing, without a proof only the
 shell can present.** At each start of the backend the shell makes a secret (32 bytes from the
 system's random source) and hands it over in the environment, as it hands `ENCRYPTION_KEY`. It sends
-it back in one header, and the backend compares it in constant time. With it,
+it back in one header, and the backend compares it in constant time. The header goes to 127.0.0.1
+alone: not through this Mac's proxy, whatever its settings or PAC file say, not after a redirect, and
+not before the backend of this start has answered `/api/health` with its identity. With it,
 `GET /api/shell/runs-in-progress` answers each collection run's id, connection name, kind and start.
 Without it, the answer is 403 and a fixed sentence, not even a count. On a container the route
 answers 404. A count needing no proof was weighed: the sheet could then not say the ruled sentence,
@@ -590,7 +596,8 @@ which names the connection, and even a count would tell any program on the Mac w
 no caller that needs it. What each caller can learn:
 
 - A program of another account on this Mac reaches the port but not the backend's environment, as
-  `LOONINSPECT_INSTANCE_ID`'s row above records: 403, nothing.
+  `LOONINSPECT_INSTANCE_ID`'s row above records: 403, nothing. One that takes the port before the
+  backend does is not sent the secret.
 - A page in a browser, of any origin and from a name rebound to 127.0.0.1 too, has no token to
   send: 403, nothing. Across origins it cannot even read that, unless `CORS_ORIGINS` names it.
 - A signed-in page is refused too, since the route is the shell's: it reads runs from `/api/runs`
@@ -1066,7 +1073,7 @@ they covered is the spike's, re-read and unchanged except as this document says.
 **Not run:** notarization and stapling (`notarize.sh` needs the maintainer's notarytool profile,
 which this Mac does not hold; the script is written to the documented commands and read, not
 exercised); a second Mac, Intel, or a copy opened from the disk image under quarantine; the
-socket fallback under `/tmp` (a changed `HOME` does not move Application Support, so the long
+socket fallback, then under `/tmp` (a changed `HOME` does not move Application Support, so the long
 path could not be produced; the code is reviewed, not exercised); a file download from the
 window; the first-launch-cut-short cases the spike ran; anything longer than a few minutes of
 running; the backend suite (nothing under `backend/` changed).

@@ -12,6 +12,7 @@ from sqlalchemy import select, tuple_
 
 from app.core.database import session_for_tenant
 from app.core.tenant_jobs import operational_tenant_ids
+from app.core.wire_vocabulary import device_id_of
 from app.models.schema import Device, EventOutbox, InventorySummaryJob, InventorySummaryState, ObservationSpan
 from app.observations.history_capture import capture_at, retain_summary
 from app.summaries.evidence import digest
@@ -32,9 +33,10 @@ async def import_retained(db):
             meta = event.payload.get("deviceMeta", {})
             try:
                 observed = datetime.fromisoformat(meta["lastReportDate"].replace("Z", "+00:00"))
-                connection_id, subject_id = int(meta["connectionID"]), str(meta["jamfProID"])
-                if observed.tzinfo is None:
-                    raise ValueError("timezone")
+                connection_id, device_id = int(meta["connectionID"]), device_id_of(meta)
+                if observed.tzinfo is None or device_id is None:
+                    raise ValueError("timezone or identity")
+                subject_id = str(device_id)
             except (KeyError, ValueError, TypeError, AttributeError):
                 skipped += 1
                 continue
@@ -66,7 +68,9 @@ async def import_retained(db):
                     db, event.id, job.status, job.summary, job.provider, job.reason, model=model, correlation=job.correlation
                 )
             else:
-                state = await db.get(InventorySummaryState, (device.tenant_id, digest([meta["connectionID"], meta["jamfProID"]])))
+                state = await db.get(
+                    InventorySummaryState, (device.tenant_id, digest([meta["connectionID"], device_id_of(meta)]))
+                )
                 if state and state.source_id == event.id:
                     await retain_summary(db, event.id, state.summary_status, state.short_summary)
         await db.commit()

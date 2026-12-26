@@ -327,6 +327,18 @@ final class FakeActions: UninstallActions {
             check(fm.fileExists(atPath: home + "/Applications/LoonInspect.app"), "Wrong bundle removed")
             passed += 1
         }
+        // The folder the app keeps its database socket in when run/ has no room for it (Supervisor.socketFolderName) is
+        // shown and removed whole. WebKit's beside it, named for the bundle identifier alone, is neither.
+        do {
+            let (home, _, _) = try fixture("socket-folder")
+            let socket = home + "/T/io.loonsec.looninspect.db", webKit = home + "/T/io.loonsec.looninspect/WebKit/kept"
+            try write(socket + "/.s.PGSQL.5432.lock"); try write(webKit)
+            let preview = try plan(home, socket)
+            check(preview.removals.map { $0.path } == [socket], "The socket's folder is not what the preview shows")
+            try executeUninstall(preview, actions: FakeActions()) { _ in }
+            check(!fm.fileExists(atPath: socket) && fm.fileExists(atPath: webKit), "The socket's folder stayed, or WebKit's went")
+            passed += 1
+        }
         // The helper's real codesign check on ad-hoc fixtures that share the app's Info.plist identity:
         // only the bundle signed as the bundle id passes; a different signing identifier is refused.
         do {

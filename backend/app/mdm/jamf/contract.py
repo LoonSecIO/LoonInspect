@@ -723,6 +723,11 @@ def hoist_extension_attributes(
     Quarantined definition ids are dropped here, so neither path can forget to. One
     level deep on purpose: Jamf nests the array directly under the section object, and
     a deeper walk would be a guess about a shape that does not exist.
+
+    An admitted array that is not a list is passed over here, and so is one that is
+    missing. Whether the section was read at all is not this function's to say:
+    `unanswered_sections` decides it from the same record (#1320), and both callers leave
+    the section out when a list was not answered, whatever was gathered from the others.
     """
     requested = set(sections)
     quarantine = frozenset(str(item) for item in quarantined)
@@ -762,20 +767,66 @@ def hoist_extension_attributes(
 # The list sections read only when Jamf answers them with a list (#1265). Asked for and answered null, with no
 # key or with any other value, such a section was not read for that computer: the observation carries nothing
 # for it, as for a section outside the aperture, and the current-state view gets None. `[]` is a read, an empty
-# one, and still removes. Two list sections keep their own handling: group_memberships records whether its list
-# was complete instead (`Observation.group_memberships_complete`), and extension_attributes is gathered from six
-# arrays by the hoist.
+# one, and still removes. One list section keeps its own handling: group_memberships records whether its list
+# was complete instead (`Observation.group_memberships_complete`).
+#
+# extension_attributes is one section gathered from several lists (#1320), and it is read only when Jamf answered
+# every one of them (`unanswered_extension_attribute_lists`). A span holds one digest for the section and the
+# snapshot one `ea` list, and neither can say that part of it was not read: the entries of the lists that did
+# arrive, recorded as the section, would read as every other attribute removed. So one list short is the whole
+# section not read, and the run log names the list.
 ANSWER_REQUIRED: frozenset[str] = frozenset(
-    name for name, spec in SECTIONS.items() if spec.is_list and name not in ("group_memberships", "extension_attributes")
+    name for name, spec in SECTIONS.items() if spec.is_list and name != "group_memberships"
 )
+
+
+def unanswered_extension_attribute_lists(computer: Mapping, sections: Iterable[str]) -> tuple[str, ...]:
+    """The lists of extension attributes a read of `sections` asked Jamf for that `computer`'s answer does not carry
+    as a list (#1320), each named by where Jamf's answer keeps it: `extensionAttributes` for the top-level one,
+    `purchasing.extensionAttributes` for the one under a display section. Empty when the read did not ask for
+    extension attributes.
+
+    Asked for: the top-level list, and the list inside each display section the read also asked for
+    (`EXTENSION_ATTRIBUTE_CARRIERS`, which a collection that asks for extension attributes always reads). Such a list
+    is unanswered when it is null, has no key or holds any other value, and when its display section is itself not
+    an object. A list the hoist would find under any other section the read asked for counts the same way once
+    Jamf's answer has its key: there, no key is no list to expect. `[]` is an answer, and an empty one.
+
+    `computer` is the record as Jamf answered it, never the copy the hoist stripped of these lists.
+    """
+    requested = set(sections)
+    if "extension_attributes" not in requested:
+        return ()
+    asked = [EXTENSION_ATTRIBUTES_KEY]
+    asked += [SECTIONS[name].response_key for name in EXTENSION_ATTRIBUTE_CARRIERS if name in requested]
+    unanswered = []
+    for source in asked:
+        holder = computer if source == EXTENSION_ATTRIBUTES_KEY else computer.get(source)
+        if not (isinstance(holder, Mapping) and isinstance(holder.get(EXTENSION_ATTRIBUTES_KEY), list)):
+            unanswered.append(source)
+    section_of = {spec.response_key: spec.name for spec in SECTIONS.values()}
+    for key, value in computer.items():
+        if key in asked or section_of.get(key) not in requested or not isinstance(value, Mapping):
+            continue
+        if EXTENSION_ATTRIBUTES_KEY in value and not isinstance(value[EXTENSION_ATTRIBUTES_KEY], list):
+            unanswered.append(key)
+    return tuple(
+        source if source == EXTENSION_ATTRIBUTES_KEY else f"{source}.{EXTENSION_ATTRIBUTES_KEY}" for source in unanswered
+    )
 
 
 def unanswered_sections(computer: Mapping, sections: Iterable[str]) -> tuple[str, ...]:
     """The sections of `sections` Jamf's answer for `computer` left unanswered (#1265): the one test of
     "answered" that canonicalize_computer, normalize_computer and the run log apply, so the ledger and
-    the device rows cannot disagree about the same Mac."""
+    the device rows cannot disagree about the same Mac. extension_attributes is unanswered when any of its
+    lists is (#1320). `computer` is the record as Jamf answered it, before the hoist takes those lists out."""
+    sections = tuple(sections)
+    without_lists = bool(unanswered_extension_attribute_lists(computer, sections))
     return tuple(
-        name for name in sections if name in ANSWER_REQUIRED and not isinstance(computer.get(SECTIONS[name].response_key), list)
+        name
+        for name in sections
+        if name in ANSWER_REQUIRED
+        and (without_lists if name == "extension_attributes" else not isinstance(computer.get(SECTIONS[name].response_key), list))
     )
 
 
@@ -792,6 +843,8 @@ def canonicalize_computer(
     state, so anything outside the requested set is ignored even when present. A list
     section Jamf answered without a list (null, or no key) is left out the same way: it
     was asked for and not read (`unanswered_sections`, #1265). `[]` is read, and empty.
+    extension_attributes is left out when any one of the lists it is gathered from was not
+    answered (#1320), and the attributes the other lists carried are not recorded on their own.
 
     Quarantined extension attributes (by definition id) are dropped from the
     extension_attributes section entirely. The aperture records the quarantine list, so
@@ -809,7 +862,7 @@ def canonicalize_computer(
     requested = set(sections)
     hoist = hoist_extension_attributes(raw, sections=requested, quarantined=quarantined_extension_attributes)
     record = hoist.computer
-    unanswered = unanswered_sections(record, sections)
+    unanswered = unanswered_sections(raw, sections)  # of `raw`: the copy has lost its extension attribute lists
 
     contents: dict[str, SectionContent] = {}
     memberships_complete = None

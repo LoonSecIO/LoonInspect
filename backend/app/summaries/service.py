@@ -28,7 +28,7 @@ from app.core.outbox import enqueue_event
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.uuid7 import uuid7
 from app.core.wire import ENVELOPE
-from app.core.wire_vocabulary import INVENTORY_SUMMARY_EVENT_TYPE
+from app.core.wire_vocabulary import INVENTORY_SUMMARY_EVENT_TYPE, device_id_of
 from app.models.schema import DataSharingSettings, EventOutbox, FeatureFlag
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummaryMetric as Metric
@@ -93,7 +93,7 @@ async def finish(db, job, status, summary=None, reason=None, *, config=None):
     """Persist outcome; emit only successful briefings of meaningful changes."""
     job.status, job.summary, job.reason, job.finished_at = status, summary, reason, now()
     meta = job.correlation["deviceMeta"]
-    state = await db.get(State, (job.tenant_id, digest([meta["connectionID"], meta["jamfProID"]])))
+    state = await db.get(State, (job.tenant_id, digest([meta["connectionID"], device_id_of(meta)])))
     if state and state.source_id == job.source_id:
         state.summary_status, state.short_summary = status, summary
     model = (job.reported_model or job.requested_model) if status in ("completed", "cached") else None
@@ -156,6 +156,10 @@ async def finish(db, job, status, summary=None, reason=None, *, config=None):
 
 
 async def cached_job(db, key):
+    """A manual job's stored answer, while inference consent stands. An earlier completion is no permission
+    to publish it again, so without consent the job goes on to the gate, which drops it as `consent_missing`."""
+    if not await db.scalar(select(DataSharingSettings.ai_inference)):
+        return None
     return await db.scalar(
         select(Job).where(Job.cache_key == key, Job.status == "completed").order_by(Job.finished_at.desc()).limit(1)
     )
@@ -213,7 +217,7 @@ async def collect(db):
         payload = event.payload
         meta = payload.get("deviceMeta") or {}
         try:
-            if not meta.get("connectionID") or not meta.get("jamfProID"):
+            if not meta.get("connectionID") or not device_id_of(meta):
                 raise ValueError("identity")
             source_at = datetime.fromisoformat(payload["occurredAt"].replace("Z", "+00:00"))
             if source_at.tzinfo is None:
@@ -223,7 +227,7 @@ async def collect(db):
             log_drop(event.id, "invalid_observation")
             await count_outcome(db, mode, "dropped", reason="invalid_observation")
         else:
-            device_key = digest([meta["connectionID"], meta["jamfProID"]])
+            device_key = digest([meta["connectionID"], device_id_of(meta)])
             state = await db.get(State, (event.tenant_id, device_key))
             if state and source_at < as_utc(state.source_at):
                 log_drop(event.id, "stale_observation")
@@ -368,6 +372,21 @@ async def _checked_targets(db, job, settings, *, reserve=False, held=None):
 async def _recheck(db, job, settings, held):
     if not dispatch.still_eligible(job, await _checked_targets(db, job, settings, held=held)):
         raise _NoLongerEligible("configuration_changed")
+
+
+async def _recheck_manual(db, job):
+    """The manual choice this job was queued under still stands: the same questions, in the same order, as
+    the check after the answer."""
+    settings = await db.scalar(select(Settings))
+    if not await db.scalar(select(DataSharingSettings.ai_inference)):
+        raise _NoLongerEligible("consent_missing")
+    if not settings or not settings.enabled or not await ai_features_enabled(db):
+        raise _NoLongerEligible("disabled")
+    if settings.automatic or config_key(settings, await saved_config(db, Provider(settings.provider))) != job.config_key:
+        raise _NoLongerEligible("configuration_changed")
+    # The call's own time limit stands still while a Mac sleeps. The deadline does not.
+    if now() >= as_utc(job.expires_at):
+        raise _NoLongerEligible("expired")
 
 
 async def _only_its_name_was_down(db, job):
@@ -592,6 +611,8 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
             await _hold(fresh, job.id, lease, lock=False)
             if target:
                 await _recheck(fresh, job, await fresh.scalar(select(Settings)), target)
+            else:
+                await _recheck_manual(fresh, job)
 
     switched = False
     while True:
@@ -612,7 +633,6 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                     carries_key=bool(config.api_key_encrypted),
                 )
 
-            guard = {"before_send": before_send} if target else {}
             pinned = {"connect_ip": target.connect_ip} if target else {}
             selection = await select_model(
                 db,
@@ -624,7 +644,12 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                 host=host,
                 key=config.api_key_encrypted,
                 transport=transport,
-                **({"gate_at_admission": True, "report_refusal": True, **pinned, **guard} if target else {}),
+                gate_at_admission=True,
+                before_send=before_send,
+                # A manual card's discovery keeps its place in the queue. Behind people's calls it could
+                # outwait its five seconds, and without a fallback model that fails the summary for good.
+                background=target is not None,
+                **({"report_refusal": True, **pinned} if target else {}),
             )
             await _hold(db, job_id, lease)
             # Discovery sends no inventory. Don't immediately dial the same

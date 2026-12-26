@@ -647,6 +647,13 @@ async def test_the_patch_policy_download_says_patch_policy_and_keeps_the_status(
     )
 
     with pytest.raises(CorpusRefused) as refused:
+        await download_signed("https://localhost./p", what="patch-policy", max_bytes=16, transport=httpx.MockTransport(handler))
+    assert str(refused.value).startswith(
+        "the patch-policy link points somewhere this container refuses: the patch-policy link may not point at localhost"
+    )
+    assert len(seen) == 1
+
+    with pytest.raises(CorpusRefused) as refused:
         await download_signed(LINK, what="patch-policy", max_bytes=16, transport=httpx.MockTransport(handler))
     assert str(refused.value).startswith("the patch-policy download passed the 16-byte ceiling")
 

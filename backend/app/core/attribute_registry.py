@@ -11,7 +11,7 @@ from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES, EffectivePolicy, O
 from app.core.group_membership import group_rows, membership_tracked
 from app.mdm.jamf.contract import DEFINITION_SECTION, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import ChangePolicy, Collection, ObservationSection, ObservationSpan
-from app.observations.departure import open_departures
+from app.observations.departure import gone_definitions
 
 
 class Attribute(BaseModel):
@@ -98,7 +98,7 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
     settings = await db.scalar(select(ChangePolicy.overrides)) or {}
     policy = EffectivePolicy(Overrides.from_document(settings))
     entries = inventory_attributes(policy)
-    departures = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
+    departures = await gone_definitions(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
     for connection, definition, label, data_type in await db.execute(visible_definitions()):
         entries.append(
             Attribute(
@@ -114,7 +114,7 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
                 departed=(connection, definition) in departures,
             )
         )
-    departed_groups = await open_departures(db, subject_kind="computer_group")
+    departed_groups = await gone_definitions(db, subject_kind="computer_group")
     span = ObservationSpan
     for conn, group, label in await db.execute(group_rows(span.mdm_connection_id, span.subject_id, span.label)):
         entries.append(

@@ -54,7 +54,7 @@ const open = (query = "") => render(<MemoryRouter initialEntries={["/devices/app
 /** Applies the builder's connection `id`, once its options are in. */
 async function apply(id: string) {
   await screen.findByRole("option", { name: "Jamf 7" });
-  fireEvent.change(screen.getByRole("combobox", { name: "Jamf connection" }), { target: { value: id } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Connection" }), { target: { value: id } });
   fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
 }
 function deferred<T>() {
@@ -70,7 +70,7 @@ it("asks for the address's filter as it stands, aborts it for an applied one, an
   serve(path => filterOf(path) === first ? stale.promise : fresh.promise);
   open(`?${new URLSearchParams({ deviceScope: first })}`);
   await screen.findByRole("option", { name: "Jamf 7" });
-  fireEvent.change(screen.getByRole("combobox", { name: "Jamf connection" }), { target: { value: "7" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Connection" }), { target: { value: "7" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
   expect(filterOf(asked()[0][0])).toBe(first);
   expect(JSON.parse(filterOf(asked()[1][0])!)).toEqual({ ...JSON.parse(first), connectionId: 7 });
@@ -93,7 +93,7 @@ it("discards a pending briefing when the device filter changes, and asks with th
   const [[sent, init]] = posts();
   expect(sent.split("?")[1]).toBe(asked()[0][0].split("?")[1]);
   await screen.findByRole("option", { name: "Jamf 7" });
-  fireEvent.change(screen.getByRole("combobox", { name: "Jamf connection" }), { target: { value: "7" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Connection" }), { target: { value: "7" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
   await screen.findByRole("button", { name: words.briefing.generate }); // the new filter's report, and its own panel
   expect(init?.signal?.aborted).toBe(true);
@@ -164,7 +164,7 @@ it("drops the page when a filter is applied, and from both segment links", async
   expect(row("App50").getByRole("link").getAttribute("href")).toBe("/devices/applications/fleet-catalog/apps/app50?page=2"); // #906, the whole query
   for (const name of [words.segments.review, words.segments.titles]) expect(screen.getByRole("link", { name }).getAttribute("href")).not.toContain("page");
   await screen.findByRole("option", { name: "Jamf 7" });
-  fireEvent.change(screen.getByRole("combobox", { name: "Jamf connection" }), { target: { value: "7" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Connection" }), { target: { value: "7" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
   expect(await screen.findByText(words.range(1, 50, 51))).toBeTruthy();
 });

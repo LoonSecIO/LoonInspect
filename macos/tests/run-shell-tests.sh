@@ -33,6 +33,13 @@ swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/tests/test_exports.swift" -o "$scratch/exports"
 "$scratch/exports"
 
+# Which addresses a page may send to the default browser, then the window's own decision about each.
+swiftc -module-cache-path "$scratch/module-cache" \
+  "$macos/shell/Sources/LoonInspect/ExternalLink.swift" \
+  "$macos/tests/test_external_link.swift" -o "$scratch/external-link"
+"$scratch/external-link"
+python3 "$macos/tests/test_window_links.py"
+
 swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/shell/Sources/LoonInspect/"{Tools,Supervisor,MCPCommand,InAppUpdating,ManagedSettings}.swift \
   "$macos/tests/test_app_copy.swift" -o "$scratch/app-copy"

@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import String, any_, bindparam, case, distinct, exists, func, select
+from sqlalchemy import String, any_, bindparam, case, distinct, exists, func, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import FromClause
@@ -43,6 +43,7 @@ from app.core.content_keys import app_full_key
 from app.core.patch_plans import release_order
 from app.core.vuln import AssessedBuild, VulnCorpus
 from app.core.vuln_answer import stored_corpus
+from app.core.vuln_names import answering_key
 from app.core.vuln_read import corpus_as_of
 from app.core.vuln_versions import _assessed
 from app.mdm.patch import policy
@@ -164,11 +165,13 @@ async def _inventory(db: AsyncSession, bundles: Sequence[str], eligible: FromCla
     return list(by_key.values()), rows
 
 
-async def _answers(db: AsyncSession, keys: set[str], signature: str | None) -> dict[str, AssessedBuild]:
-    """The library's answer for each of `keys`, from the release `signature` names. The second reader that asks the
-    library rather than the tenant's catalog, for `vuln_versions`' reason: its caller asks only about a Fleet target
-    version no scoped build carries, and no catalog row holds an answer for a version on no Mac."""
-    if not keys or signature is None:
+async def _answers(db: AsyncSession, targets: Mapping[str, tuple[str, str]], signature: str | None) -> dict[str, AssessedBuild]:
+    """The library's answer for each key of `targets`, from the release `signature` names; a key's value is the bundle ID
+    and version it was formed from, which is how a target asked about under a renamed app's own name is still found
+    (`app.core.vuln_names`). The second reader that asks the library rather than the tenant's catalog, for
+    `vuln_versions`' reason: its caller asks only about a Fleet target version no scoped build carries, and no catalog
+    row holds an answer for a version on no Mac."""
+    if not targets or signature is None:
         return {}
     if settings.vuln_tenant_selection:
         row = VulnCorpusReleaseRow
@@ -178,8 +181,22 @@ async def _answers(db: AsyncSession, keys: set[str], signature: str | None) -> d
         # The legacy library is atomically replaced on import. Check its singleton stamp
         # in the same SELECT as the rows, including if an import raced the tier lookup.
         same_release = exists(select(1).where(VulnLibraryEpoch.signature == signature))
-    query = select(row.key_full, row.counts, row.oldest_published, row.ids, row.truncated).where(
-        same_release, _in_array(row.key_full, "keys", sorted(keys))
+
+    def matching(library, key):
+        match = library.key_full == key
+        return match & (library.signature == signature) if row is VulnCorpusReleaseRow else match
+
+    keys = sorted(targets)
+    columns = {"key_full": keys, "bundle_id": [targets[key][0] for key in keys], "version": [targets[key][1] for key in keys]}
+    arrays = (bindparam(name, values, type_=ARRAY(String)) for name, values in columns.items())
+    names = func.unnest(*arrays).table_valued(*columns).render_derived()
+    answering = answering_key(row, matching, key_full=names.c.key_full, bundle_id=names.c.bundle_id, version=names.c.version)
+    query = (
+        select(names.c.key_full, row.counts, row.oldest_published, row.ids, row.truncated)
+        .select_from(names)
+        .join(answering, true())
+        .join(row, matching(row, answering.c.key_full))
+        .where(same_release)
     )
     answers = {}
     for key, counts, oldest, ids, truncated in (await db.execute(query)).all():
@@ -342,13 +359,13 @@ async def _read(
         identity: [b for b in grouped[identity if grain == "app" else title.bundle_id] if b.bundle == title.bundle_id]
         for identity, title in targets.items()
     }
-    asked: set[str] = set()
+    asked: dict[str, tuple[str, str]] = {}
     for identity, title in targets.items():
         target = target_version or title.latest_version
         for build in scoped[identity]:
             order = release_order(build.version, target)
             if order is not None and order < 0:
-                asked.add(app_full_key(build.name, build.bundle, target, None))
+                asked[app_full_key(build.name, build.bundle, target, None)] = (build.bundle, target)
     answers: dict[str, AssessedBuild] = {}
     signature = epoch if as_of is not None else None
     if signature is not None:  # Never `served(..., epoch=None)`, which would serve an answer no release signed.
@@ -357,7 +374,8 @@ async def _read(
             if isinstance(found := stored.findings(key_title=row.key_title, key_full=row.key_full), AssessedBuild):
                 answers[row.key_full] = found
     # The library is never asked about a key some scoped build carries: that build's stored answer is the answer.
-    answers.update(await _answers(db, asked - {build.key for build in inventory}, signature))
+    carried = {build.key for build in inventory}
+    answers.update(await _answers(db, {key: value for key, value in asked.items() if key not in carried}, signature))
     fleet, versions = FleetMaintainedApp, FleetAppVersion
     shared = select(fleet.bundle_id).where(_in_array(fleet.bundle_id, "bundles", bundles)).group_by(fleet.bundle_id)
     shared_bundles = set((await db.scalars(shared.having(func.count() > 1))).all())

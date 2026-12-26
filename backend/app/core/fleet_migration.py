@@ -24,12 +24,12 @@ _PLAIN = r"^[0-9]+(\.[0-9]+)*$"
 async def cohort(db: AsyncSession, scope: DeviceScope, now: datetime):
     """The selected Macs' CTE and its counts. Eligible: the same connection and style, no conditions. Unknown: what
     *is unknown* selects. Both CTEs are named `patch_plan_devices`, so each is read in its own statement."""
-    eligible = scoped_devices(DeviceScope(connection_id=scope.connection_id, mode=scope.mode), now)
+    eligible = scoped_devices(DeviceScope(connection_id=scope.connection_id, mode=scope.mode), now, jamf_only=True)
     unknown = [func.count().filter(rule_predicate(ScopeRule(field=f, operator="unknown"), now)) for f in ("contact", "inventory")]
     total, contact, inventory = (
         await db.execute(select(func.count(), *unknown).select_from(Device).join(eligible, eligible.c.id == Device.id))
     ).one()
-    selected = scoped_devices(scope, now)
+    selected = scoped_devices(scope, now, jamf_only=True)
     counts = MigrationScope(eligible_macs=total, unknown_contact_macs=contact, unknown_inventory_macs=inventory)
     counts.selected_macs = await db.scalar(select(func.count()).select_from(selected))
     return counts, selected

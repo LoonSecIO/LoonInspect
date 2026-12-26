@@ -121,8 +121,16 @@ func main() throws {
     guard let resolvedHome = realpath(entry.pointee.pw_dir, nil) else { throw UninstallFailure("This account has no accessible home directory. Check the macOS account before retrying.") }
     defer { free(resolvedHome) }
     let home = String(cString: resolvedHome)
+    // Where the app puts its database socket when the home directory path is long (Supervisor.socketFolderName), in the
+    // temporary folder macOS keeps for this account alone. Resolved, since a plan refuses the system's own /var link.
+    var named = [CChar](repeating: 0, count: Int(PATH_MAX))
+    let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &named, named.count)
+    guard length > 0, length <= named.count, let temporary = realpath(named, nil) else {
+        throw UninstallFailure("macOS named no temporary folder for this account. Log out and in again, then retry. Nothing was changed.")
+    }
+    defer { free(temporary) }
     let plan = try UninstallPlan(home: home, uid: getuid(), applications: ["/Applications/LoonInspect.app", home + "/Applications/LoonInspect.app"],
-        socket: "/private/tmp/io.loonsec.looninspect.\(getuid())")
+        socket: String(cString: temporary) + "/io.loonsec.looninspect.db")
     print("LoonInspect clean uninstall — macOS user \(user) (uid \(getuid()))")
     print("Permanently removes this local instance's accounts, database, inventory, audit/diagnostic logs, web session/cache and preferences. This is not password recovery.")
     print("Stops this user's verified LoonInspect app and waits for its services to exit. No force-kill is used.")

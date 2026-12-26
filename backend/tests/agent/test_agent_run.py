@@ -285,7 +285,7 @@ def test_the_instructions_name_the_results_the_check_reads_with_no_record() -> N
 
 
 def test_every_outcome_word_has_a_label_and_a_place_in_ai_activity() -> None:
-    assert len(run.OUTCOMES) == 20
+    assert len(run.OUTCOMES) == 21
     for word, (label, final) in run.OUTCOMES.items():
         assert label[:1].isupper() and label != word and not label.endswith("."), word
         assert final in ("completed", "unusable", "unsupported", "failed", "skipped", None), word
@@ -1495,9 +1495,38 @@ async def test_the_callers_switch_turned_off_between_two_model_calls_ends_the_ru
     assert world.of("work")[-1][:2] == ("skipped", "agent_off")
 
 
+async def test_a_callers_other_reason_to_stop_ends_the_run_under_its_word_at_the_next_model_call(world: World) -> None:
+    """Asked before each model call, after the switch: with a word and its sentence, nothing is sent
+    and nothing is written to the share log. With the switch off too, the switch's word stands."""
+    asked: list[str] = []
+
+    async def switched_on() -> bool:
+        asked.append("the switch")
+        return on
+
+    async def stopped_by() -> tuple[str, str] | None:
+        asked.append("the caller")
+        return ("card_changed", "A sentence of the caller's.") if len(model.bodies) else None
+
+    on = True
+    model = Model(world, asks(("list_devices", {})), says(answer(TOTAL)))
+    done = await ask(model, switched_on=switched_on, stopped_by=stopped_by)
+    assert (done.outcome, done.detail) == ("card_changed", "A sentence of the caller's.")
+    assert asked == ["the switch", "the caller"] * 2 and len(model.bodies) == 1
+    assert (done.counts.model_calls, done.counts.tool_calls, len(done.trail)) == (1, 1, 1)
+    assert [gate[1] is not None for gate in world.of("gate")] == [False, True]
+    assert (world.meters[-1].outcome, world.meters[-1].dispatched) == ("interrupted", False)
+    assert world.of("work")[-1][:2] == ("skipped", "card_changed")
+
+    on = False
+    assert (await ask(model, switched_on=switched_on, stopped_by=stopped_by)).outcome == "agent_off"
+    assert asked[-1] == "the switch" and len(model.bodies) == 1
+
+
 async def test_a_run_with_no_switch_of_its_callers_asks_none(world: World) -> None:
     done = await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL))))
-    assert done.outcome == "answered" and inspect.signature(run.run_question).parameters["switched_on"].default is None
+    asked = inspect.signature(run.run_question).parameters
+    assert done.outcome == "answered" and asked["switched_on"].default is asked["stopped_by"].default is None
 
 
 @pytest.mark.parametrize("pinned", ["10.0.0.5", None])

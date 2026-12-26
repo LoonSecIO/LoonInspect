@@ -335,9 +335,10 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
                     {device.hostname}
                   </Link>
                   {ask}
-                  {device.departedAt && (
+                  {(device.departedAt || device.connectionRetiredAt) && (
                     <span className="ml-2 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-                      {departureState(device.departedAt, new Date()) === "left" ? t.devices.leftChip : t.devices.tailChip}
+                      {device.connectionRetiredAt ? t.devices.retiredChip
+                        : departureState(device.departedAt, new Date()) === "left" ? t.devices.leftChip : t.devices.tailChip}
                     </span>
                   )}
                   <span className="block font-mono text-xs text-muted-foreground">{device.serialNumber}</span>

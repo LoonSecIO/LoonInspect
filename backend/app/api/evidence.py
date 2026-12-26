@@ -33,6 +33,11 @@ NO_LEDGER = (
     "This connection has no observations, so there is nothing to report on. The report reads the observation ledger, "
     "which a device sweep writes: run one from Connections, then ask again."
 )
+JAMF_ONLY = (
+    "The evidence report covers Jamf Pro connections only for now. Its rules and its method describe how Jamf reports each "
+    "setting, and none of them has been checked against what Addigy reports. The Macs, their security settings and their "
+    "changes are on Devices."
+)
 EMPTY_WINDOW = (
     "The report window is empty: `start` must be earlier than `asOf`. Given neither, the report covers the ninety "
     "days before the ledger's last collection."
@@ -56,6 +61,8 @@ async def _assembled(db: AsyncSession, connection_id: int, start: datetime | Non
     connection = (await db.execute(select(MdmConnection).where(MdmConnection.id == connection_id))).scalars().first()
     if connection is None:
         raise HTTPException(status_code=404, detail="Connection not found")
+    if connection.provider != "jamf":
+        raise HTTPException(status_code=409, detail=JAMF_ONLY)
     heartbeat = await ledger_heartbeat(db, connection_id=connection_id)
     if heartbeat is None:
         raise HTTPException(status_code=409, detail=NO_LEDGER)

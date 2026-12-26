@@ -631,7 +631,12 @@ class World:
         self.place = agent_runs.take(self.run_id, principal.account.id, principal.tenant_id)
         self.grant = self.grants.enter_context(run_grant.acting_for(principal, self.run_id))
         self.card = SimpleNamespace(
-            api_key_encrypted=None, host_reach=None, base_url="http://127.0.0.1:9/v1", model="a", ollama_policy=None
+            api_key_encrypted=None,
+            host_reach=None,
+            base_url="http://127.0.0.1:9/v1",
+            model="a",
+            ollama_policy=None,
+            updated_at=None,
         )
         self.address = "127.0.0.1"
         self.opened: list[uuid.UUID] = []

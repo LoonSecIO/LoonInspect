@@ -15,7 +15,7 @@ from app.core.group_membership import current_memberships, group_rows, membershi
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
 from app.models.schema import MdmConnection, ObservationSpan
-from app.observations.departure import open_departures
+from app.observations.departure import gone_definitions
 from app.schemas.smart_groups import GroupDetail, GroupList, GroupOut
 
 router = APIRouter(tags=["groups"])
@@ -69,7 +69,7 @@ async def groups(
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
     definitions = await group_definitions(db)
-    departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
+    departed = await gone_definitions(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     ranked = await ranked_groups(db, definitions, departed)
     ranks = {(r.mdm_connection_id, r.id): i for i, r in enumerate(ranked, 1)}
     totals, counts = await membership_counts(db, scope)
@@ -131,11 +131,20 @@ async def group_detail(
     lookup = connection_id if 0 < connection_id <= 2147483647 else None
     identity = (span.mdm_connection_id == lookup, span.subject_id == group_id)
     connection = (
-        await db.execute(select(MdmConnection.base_url, MdmConnection.group_catalog_status).where(MdmConnection.id == lookup))
+        await db.execute(
+            select(MdmConnection.base_url, MdmConnection.provider, MdmConnection.group_catalog_status).where(
+                MdmConnection.id == lookup
+            )
+        )
     ).one_or_none()
     status = (connection.group_catalog_status or {}) if connection else {}
     definition = (await db.execute(group_rows().where(*identity))).one_or_none() if connection else None
     if definition is None:
+        if "denied" in status.values() and connection.provider == "addigy":
+            raise HTTPException(
+                404,
+                "Policy unavailable. Addigy denied the last read of its policies. Check the API token's permissions.",
+            )
         if "denied" in status.values():
             raise HTTPException(
                 404, "Group unavailable. Jamf denied a group catalog read. Check the connection's group read privileges."
@@ -151,13 +160,16 @@ async def group_detail(
         .where(*identity, span.subject_kind == SUBJECT_COMPUTER_GROUP, definition_changed(span, previous))
     )
     dates = await db.scalars(revisions.order_by(span.first_observed_at.desc()))
-    departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
+    departed = await gone_definitions(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     smart = body.get("smartGroup") is not False
     criteria = body.get("criteria", []) if smart else []
     links = await criterion_keys(db, connection_id, criteria)
     kind = "smart" if smart else "static"
     return GroupDetail(
-        jamf_url=jamf_record_url(connection.base_url, f"{kind}ComputerGroups.html", group_id) if connection else None,
+        mdm_provider=connection.provider,
+        jamf_url=jamf_record_url(connection.base_url, f"{kind}ComputerGroups.html", group_id)
+        if connection.provider == "jamf"
+        else None,
         catalog_status=status.get(kind),
         criterion_attributes={name: key for name, key in links.items() if key.startswith("ea:") and "/" not in key},
         mdm_connection_id=connection_id,

@@ -118,7 +118,9 @@ async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monke
     await replace_current_text(db, conn.id, definition.subject_kind, "9", "synthetic withheld body")
 
     async def observe(entries, stamp):
-        raw = {"id": device.external_id, "extensionAttributes": entries}
+        # All six lists, the five under a display section empty: the contract reads none from an answer one short (#1320).
+        carriers = (contract.SECTIONS[name].response_key for name in contract.EXTENSION_ATTRIBUTE_CARRIERS)
+        raw = {"id": device.external_id, "extensionAttributes": entries} | {key: {"extensionAttributes": []} for key in carriers}
         return await record(db, conn, contract.canonicalize_computer(raw), stamp)
 
     identity = {"definitionId": "9"}

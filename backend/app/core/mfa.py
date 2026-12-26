@@ -92,7 +92,8 @@ def otpauth_url(secret: str, email: str) -> str:
 def verify_code(secret: str, code: str, last_step: int | None, *, now: datetime | None = None) -> int | None:
     """The 30-second step `code` is valid for, or None. One step either side of now is
     accepted, for a phone's clock; a step at or before the last accepted one is refused,
-    so a code is single-use."""
+    so a code is single-use, as long as the caller reads the factor and commits what was spent
+    under the account row's lock, here and with `consume_recovery_code` (docs/auth-design.md §4.6)."""
     digits = "".join(ch for ch in code if ch.isdigit())
     if len(digits) != DIGITS or not secret:
         return None

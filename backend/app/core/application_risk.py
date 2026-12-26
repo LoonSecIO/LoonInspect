@@ -32,13 +32,16 @@ def stored_answer(epoch: str | None):
     return and_(served(app.vuln_assessment, app.vuln_signature, epoch=epoch), *(v.is_not(None) for v in counts.values())), counts
 
 
-def application_rows(scope, app_scope: ApplicationScope, epoch: str | None, *, app_hashes=None, now=None, any_finding=False):
+def application_rows(
+    scope, app_scope: ApplicationScope, epoch: str | None, *, app_hashes=None, now=None, any_finding=False, jamf_only=False
+):
     """One row per app, counting a repeated path only once per device/build.
 
     `any_finding` keeps an app with at least one finding on an assessed build, in a severity band or
     in none. It is the list's own question and not part of `ApplicationScope`, which a patch plan
     stores: asking for all four bands is not the same question, because a finding the corpus carries
-    with no severity is in `total` and in no band."""
+    with no severity is in `total` and in no band. `jamf_only` is a patch plan's, whose own counts are of Jamf Macs
+    (`scoped_devices`)."""
     app = InstalledApp
     known, counts = stored_answer(epoch)
     builds = select(
@@ -53,7 +56,7 @@ def application_rows(scope, app_scope: ApplicationScope, epoch: str | None, *, a
         *(func.max(case((known, value))).label(band) for band, value in counts.items()),
     ).group_by(app.app_hash, app.device_id, app.version_hash)
     if scope is not None:
-        population = scoped_devices(scope, now)
+        population = scoped_devices(scope, now, jamf_only=jamf_only)
         builds = builds.join(population, population.c.id == app.device_id)
     if app_scope.q:
         builds = builds.where(

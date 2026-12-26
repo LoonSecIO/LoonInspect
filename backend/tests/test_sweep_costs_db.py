@@ -62,6 +62,7 @@ pytestmark = [
 ]
 
 from app.core.runs import TRIGGER_SWEEP  # noqa: E402
+from tests.connection_rows import remove_connections  # noqa: E402
 from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
 
 
@@ -69,7 +70,7 @@ from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
 async def connection(db):
     """A Jamf connection with credentials, removed with everything under it afterwards
     (the same shape as test_jamf_sync_e2e's, for the same reasons)."""
-    from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
+    from app.models.schema import MdmConnection
 
     row = MdmConnection(
         name=f"sweep costs {uuidlib.uuid4().hex[:8]}",
@@ -85,12 +86,7 @@ async def connection(db):
         yield row
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await remove_connections(db, connection_id)
         await db.commit()
 
 
