@@ -1,6 +1,6 @@
 # Independent review for agent-authored pull requests
 
-**Proposal for discussion.** Start with a report on each agent-authored pull request. Requiring that report to pass would be a separate change to the [branch controls](BRANCHING.md#6-control-register). Human review and the maintainer’s merge decision stay in place.
+**Proposal for discussion, 2026-12-26.** Start with a report on each agent-authored pull request. Requiring that report to pass would be a separate change to the [branch controls](BRANCHING.md#6-control-register). Human review and the maintainer’s merge decision stay in place.
 
 ## What counts as independent?
 

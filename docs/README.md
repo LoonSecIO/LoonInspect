@@ -79,6 +79,7 @@ ends with a reading order through the rest.
 
 | Document | Status | What it says |
 | --- | --- | --- |
+| [`independent-provider-review.md`](independent-provider-review.md) | proposal for discussion, 2026-12-26 | How to select a second agent using a different inference service and test the policy before requiring it. |
 | [`vulnerability-service-v2.md`](vulnerability-service-v2.md) | built default-off (#621, #622); submissions built, off at v2.0.0 (#623, #692); gate #624 not run (#657, #697) | Contribute-or-pay access, retained tenant corpora, explicit submissions, ownership and release gates. |
 | [`mobile-devices.md`](mobile-devices.md) | scope ruled, 2026-09-01 | v0 is computers only; what mobile would add, and where the boundary is drawn. |
 | [`v-never.md`](v-never.md) | standing | Capabilities this product will not grow, with the reason attached. |
