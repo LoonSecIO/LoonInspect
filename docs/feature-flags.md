@@ -11,6 +11,7 @@ The two new update controls were ruled permanent on 2026-12-15 (#1166).
 The [v1.7.1 gate](#the-v171-gate) carries forward all 23 controls unchanged.
 The [v1.8.0 gate](#the-v180-gate) adds `agent`, kept off, and withholds `agent_standing_orders`.
 The [v1.9.0 gate](#the-v190-gate) carries forward all 24 controls unchanged and still withholds `agent_standing_orders`.
+The [v1.9.1 gate](#the-v191-gate) carries forward those 24 and adds `ADDIGY_PREVIEW`, kept off.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -294,6 +295,20 @@ stays at 24 controls.
 - **Automatic** for device summaries (#1226) is a choice in **Settings › AI › Inventory summaries**, not a
   switch: it is offered once two private services qualify, and nobody is moved to it.
 
+## The v1.9.1 gate
+
+The 2026-12-25 comparison with v1.9.0 found one new switch and no changed default.
+`backend/app/core/config.py` gains `ADDIGY_PREVIEW`, and `core/feature_flags.py` has not changed since
+that tag. The inventory is 25 controls.
+
+- For review, **keep** the 24 controls carried by [the v1.9.0 gate](#the-v190-gate) with their existing
+  defaults, reasons and retirement conditions. `agent`, shown as **Ask**, stays off.
+- `ADDIGY_PREVIEW` (#1228): for review, **keep off**. This is the first release that carries it. The
+  preview has read one Addigy organization with one Mac ([addigy-preview.md](addigy-preview.md)). It is
+  expected to go when the preview ends.
+- `agent_standing_orders`: still **withheld**, as in v1.8.0. The gate of the release that offers it
+  rules it.
+
 ## Explain (#984)
 
 Generating a model answer requires the organization's `ai_features` flag, AI-inference consent,
@@ -351,3 +366,4 @@ release flag inventory, like other stored customer controls.
 | 2026-12-22 | The Ask page can show standing orders (#1169): keeping an answered question, a person's own orders with their findings, and an administrator's list with a stop. `agent_standing_orders` stays withheld, so the page shows none of it. No new switch, and no change to a default. The inventory stays at 24 controls. |
 | 2026-12-23 | The v1.9.0 gate: no switch was added or removed since v1.8.0. All 24 controls are carried forward for review with no change to defaults or retirement conditions, `agent` stays off, and `agent_standing_orders` stays withheld. |
 | 2026-12-24 | `ADDIGY_PREVIEW` added (#1228), an environment setting, off by default, read in `app/mdm/addigy/connection.py`: whether an Addigy connection can be added, and whether Addigy is contacted at all ([addigy-preview.md](addigy-preview.md)). Off, every Addigy read stops, scheduled ones included, and what was collected stays. Not ruled: the gate of the release that carries it does, and it is expected to go when the preview ends. The inventory holds 25. |
+| 2026-12-25 | The v1.9.1 gate: `ADDIGY_PREVIEW` is the one switch added since v1.9.0, and it is kept off for review. The other 24 controls are carried forward for review with no change to defaults or retirement conditions, `agent` stays off, and `agent_standing_orders` stays withheld. The inventory is 25 controls. |
