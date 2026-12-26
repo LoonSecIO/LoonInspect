@@ -172,6 +172,22 @@ def _destination(url: str) -> Destination:
     return Destination(name="siem", type="generic_webhook", url=url, auth_type="none", enabled=True)
 
 
+async def test_delivery_asks_about_the_name_it_will_dial(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`fa\u00df.example` is dialled as `xn--fa-hia.example`. Python would look up `fass.example`."""
+
+    async def _getaddrinfo(name, port, **kwargs):
+        address = {"fass.example": "203.0.113.10", "xn--fa-hia.example": "169.254.169.254"}[name.encode("idna").decode()]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _getaddrinfo)
+    reason = await blocked_delivery_reason(_destination("https://fa\u00df.example/hook"))
+    assert reason is not None and reason.startswith("url may not point at fa\u00df.example: it resolves to 169.254.169.254")
+    assert await blocked_delivery_reason(_destination("https://fass.example/hook")) is None
+
+    unsendable = await blocked_delivery_reason(_destination("https://\ufb00.example/hook"))
+    assert unsendable == "url is not a URL this server can parse: check the host and the port, which is a number after the host"
+
+
 async def test_a_row_stored_before_the_rule_is_refused_at_delivery_even_as_a_literal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
