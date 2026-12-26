@@ -320,6 +320,10 @@ security testing practice into the largest exposure in the system.
 
 ## 4. Working with agent sessions
 
+The [independent provider review proposal](independent-provider-review.md)
+describes how a second agent could review a change using another inference
+service. It does not change the merge requirements.
+
 Concurrent Claude Code sessions must not share a working copy. Each session gets
 a dedicated git worktree on its own branch:
 
