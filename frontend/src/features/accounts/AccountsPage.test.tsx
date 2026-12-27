@@ -7,11 +7,11 @@ import { PERMISSIONS, type AuthUser } from "@/features/auth/types";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { AccountsPage } from "./AccountsPage";
-import { listAccounts, resetPassword } from "./api";
+import { createAccount, listAccounts, resetPassword } from "./api";
 import type { Account } from "./types";
 
 const lastLoginAt = "2026-10-12T16:30:00Z";
-vi.mock("./api", () => ({ listAccounts: vi.fn(async () => [{ id: "1", roles: ["viewer"], lastLoginAt }]), resetPassword: vi.fn(async () => undefined) }));
+vi.mock("./api", () => ({ createAccount: vi.fn(), listAccounts: vi.fn(async () => [{ id: "1", roles: ["viewer"], lastLoginAt }]), resetPassword: vi.fn(async () => undefined) }));
 vi.mock("./MfaPolicyControl", () => ({ MfaPolicyControl: () => null }));
 afterEach(() => {
   cleanup();
@@ -94,4 +94,75 @@ it("leaves another account's form and its text alone when an earlier reset finis
   // The second read of the list comes after the finished reset has dealt with the open form.
   expect(listAccounts).toHaveBeenCalledTimes(2);
   expect(page.field("Bob").value).toBe("typed-for-bob");
+});
+
+const copy = en.accounts;
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+const values = () => [field(copy.displayName).value, field(copy.email).value, field(copy.initialPassword).value];
+function fill(name: string) {
+  fireEvent.change(field(copy.displayName), { target: { value: name } });
+  fireEvent.change(field(copy.email), { target: { value: `${name}@example.test` } });
+  fireEvent.change(field(copy.initialPassword), { target: { value: `typed-for-${name}` } });
+}
+async function startAccount() {
+  await twoAccounts();
+  fireEvent.click(button(copy.addAccount));
+  fill("Casey");
+  const form = within(field(copy.initialPassword).closest("form")!);
+  fireEvent.click(form.getByRole("button", { name: "viewer" }));
+  fireEvent.click(form.getByRole("button", { name: "analyst" }));
+}
+
+it("discards the initial password, identity and roles on Cancel and starts the next account as viewer", async () => {
+  await startAccount();
+  fireEvent.click(button(copy.cancel));
+  expect(screen.queryByLabelText(copy.initialPassword)).toBeNull();
+  expect(createAccount).not.toHaveBeenCalled();
+  fireEvent.click(button(copy.addAccount));
+  expect.soft(values()).toEqual(["", "", ""]);
+  fill("Drew");
+  fireEvent.click(button(copy.create));
+  await screen.findByRole("button", { name: copy.addAccount });
+  expect(createAccount).toHaveBeenCalledExactlyOnceWith({
+    displayName: "Drew", email: "Drew@example.test", password: "typed-for-Drew", roles: ["viewer"]
+  });
+});
+
+it("keeps the refused account's password, identity and roles for a retry and drops them after success", async () => {
+  await startAccount();
+  vi.mocked(createAccount).mockRejectedValueOnce(new ApiError(409, "Email already in use."));
+  fireEvent.click(button(copy.create));
+  expect((await screen.findByRole("alert")).textContent).toBe("Email already in use.");
+  expect(values()).toEqual(["Casey", "Casey@example.test", "typed-for-Casey"]);
+  fireEvent.change(field(copy.email), { target: { value: "other@example.test" } });
+  fireEvent.click(button(copy.create));
+  fireEvent.click(await screen.findByRole("button", { name: copy.addAccount }));
+  expect(createAccount).toHaveBeenLastCalledWith({
+    displayName: "Casey", email: "other@example.test", password: "typed-for-Casey", roles: ["analyst"]
+  });
+  expect(values()).toEqual(["", "", ""]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("holds the draft during submission and discards a refused create's message on Cancel", async () => {
+  await startAccount();
+  let rejectCreate = () => {};
+  vi.mocked(createAccount).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    rejectCreate = () => reject(new ApiError(500, null));
+  }));
+  fireEvent.click(button(copy.create));
+  const form = field(copy.initialPassword).closest("form")!;
+  expect([button(copy.cancel), field(copy.initialPassword), field(copy.email), field(copy.displayName),
+    within(form).getByRole<HTMLButtonElement>("button", { name: "analyst", pressed: true })]
+    .every(control => control.disabled)).toBe(true);
+  fireEvent.submit(form);
+  expect(createAccount).toHaveBeenCalledTimes(1);
+  await act(async () => rejectCreate());
+  expect(screen.getByRole("alert").textContent).toBe(copy.errorCreating);
+  fireEvent.click(button(copy.cancel));
+  fireEvent.click(button(copy.addAccount));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(values()).toEqual(["", "", ""]);
+  expect(within(field(copy.initialPassword).closest("form")!).getByRole("button", { name: "viewer", pressed: true })).toBeTruthy();
 });
