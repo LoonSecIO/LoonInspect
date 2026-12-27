@@ -26,6 +26,7 @@ export const de: Translations = {
     connectionId: "Verbindungs-ID", groupId: "Gruppen-ID", eaKey: "Attributname oder Definitions-ID", selectGroup: "Beobachtete Gruppe auswählen",
     anyConnection: "beliebige Verbindung", unitName: "Name", selectUnit: { department: "Abteilung auswählen", building: "Gebäude auswählen" },
     unitHelp: "Ohne Verbindungs-ID gilt die ID für jede Verbindung. Zwei Jamf-Server können dieselbe ID für verschiedene Abteilungen oder Gebäude verwenden.",
+    connectionIgnored: "Dieser LoonInspect-Server ist eine ältere Version, die Verbindungen nicht unterscheidet. Er wendet diese ID auf jede Verbindung an.",
     dateHelp: "UTC-Kalenderdatum. Der gewählte Tag ist ausgeschlossen.", regexHelp: "Groß- und Kleinschreibung wird ignoriert. Mit ^ und $ prüfen Sie den ganzen Wert.",
     likeHelp: "Teilzeichenfolge ohne Beachtung der Groß- und Kleinschreibung. % und _ sind gewöhnliche Zeichen.",
   },

@@ -66,11 +66,12 @@ async def scope_options(
     if scope.connection_id is not None:
         attribute_query = attribute_query.where(Device.mdm_connection_id == scope.connection_id)
     attributes = (await db.execute(attribute_query)).all()
+    # Every one, as `org_units.load_names` reads them: a cut would hide one server's behind another's.
     units = (
         await db.execute(
-            select(JamfOrgUnit.kind, JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id, JamfOrgUnit.name)
-            .order_by(JamfOrgUnit.name, JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id)
-            .limit(3000)
+            select(JamfOrgUnit.kind, JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id, JamfOrgUnit.name).order_by(
+                JamfOrgUnit.name, JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id
+            )
         )
     ).all()
     return {

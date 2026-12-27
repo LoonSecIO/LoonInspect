@@ -59,6 +59,31 @@ def test_a_department_keeps_its_supplied_connection_or_names_none():
         read_proposal(json.dumps({"scope": unsupplied, "unsupported": []}), OPTIONS, None)
 
 
+def test_a_condition_keeps_a_connection_the_catalog_would_have_cut():
+    """Every connection's name is long, so only the first few fit. The current filter names two late ones, one nested."""
+    options = {"connections": [{"id": n, "name": "x" * 255} for n in range(1, 200)], "groups": [], "attributes": []}
+    rules = [
+        {"field": "department", "key": "101", "value": "5"},
+        {"match": "any", "rules": [{"field": "building", "key": "150", "value": "6"}, {"field": "managed", "value": "true"}]},
+    ]
+    current = DeviceScope(rules=rules)
+    context = proposal_context(options, current, "only managed Macs too")
+    assert context["metadataLimited"] and {101, 150} <= {c["id"] for c in context["connections"]}
+    unchanged = json.dumps({"scope": current.model_dump(by_alias=True), "unsupported": []})
+    assert read_proposal(unchanged, context, None, current=current)[0] == current
+    invented = json.dumps({"scope": {"rules": [{"field": "department", "key": "160", "value": "5"}]}, "unsupported": []})
+    with pytest.raises(ValueError, match="outside the supplied Jamf scope"):
+        read_proposal(invented, context, None, current=current)
+
+
+def test_twenty_conditions_on_twenty_connections_can_all_be_kept():
+    options = {"connections": [{"id": n, "name": "x" * 255} for n in range(1, 200)], "groups": [], "attributes": []}
+    current = DeviceScope(match="any", rules=[{"field": "department", "key": str(n), "value": "5"} for n in range(100, 120)])
+    context = proposal_context(options, current, "add nothing")
+    unchanged = json.dumps({"scope": current.model_dump(by_alias=True), "unsupported": []})
+    assert read_proposal(unchanged, context, None, current=current)[0] == current
+
+
 def test_partial_answer_is_rejected_even_when_it_contains_a_valid_scope():
     scope, warnings = read_proposal(
         json.dumps({"scope": {"connectionId": 7}, "unsupported": ["Missing software criteria"]}), OPTIONS, 7

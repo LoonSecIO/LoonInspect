@@ -4,7 +4,8 @@ export { defaultScope, readScope } from "./deviceScope";
 export type { DeviceScope, ScopeRule, ScopeGroup, ScopeNode, ScopeField, ScopeOperator } from "./deviceScope";
 export type ScopeOptions = { devices: number; connections: { id: number; name: string }[];
   groups: { connectionId: number; id: string; name: string }[]; attributes: { id: string; name: string }[];
-  orgUnits: { kind: "department" | "building"; connectionId: number; id: string; name: string }[] };
+  /** Absent from a server older than connection IDs on departments, which matches the number on every connection. */
+  orgUnits?: { kind: "department" | "building"; connectionId: number; id: string; name: string }[] };
 export type PlanOption = { source: string; status: string; title: string; reference: string; targetVersion: string;
   url: string; observedAt: string | null; sourceRevision: string; detail: string };
 export type PlannedApp = { appHash: string; name: string; bundleId: string; devices: number; status: string;

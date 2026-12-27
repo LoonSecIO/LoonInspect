@@ -71,6 +71,18 @@ class GeneratedScope(BaseModel):
     _local_comparisons = field_validator("scope")(validate_proposal_scope)
 
 
+def _unit_connections(scope) -> set[int]:
+    """The connections a filter's department and building conditions name, at any depth."""
+    pending, named = list(scope.rules), set()
+    while pending:
+        rule = pending.pop()
+        if isinstance(rule, ScopeGroup):
+            pending.extend(rule.rules)
+        elif rule.field in ORG_UNIT_FIELDS and rule.key:
+            named.add(int(rule.key))
+    return named
+
+
 def proposal_context(options, scope, question):
     """Bound organization metadata, preferring groups named in the question when the catalog is large."""
     words = set(question.lower().split())
@@ -78,8 +90,9 @@ def proposal_context(options, scope, question):
     def rank(item):
         return (-len(words & set(item["name"].lower().split())), item["name"])
 
+    kept_units = _unit_connections(scope)
     collections = {
-        "connections": sorted(options["connections"], key=lambda c: c["id"] != scope.connection_id),
+        "connections": sorted(options["connections"], key=lambda c: (c["id"] != scope.connection_id, c["id"] not in kept_units)),
         "groups": sorted(
             [g for g in options["groups"] if scope.connection_id is None or g["connectionId"] == scope.connection_id], key=rank
         ),
@@ -99,7 +112,8 @@ def proposal_context(options, scope, question):
     return result
 
 
-def read_proposal(raw, context, selected_connection, selected_mode="advanced_search"):
+def read_proposal(raw, context, selected_connection, selected_mode="advanced_search", current=None):
+    """The model's filter, checked against what it was sent: the metadata, and `current`, the filter it was asked to change."""
     if len(raw) > 24000:
         raise ValueError("The proposal is too large. Ask for a smaller group.")
     # Accept a single presentation fence, never search prose for a convenient JSON fragment.
@@ -120,6 +134,7 @@ def read_proposal(raw, context, selected_connection, selected_mode="advanced_sea
     if scope.mode != selected_mode:
         raise ValueError("The model changed the search mode. Keep the selected mode and try again.")
     connections = {c["id"] for c in context["connections"]}
+    unit_connections = connections | (_unit_connections(current) if current else set())
     groups = {(str(g["connectionId"]), g["id"]) for g in context["groups"]}
     attributes = {a[key] for a in context["attributes"] for key in ("id", "name")}
     if selected_connection is not None and scope.connection_id != selected_connection:
@@ -141,7 +156,10 @@ def read_proposal(raw, context, selected_connection, selected_mode="advanced_sea
         elif (
             rule.field in ORG_UNIT_FIELDS
             and rule.key
-            and (int(rule.key) not in connections or (scope.connection_id is not None and int(rule.key) != scope.connection_id))
+            and (
+                int(rule.key) not in unit_connections
+                or (scope.connection_id is not None and int(rule.key) != scope.connection_id)
+            )
         ):
             raise ValueError(
                 "The model named a department or building outside the supplied Jamf scope. "
@@ -223,7 +241,9 @@ async def propose_scope(db, payload, options):
             raise ValueError(
                 "The model did not finish a group proposal. Shorten the request or check the model in Settings > AI."
             )
-        scope, unsupported = read_proposal(result.content, context, payload.scope.connection_id, payload.scope.mode)
+        scope, unsupported = read_proposal(
+            result.content, context, payload.scope.connection_id, payload.scope.mode, payload.scope
+        )
         if scope is not None:
             await prepare_scope(db, scope)
     except (ValueError, HTTPException) as exc:

@@ -91,7 +91,8 @@ lists the names it knows with their Jamf connection and fills in both IDs. For a
 that exists on two servers, add one condition for each inside an **OR** group. *Is not*
 keeps every Mac whose department is known and is not that one, including Macs on other
 connections. *Is unknown* takes no connection ID. An Addigy Mac reports no department or
-building, so it is unknown.
+building, so it is unknown, and a condition that names an Addigy or a deleted connection is
+refused.
 
 Without a connection ID, and with no connection chosen for the whole filter, the condition
 matches the ID on every connection and says so: *Department ID is 7 (any connection)*.

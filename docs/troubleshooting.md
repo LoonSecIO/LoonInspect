@@ -5144,6 +5144,15 @@ Start in **Settings → AI connections**, with the intended organization selecte
   names come from Jamf's department and building catalogs, read on every sweep. Check that
   the API role has **Read Departments** and **Read Buildings**, then sync. Until then enter
   the connection ID and the department or building ID.
+- **"Connection 9 is not a Jamf connection in this organization":** a department or building
+  condition names a connection that was deleted, belongs to another MDM such as Addigy, or
+  was mistyped. Only Jamf numbers departments and buildings. Remove the condition, and add
+  it again by name in **Devices → Applications → Installed Apps**, which fills in the right
+  connection.
+- **"This LoonInspect server is an older version that does not tell connections apart":**
+  the page was opened before LoonInspect went back to an earlier version. That version
+  matches the ID on every connection. Reload the page, and update LoonInspect again to use
+  the connection.
 - **An application disappeared while building:** the selected app no longer has devices
   in the applied scope. Refresh the list and select the current application identities.
   Existing saved plans retain the inventory snapshot from when they were built.

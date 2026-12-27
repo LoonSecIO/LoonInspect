@@ -93,6 +93,22 @@ describe("device scope builder", () => {
     fireEvent.click(apply);
     expect(JSON.parse(change.mock.calls[0][0]).rules).toEqual([{ field: "building", operator: "is", key: "7", value: "5" }]);
   });
+  it("edits a department against a server that sends no list of names", async () => {
+    request.mockImplementation(async path => path.includes("scope-options")
+      ? { devices: 42, connections: [{ id: 7, name: "Jamf Berlin" }, { id: 9, name: "Jamf Oslo" }], groups: [], attributes: [] }
+      : { available: true, providers: [] });
+    const change = setup();
+    await screen.findByText(/42 current Macs/);
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    fireEvent.change(screen.getByLabelText("Condition 1 field"), { target: { value: "department" } });
+    expect(screen.queryByLabelText("Condition 1 name")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Condition 1 Connection ID"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Condition 1 Department ID"), { target: { value: "5" } });
+    // Such a server is older than connection IDs, and matches the number everywhere.
+    expect(screen.getByText(/does not tell connections apart/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
+    expect(JSON.parse(change.mock.calls[0][0]).rules).toEqual([{ field: "department", operator: "is", key: "7", value: "5" }]);
+  });
   it("edits indented groups and applies only on demand", async () => {
     const change = setup();
     await screen.findByText(/42 current Macs/);
