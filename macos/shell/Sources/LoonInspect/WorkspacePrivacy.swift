@@ -12,7 +12,8 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
     var reveal: () -> Void = {}
     var expired: () -> Void = {}
     var failed: () -> Void = {}
-    /// Somebody can see the window again.
+    /// Nobody can see the window from now on; somebody can again.
+    var left: () -> Void = {}
     var returned: () -> Void = {}
     /// Nobody can: it is closed or minimized, the display or the Mac sleeps, or another user has the screen.
     var away: Bool { !reasons.isEmpty }
@@ -90,6 +91,7 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
 
     private func hide(_ reason: Reason) {
         reasons.insert(reason)
+        left()
         if covered || webView?.isHidden == false { shield() }
     }
 

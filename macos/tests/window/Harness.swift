@@ -393,19 +393,33 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         // macOS short of memory can end the page's own process along with the server.
         let up = { (restarts: Int) in early.restartCount == restarts && !page.isLoading && !page.isHidden && cover.isHidden }
         guard let content = page.value(forKey: "_webProcessIdentifier") as? Int32, content > 1 else { throw HarnessFailure.failed("The page has no process") }
-        kill(content, SIGKILL)
+        let old = try await requestMarker(page)
+        try check(kill(content, SIGKILL) == 0, "The page's process could not be ended")
         early.crash()
         try await eventually("the page is back after both processes ended") { up(3) }
+        let new = try await requestMarker(page)
+        try check(page.value(forKey: "_webProcessIdentifier") as? Int32 != content && new != old, "The page was not loaded again in a process of its own")
 
         // A page that does not load is said to have failed, and is shown all the same if it comes late.
         let (slow, late, notice) = try launch(Supervisor(port: port, directory: directory))
         try await eventually("initial dummy page loads") { late.url != nil && !late.isLoading && !late.isHidden && notice.isHidden }
-        slow.openingLimit = 0.5
         late.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/navigation/slow")!))
-        try await Task.sleep(for: .milliseconds(100))
+        try await eventually("the slow page is the window's") { late.url?.path == "/navigation/slow" && !late.isLoading && notice.isHidden }
+        slow.openingLimit = 0.5
         _ = slow.perform(NSSelectorFromString("reload"))
         try await eventually("a page that does not load is said to have failed") { late.isHidden && self.heading(notice) == "The window could not load" }
+        try check(views(notice).contains { ($0 as? NSButton)?.title == "Reload Window" && !$0.isHidden && ($0 as? NSButton)?.isEnabled == true },
+                  "A page that does not load leaves no Reload Window")
         try await eventually("a late page is shown") { !late.isLoading && !late.isHidden && notice.isHidden }
+        // Somebody who leaves while it loads: it is given up, and loaded when they are back.
+        slow.openingLimit = 30
+        _ = slow.perform(NSSelectorFromString("reload"))
+        try await Task.sleep(for: .milliseconds(200))
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(2300))
+        try check(late.isHidden && late.url?.absoluteString == "about:blank", "A page went on loading for nobody: \(late.url?.absoluteString ?? "none")")
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await eventually("the page loads once somebody is back") { late.url?.path == "/navigation/slow" && !late.isLoading && !late.isHidden && notice.isHidden }
         print("PASS: the page is back when its process ended with the server's, and one that does not load is said to have failed")
 
         // A server that does not come back, in a window that has not used its restarts up.

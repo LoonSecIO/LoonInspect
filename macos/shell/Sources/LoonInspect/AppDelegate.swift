@@ -679,6 +679,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         privacy.reveal = { [weak self] in self?.presentWorkspace() }
         privacy.expired = { [weak self] in self?.reload() }
+        privacy.left = { [weak self] in
+            guard let self, self.opening != nil else { return }
+            self.waitForReturn()
+            self.blankWindow {}  // the page that was loading
+        }
         privacy.returned = { [weak self] in if self?.loadOnReturn == true { self?.reload() } }
         privacy.failed = { [weak self] in
             self?.show("Session check failed", "Your workspace stays hidden. Check the local service, then choose Reload Window.",
@@ -812,9 +817,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func showGuide() { guide.show() }
     @objc private func reload() {
         guard let port, !quitting, !serviceFailed, !restarting else { return }
-        // A page that loads asks the server with its sign-in, which lengthens the session: not while nobody is there.
-        loadOnReturn = privacy.away
-        if loadOnReturn { return show("Workspace hidden", "Your workspace opens when you are back.", spinner: true) }
+        if privacy.away { return waitForReturn() }
+        loadOnReturn = false
         let url = lastLocalURL ?? URL(string: "http://127.0.0.1:\(port)/")!
         show("Opening your workspace", "Connecting to LoonInspect on this Mac.", spinner: true)
         let navigation = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -825,6 +829,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.show("The window could not load", "The local service is running, but its page did not open. Try Reload Window. If "
                 + "that does not help, quit and reopen LoonInspect.", spinner: false, canReload: true)
         }
+    }
+    /// A page that loads asks the server with its sign-in, which lengthens the session: not while nobody is there.
+    private func waitForReturn() {
+        opening = nil
+        loadOnReturn = true
+        show("Workspace hidden", "Your workspace opens when you are back.", spinner: true)
     }
     @objc private func goBack() { windowNavigation.back() }
     @objc private func goForward() { windowNavigation.forward() }

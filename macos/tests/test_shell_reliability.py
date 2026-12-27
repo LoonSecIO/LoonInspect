@@ -219,6 +219,8 @@ case "managed-answers":
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
     print(MCPCommand.validToken(CommandLine.arguments[3]))
+case "tail":
+    print(Supervisor.tail(URL(fileURLWithPath: CommandLine.arguments[2]), from: UInt64(CommandLine.arguments[3])!))
 case "crash-restarts":
     // Each argument is a crash, in seconds after the first.
     var restarts = CrashRestarts()
@@ -982,6 +984,18 @@ class ShellReliabilityTests(unittest.TestCase):
             THIS_INSTANCE, "live")
         self.assertEqual(lines, ["accepted"])
         self.assertEqual(requests, 3)
+
+    def test_the_lines_shown_from_a_log_never_hold_a_claim_token(self):
+        log, said = self.root / "tail.log", "First-run claim token: synthetic-secret\n"
+        # Whole; and with the 64 KB that are read beginning between the words and the token, and at the line's end.
+        for padding in [10, 65536 - len(" synthetic-secret\n") - len("last\n") - 1, 65536 - len("last\n") - 1]:
+            log.write_text(said + "y" * padding + "\nlast\n")
+            with self.subTest(padding=padding):
+                shown = self.run_harness("tail", str(log), "0")
+                self.assertIn("last", shown)
+                self.assertNotIn("synthetic-secret", "\n".join(shown))
+        log.write_text("the last server's\nthis server's\n")
+        self.assertEqual([line for line in self.run_harness("tail", str(log), str(len("the last server's\n"))) if line], ["this server's"])
 
     def test_a_server_that_keeps_crashing_is_not_started_for_ever(self):
         for crashes, answers in [
