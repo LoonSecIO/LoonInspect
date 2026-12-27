@@ -2588,6 +2588,46 @@ select Apple, enable summaries, and click **Save inventory settings**. The inven
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
 
+**Check requirements.** The button keeps the keyboard's place while the context window
+is measured, and a second press while it measures sends nothing. *Measuring the context
+window…* is said beside the button, then *All three requirements are met for the saved
+card* or *Not all requirements are met or verified for the saved card*. For the second,
+read the reason and the next check on that requirement's line above. Both are about the
+card as saved, so save a changed card before checking it.
+
+A measurement that could not finish, and a check that was refused, are each said as an
+alert with the reason, every time it happens. The button stays available: fix what the
+reason names and choose **Check requirements** again. If it says the check did not
+finish and a second press says the same, reload the page.
+
+A **Save** that leaves the card without a measurement starts one when a measurement is
+allowed: the flag is on, consent is granted, the account holds `system:write`, and the
+macOS and chip requirements are met. The page says so beside **Save** and **Send** as
+well, where the Requirements block may be off the screen: *Measuring the context window
+for the saved card*, then one of three lines. *The saved card meets all three
+requirements above*. *The saved card does not meet all three requirements*: the check
+ended and one is not met, and that requirement's line under Requirements says which and
+what to do. *The context window could not be measured*, with the reason under
+Requirements. **Send** stays off until all three are met.
+
+A Save that starts no measurement shows no line beside **Save**. The context window's
+line under Requirements says why. If it says the window is measured, the card already has
+its measurement and nothing is missing. If it says the window is not measured, one of
+those four was missing when **Save** was pressed, or was gone by the time the card was
+saved: a macOS or chip requirement that is not met has its own line under Requirements,
+and the line under **Check requirements** names the flag, the consent and `system:write`.
+Put it right, then choose **Check requirements**. If the block says instead that the
+requirements could not be read, reload the page.
+
+While the window is being measured, **Save** and **Remove** on the Apple card wait. They
+stay where they are, marked as unavailable, and a press does nothing until the measurement
+has ended, which can take a minute; the line beside **Save** says so. In the same way,
+**Check requirements** cannot be chosen while a Save is in flight. So a result is always
+about the card as it stands on this page. If the page says *The card was saved with other
+settings while the measurement ran*, the card was changed somewhere else, in another
+window or by another administrator: that result was for the card as it was and nothing
+was kept, so choose **Check requirements** again.
+
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
 If the list is empty, check that the server has installed models and that its base URL
