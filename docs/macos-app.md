@@ -55,7 +55,8 @@ Homebrew, Xcode or separate database. The account created at setup belongs to th
 
 **Help › Using LoonInspect on This Mac** explains the local instance, network connections,
 data location, updates and transfer. The startup screen names the phase in progress. A failure
-offers **Show Logs** and **Quit**; after correcting the cause, quit and reopen the app.
+offers **Show Logs** and **Quit**; after correcting the cause, quit and reopen the app. A server
+that crashes while the app is open is started again by itself (*A crash*, below).
 
 Closing the window leaves collection running. **Window › Show LoonInspect** brings it back;
 **Quit LoonInspect** stops collection and delivery, and sleep pauses them. The interface is
@@ -172,8 +173,8 @@ waits for `postmaster.pid` to read `ready`, picks the port, starts the backend w
 environment below, polls `/api/health` behind a waiting page until it answers 200 with the
 `instanceId` this start gave the backend while that backend still runs (or an error page that
 names the log if it never does), and only then writes `run/mcp.json` and loads
-`http://127.0.0.1:<port>/`. The port is free from the moment the shell checks it until the backend
-binds it after its migrations, and any account's program could answer there first; a 200 without
+`http://127.0.0.1:<port>/`. The shell opens the port itself, hands the socket to the backend and keeps
+it until it quits, so no other program can take it, not even between two backends; and a 200 without
 this start's identity, or a redirect, stops the start at once with a sentence that names the port
 ([`troubleshooting.md`](troubleshooting.md), *LoonInspect.app says another program answered on its
 port*), so the window does not load from that program, and neither the setup claim token nor
@@ -226,13 +227,25 @@ asks nothing first, except one that installs an update while a collection run is
 ([Updates](#updates), *An update asks first while a collection run is in progress*). Before
 [#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089) such a sweep held the backend
 until the SIGKILL. The page goes first on a restart and after a failure too: it keeps running behind the
-status view, its own timers ask the server for data with its sign-in, and once the backend lets go
-of the port any program on this Mac can bind it. After a crash the backend has let go of it already,
-and the window empties its page as soon as the shell hears. If the shell itself is killed, the
+status view, its own timers ask the server for data with its sign-in, and once the shell lets go
+of the port, last of all, any program on this Mac can bind it. If the shell itself is killed, the
 backend's watchdog notices within a second and takes both steps from inside the backend,
 signalling only the postmaster this shell started and only while `postmaster.pid` still names it.
 A second copy of the app refuses to start, says that one is already running, and leaves the
 running one alone.
+
+**A crash.** Docker starts the container again when its server ends by itself, and the shell does
+the same for the backend, once it had answered. The window reads *Restarting LoonInspect* and
+empties its page, the backend starts again on the same port while PostgreSQL keeps running, and
+the page the window had loads again, signed in as before; what was typed in it and not saved is
+lost. With the window closed or minimized, or the display asleep, the page waits until somebody is
+back, because loading it lengthens the session. The new backend has a new identity, checked as at launch, so a connected MCP client asks to
+be reconnected. A collection run in progress keeps what it had written, and its row reads
+`running` until the next run to start in the organization, five minutes later or more, closes it
+as failed ([`runs.md`](runs.md) §2). Three restarts are allowed in any ten minutes. After one more crash, or
+when the new backend ends or does not answer, the window reads *The local service stopped* and
+why, as it does at once when PostgreSQL ends. `--headless` has no window and does not restart: it
+stops PostgreSQL and exits 1. [`troubleshooting.md`](troubleshooting.md) §25 step 2 has the lines.
 
 ## Version, signature, release
 

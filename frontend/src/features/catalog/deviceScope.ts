@@ -1,6 +1,6 @@
 export type ScopeField = "managed" | "supervised" | "contact" | "inventory" | "group" | "ea" | "attribute" | "site" | "department" | "building" | "os_version";
 export type ScopeOperator = "is" | "is_not" | "contains" | "like" | "not_like" | "matches_regex" | "does_not_match_regex" | "before" | "after" | "within" | "older" | "unknown";
-export type ScopeRule = { field: ScopeField; operator: ScopeOperator; value: string; key: string };
+export type ScopeRule = { field: ScopeField; operator: ScopeOperator; value: string; key: string; unitConnectionId?: number };
 export type ScopeGroup = { match: "all" | "any"; rules: ScopeNode[] };
 export type ScopeNode = ScopeRule | ScopeGroup;
 export type ScopeMode = "advanced_search" | "smart_group";
@@ -32,6 +32,12 @@ export function newRule(field: ScopeField = "managed"): ScopeRule {
   return { field, operator: operators(field)[0], value: field === "managed" || field === "supervised" ? "true" : field === "contact" || field === "inventory" ? "14" : "", key: "" };
 }
 export function isScopeGroup(node: ScopeNode): node is ScopeGroup { return "rules" in node; }
+export function isUnitField(field: unknown): field is "department" | "building" {
+  return field === "department" || field === "building";
+}
+export function isConnectionId(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 2147483647;
+}
 export function scopeSize(scope: ScopeGroup): { groups: number; conditions: number } {
   return scope.rules.reduce((total, node) => {
     const child = isScopeGroup(node) ? scopeSize(node) : { groups: 0, conditions: 1 };
@@ -97,10 +103,19 @@ export function readScope(raw: string): DeviceScope | null {
         if (match !== "all" && match !== "any") return fail();
         return { match, rules: rules.map(child => node(child, depth + 1)) };
       }
-      if (++conditions > 20 || Object.keys(item).some(key => !["field", "operator", "value", "key"].includes(key))) return fail();
+      if (++conditions > 20 || Object.keys(item).some(key => !["field", "operator", "value", "key", "unitConnectionId", "unit_connection_id"].includes(key))) return fail();
       const { field, operator = "is", value: ruleValue = "", key = "" } = item;
       if (!scopeFields.some(([name]) => name === field) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
       if (!boundedText(ruleValue, 255) || !boundedText(key, 255)) return fail();
+      // The old server ignored a unit's generic key. Never turn it into a connection.
+      if (isUnitField(field) && key !== "") return fail();
+      const rule = { field, operator, value: ruleValue, key } as ScopeRule;
+      if ("unitConnectionId" in item || "unit_connection_id" in item) {
+        if ("unitConnectionId" in item && "unit_connection_id" in item) return fail();
+        const id = item.unitConnectionId ?? item.unit_connection_id;
+        if (!isUnitField(field) || operator === "unknown" || !isConnectionId(id)) return fail();
+        rule.unitConnectionId = id;
+      }
       if (field === "attribute" && !/^(field:|ea:|group:)/.test(key)) return fail();
       if (operator !== "unknown" && !(field === "attribute" ? ruleValue.length : hasText.test(ruleValue))) return fail();
       if ((field === "managed" || field === "supervised") && operator !== "unknown" && !["true", "false"].includes(ruleValue)) return fail();
@@ -109,7 +124,7 @@ export function readScope(raw: string): DeviceScope | null {
       if ((operator === "before" || operator === "after") && !validDate(ruleValue)) return fail();
       if ((field === "ea" || field === "group") && !hasText.test(key)) return fail();
       if (field === "group" && !positiveDigits(key, 2147483647)) return fail();
-      return { field, operator, value: ruleValue, key } as ScopeRule;
+      return rule;
     }
     const parsed = JSON.parse(raw);
     const scope = node(parsed, 1, true);
@@ -143,5 +158,7 @@ function validDate(value: string): boolean {
 }
 export function changeComparison(rule: ScopeRule, operator: ScopeOperator): ScopeRule {
   const changingDateType = isDateOperator(operator) !== isDateOperator(rule.operator);
-  return { ...rule, operator, value: operator === "unknown" || changingDateType ? "" : rule.value || newRule(rule.field).value };
+  const next = { ...rule, operator, value: operator === "unknown" || changingDateType ? "" : rule.value || newRule(rule.field).value };
+  if (operator === "unknown") delete next.unitConnectionId;
+  return next;
 }
