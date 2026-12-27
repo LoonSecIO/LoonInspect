@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent import orders
 from app.api.agent_orders import TARGET as ORDER_TARGET
 from app.api.auth import _clear_second_step
-from app.core import mfa, passkeys
+from app.core import database, mfa, passkeys
 from app.core.audit import AuditAction, audit
 from app.core.auth import (
     Principal,
@@ -25,7 +25,7 @@ from app.core.auth import (
 )
 from app.core.bootstrap import create_account
 from app.core.context import NO_CLIENT, reset_client, set_client, system_actor_for
-from app.core.database import get_db, session_for_tenant
+from app.core.database import get_db
 from app.core.permissions import Permission, Role
 from app.core.security import hash_password
 from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID
@@ -295,7 +295,7 @@ async def update_account(
 
 async def _clear_sign_in_budget(email: str) -> None:
     """Clear the second step where sign-in counts it, even when the administrator switched organizations."""
-    async with session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as counts:
+    async with database.session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as counts:
         await _clear_second_step(counts, email)
         await counts.commit()
 
