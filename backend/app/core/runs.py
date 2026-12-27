@@ -565,7 +565,8 @@ def reclaim_error() -> str:
 async def _reclaim_stale(db: AsyncSession) -> int:
     """Fail every run in this tenant whose process stopped heartbeating.
 
-    Runs on each acquisition rather than at startup. Startup was the wrong moment twice
+    Runs on each acquisition and at the top of each minute tick (`app.mdm.collections.
+    tick_tenant`) rather than at startup. Startup was the wrong moment twice
     over: it never fires in a process that stays up for a month, and the blanket version
     it replaces failed runs that a *different, healthy* instance was still performing
     during a rolling restart — while that instance carried on writing under a status
@@ -616,6 +617,7 @@ async def _reclaim_stale(db: AsyncSession) -> int:
         .returning(
             Run.id,
             Run.mdm_connection_id,
+            Run.lock_class,
             Run.collection_id,
             Run.trigger,
             Run.started_at,
@@ -631,6 +633,20 @@ async def _reclaim_stale(db: AsyncSession) -> int:
             # cannot be written unwinds alone, and the commit below still happens.
             async with db.begin_nested():
                 await _mark_collections_reclaimed(db, reclaimed, error=error)
+                # And the connection's own status, which the dead sweep left at `syncing`: the
+                # Connections page holds Sync now disabled while it reads that. With the verdict,
+                # so it cannot land on top of the next sweep's own `syncing`.
+                await db.execute(
+                    update(MdmSyncState)
+                    .execution_options(synchronize_session=False)
+                    .where(
+                        MdmSyncState.mdm_connection_id.in_(
+                            [row.mdm_connection_id for row in reclaimed if row.lock_class == LOCK_DEVICE_SWEEP]
+                        ),
+                        MdmSyncState.status == SyncStatus.syncing.value,
+                    )
+                    .values(status=SyncStatus.failed.value)
+                )
         except Exception:
             # The collection keeps whatever it last read, so this is #106's blind panel
             # again — for these collections only, and only when the UPDATE itself failed.

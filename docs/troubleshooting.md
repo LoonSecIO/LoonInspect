@@ -324,8 +324,8 @@ sweeps nothing ([README §3](../README.md)).
    the cause, and retry; there is no heartbeat-staleness wait for a handled failure.
    A re-emit whose error counts devices did not stop part-way: step 10, before you retry it.
 7. **The panel reports `reclaimed: no heartbeat within 300s — progress was not observed`.**
-   Another acquisition released a stale run. An ordinary stop no longer leaves one: it ends
-   its runs as interrupted (step 8). What is left is a process that was killed first — a stop
+   The minute tick or another acquisition released a stale run. An ordinary stop no longer
+   leaves one: it ends its runs as interrupted (step 8). What is left is a process that was killed first — a stop
    that outlasted `docker stop`'s timeout, an out-of-memory kill, a crash — or a stalled live
    worker. Work through these checks in order; replace `<jobId>` with that run's id and
    `<container>` with the server container name.

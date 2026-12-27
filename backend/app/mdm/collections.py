@@ -21,6 +21,7 @@ from app.core.runs import (
     LOCK_DEVICE_SWEEP,
     AcquisitionBusy,
     RunReclaimed,
+    _reclaim_stale,
     acquire,
     active_connection_ids,
     entered,
@@ -579,6 +580,10 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
 async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[ConnectionSyncResult]:
     """One tenant's slice of the minute tick: claim what is due, run it in turn."""
     now = now or _utcnow()
+    # First, or a crash stops the schedule: `claim_due` leaves a connection alone while it has a
+    # run in flight, so where its sweep is all this organization has scheduled, nothing would
+    # ever acquire a run and reclaim the dead one.
+    await _reclaim_stale(db)
     results: list[ConnectionSyncResult] = []
     for collection, due_at, following in await claim_due(db, now):
         # A previous collection can roll back on contention, expiring every row

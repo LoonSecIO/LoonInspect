@@ -267,6 +267,83 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     assert mine == {"device_sweep"}
 
 
+async def _crashed_sweep(db, connection, *, due: timedelta):
+    """A connection with one daily sweep and no other schedule, whose process died mid-sweep.
+
+    It started at yesterday's occurrence, so the rate floor is no part of this. The heartbeat is
+    a minute short of stale: to the tick, this run may still be alive."""
+    from app.core.config import settings
+    from app.core.runs import LOCK_DEVICE_SWEEP, acquire
+    from app.mdm.collections import apply_schedule
+    from app.mdm.service import set_sync_status
+    from app.models.schema import Collection
+    from app.schemas.payload import SyncStatus
+
+    sweep = Collection(
+        mdm_connection_id=connection.id,
+        name="the only schedule",
+        kind="device_sweep",
+        enabled=True,
+        sections=["general"],
+        frequency="daily",
+        at_hour=1,
+        at_minute=0,
+        timezone="UTC",
+    )
+    apply_schedule(sweep)
+    sweep.next_due_at = _now() + due
+    db.add(sweep)
+    await db.commit()
+    dead = (await acquire(db, connection, trigger=TRIGGER_SWEEP, lock_class=LOCK_DEVICE_SWEEP, collection_id=sweep.id)).run
+    await set_sync_status(db, connection, SyncStatus.syncing)
+    dead.started_at = _now() - timedelta(days=1)
+    dead.heartbeat_at = _now() - timedelta(seconds=settings.run_stale_after_seconds - 60)
+    await db.commit()
+    return sweep, dead
+
+
+async def _sync_status(db, connection) -> str:
+    from app.models.schema import MdmSyncState
+
+    return await db.scalar(select(MdmSyncState.status).where(MdmSyncState.mdm_connection_id == connection.id))
+
+
+async def test_a_crashed_sweep_does_not_stop_the_schedule(db, connection, jamf: FakeJamf) -> None:
+    """The tick leaves a connection with a run in flight alone, and only an acquisition ended a
+    dead run. With this sweep as the only schedule there was never another: no sweep ran again
+    until a person started one."""
+    from app.mdm.collections import tick_tenant
+
+    sweep, dead = await _crashed_sweep(db, connection, due=timedelta(minutes=-1))
+    assert not [r for r in await tick_tenant(db, _now()) if r.collection_id == sweep.id]
+
+    await _kill_the_process(db, dead.id)
+    assert [r.ok for r in await tick_tenant(db, _now()) if r.collection_id == sweep.id] == [True]
+    await db.refresh(dead)
+    await db.refresh(sweep)
+    assert (dead.status, sweep.last_run_status) == ("failed", "ok")
+    assert await _sync_status(db, connection) == "idle"
+
+
+async def test_the_tick_ends_a_dead_run_with_nothing_due(db, connection, jamf: FakeJamf) -> None:
+    """A daily sweep that died is not due again for a day. The Connections page keeps Sync now
+    disabled while the connection reads `syncing`, so the tick cannot leave it there until then."""
+    from app.mdm.collections import tick_tenant
+
+    sweep, dead = await _crashed_sweep(db, connection, due=timedelta(hours=20))
+    await tick_tenant(db, _now())
+    await db.refresh(dead)
+    assert (dead.status, await _sync_status(db, connection)) == ("running", "syncing")
+
+    await _kill_the_process(db, dead.id)
+    await tick_tenant(db, _now())
+    await db.refresh(dead)
+    await db.refresh(sweep)
+    assert (dead.status, sweep.last_run_status) == ("failed", "failed")
+    assert await _sync_status(db, connection) == "failed"
+    assert jamf.requests == []
+
+
 async def test_tick_skips_a_collection_inside_its_rate_floor(db, connection, jamf: FakeJamf) -> None:
     from app.mdm.collections import apply_schedule, tick_tenant
     from app.models.schema import Collection
