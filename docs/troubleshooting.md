@@ -2278,8 +2278,8 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    moves, the chip reads *Department “Engineering : Product”*, and the answer runs on Enter.
    If the name matches more than one department, the prompt refuses the question.
    The current filters stay in place. Check the connection and the department ID in
-   Jamf. In **Historical filters**, set **Connection ID** and **Department ID**
-   together. Check the chips and the count before using the results.
+   Jamf. Open **Filter by field, time or device** and set **Connection ID** and
+   **Department ID** together. Check the chips and the count before using the results.
 
    **The department conflicts with the current selection.** Check both the historical
    connection and the connection at the top of the device filter. If the other

@@ -176,8 +176,11 @@ this condition selects department 7 on Jamf connection 23.
 - In **Changes**, a historical department ID by itself still searches every
   connection. A department name resolved by the prompt carries its connection
   into the summary and filter. If the name is ambiguous or the connection
-  conflicts with the current selection, check the server in Jamf and set the
-  connection and department IDs explicitly.
+  conflicts with the current selection, check the server in Jamf. Open
+  **Filter by field, time or device** and set **Connection ID** and
+  **Department ID** together. Removing a department supplied by the prompt
+  also removes the connection it added once no Mac needs it. A connection
+  you selected stays in place.
 
 Refresh old tabs after deployment. If a connection has disappeared or a
 filter is refused, copy your conditions first. Clear the applied filter and
