@@ -39,6 +39,7 @@ import { localDefaultWithheld, offeredProviders, providerDefaults, type Detectio
 import {
   appleModelRefused,
   byProvider,
+  PROVIDER_ORDER,
   cardAfterOffer,
   cardEffort,
   effortToSend,
@@ -73,76 +74,78 @@ const SETTLE_MS = 5000;
 
 /** What the server said of the Apple card: the three checks, or the sentence for why there are none. */
 type AppleSaid = { requirements: AppleRequirements } | { failure: string };
+/** An answer as the page holds it: the saved card it is of, whether it answers a press, and its
+ *  number among the answers that landed. */
+type AppleHeld = { of: string; said: AppleSaid; pressed: boolean; n: number };
+
+/** One saved card as told from the same card saved before or after: the saved time moves with every Save. */
+const cardStamp = (card: SavedConfig | null | undefined) => (card ? [card.baseUrl, card.model, card.hostReach, card.updatedAt].join(" ") : "");
 
 const appleUnmeasured = (said: AppleSaid) =>
   "requirements" in said && said.requirements.saved && said.requirements.checks.some((entry) => entry.code === "window_not_measured");
 
 /**
- * The saved Apple card's three requirements (#1185), read while the card is on screen and again
- * whenever what is saved for it changes (`stamp`; `stampNow` is the same thing for code that runs
- * after an await, read from where the page keeps a Save the moment it lands, not from the last
- * render). `check` asks the server to measure the window.
+ * The saved Apple card's three requirements (#1185), read when the card comes onto the screen
+ * and again whenever what is saved for it changes. `check` asks the server to measure the window.
  *
- * Every answer is kept with the saved card it was asked of, by that card's stamp, and counts for
- * that card only. The moment the page holds another card (saved here, or saved or removed
- * elsewhere and learned of by a read) nothing of the old answer is shown, nothing reads as met
- * and Send waits, until the server has answered for the card the page now holds. An answer must
- * also agree with the page that a card is, or is not, saved. One that does not is never kept.
+ * Every answer brings the saved card it is of (`card`): the server reads the card and judges it
+ * in one step. The page takes that card as its saved Apple card (`adopt`), so an answer is never
+ * shown beside another card than its own, whoever else has saved or removed the card meanwhile.
+ * An answer counts only while the page holds that card: once it holds another, nothing of the
+ * old answer is shown, nothing reads as met and Send waits for the answer about the new one.
  *
- * One measurement is out at a time: a press while one is out sends nothing (#1326). Nothing
- * saves or removes the card on this page while one is out, and none is started while a Save is
- * in flight: the page holds its Save and Remove for the first and Check requirements for the
- * second. The card can still be saved or removed elsewhere while a check is out. So after each
- * answer a check gets, the page reads its saved cards again (`resync`). The saved time moves
- * with every Save, so the same stamp before and after means the answer is of that card. If it
- * is not the same, the answer is dropped: the page reads the card as it now stands and measures
- * that one, when it is saved, has no measurement and the switches still allow, and what that
- * comes to is this press's answer. After three such rounds, or when the saved cards cannot be
- * read, the press ends as a check that did not finish. While a check is out no read lands,
+ * A check names the card it is for, and the server measures no other. If the card was saved
+ * again or removed elsewhere, fm serve is sent nothing and the answer says so (`cardChanged`):
+ * the page then holds the card as it is saved now and the check can be chosen again. One
+ * measurement is out at a time, and a press while one is out sends nothing (#1326). Nothing
+ * saves or removes the card on this page while one is out. While one is out no read lands,
  * because what the check ends with is newer.
  *
- * `settle` is what Save calls before it lets go of the page. It starts a measurement only when
- * the window has no measurement for the card as it now stands and `mayMeasure` held when Save
- * was pressed and still holds, so a Save that changed nothing about the endpoint sends fm serve
- * nothing, and neither does one whose consent came or went meanwhile. It decides that from a
- * read that landed, never from one that a newer read replaced or that was asked of a card since
- * saved again.
+ * `settle` is what Save calls before it lets go of the page. It starts a measurement only for
+ * the card that Save wrote, only when that card has no measurement, and only when `mayMeasure`
+ * held when Save was pressed and still holds. So a Save that changed nothing about the endpoint
+ * sends fm serve nothing, and neither does one whose consent came or went meanwhile, or whose
+ * card another administrator has saved again since.
  *
  * A failure replaces the last verdict; nothing reads as met after one. A press's answer is
  * marked as one (`checked`) while its card stays on the screen. Once the card is left it has
- * been said, and the card shown again is read afresh. An answer that came while the card was
- * off the screen has been said to nobody: it is said when the card is next shown, and no read
- * replaces it before that.
+ * been said. A card shown again is read again, and Send waits for that read (`fresh`). An
+ * answer that came while the card was off the screen has been said to nobody: it is said once
+ * that read has landed (`afterAbsence`), so that it comes while the block is on the page. So is
+ * the answer of a check during which the page came to hold another card.
  *
  * Work goes on only while it is `live`: the page is still here, and the browser still holds the
  * session the work was begun under (`begin`). Otherwise it sends nothing more.
  */
 function useAppleRequirements(
   shown: boolean,
-  stamp: string,
-  stampNow: () => string,
+  /** The saved Apple card as the page holds it, and the same for code that runs after an await. */
+  card: SavedConfig | undefined,
+  cardNow: () => SavedConfig | undefined,
   mayMeasure: boolean,
-  /** Reads the page's saved cards again. False when they could not be read. */
-  resync: () => Promise<boolean>,
+  /** Makes this the saved Apple card the page holds. Undefined: none is saved. */
+  adopt: (card: SavedConfig | undefined, live: () => boolean) => void,
   locale: Locale
 ) {
   const copy = appleRequirementsCopy(locale);
-  // The last answer that landed, the saved card it was asked of, whether it answers a press, and
-  // its number among the answers that landed: the block tells by it what came while it was shown.
-  const [held, setHeld] = useState<{ of: string; said: AppleSaid; pressed: boolean; n: number } | null>(null);
+  const stamp = cardStamp(card);
+  const stampNow = () => cardStamp(cardNow());
+  const [held, setHeld] = useState<AppleHeld | null>(null);
   const [checking, setChecking] = useState(false);
   const landed = useRef(0);
   // Only the newest read lands: a slow first read must not put back what a newer one replaced.
   const asks = useRef(0);
   // The measurement that is out. While it runs no read lands: what the check ends with is newer.
   const checkRunning = useRef<Promise<void> | null>(null);
-  // The switches and the page's own read of its saved cards as they stand, for code that runs
-  // after an await.
-  const allowed = useRef(mayMeasure);
-  const reread = useRef(resync);
+  // What the last press came to and the card it was of, when it could not be said as it came:
+  // the card was off the screen, or the page had come to hold another card. The next read that
+  // lands while the card is on the screen says it (`afterAbsence`).
+  const owed = useRef<{ of: string; said: AppleSaid } | null>(null);
+  // The card on screen or not, the switches and the page's `adopt` as they stand, for code that
+  // runs after an await.
+  const now = useRef({ shown, mayMeasure, adopt });
   useLayoutEffect(() => {
-    allowed.current = mayMeasure;
-    reread.current = resync;
+    now.current = { shown, mayMeasure, adopt };
   });
   // Whether the page has been left.
   const gone = useRef(false);
@@ -171,120 +174,131 @@ function useAppleRequirements(
     }
   }
 
-  /** Whether an answer and this page agree that a card is, or is not, saved. When they do not,
-   *  one of the two is out of date and the answer is not of the card this page holds. */
-  const fits = (of: string, said: AppleSaid) => !("requirements" in said) || said.requirements.saved === (of !== "");
-
-  function keep(of: string, said: AppleSaid, pressed: boolean) {
+  /** Holds an answer, for the saved card the page holds now. With an answer from the server
+   *  that is the card the answer brought, which `take` has just made the page's. */
+  function keep(said: AppleSaid, pressed: boolean): AppleHeld {
     landed.current += 1;
-    setHeld({ of, said, pressed, n: landed.current });
+    const next = { of: stampNow(), said, pressed, n: landed.current };
+    setHeld(next);
+    return next;
+  }
+
+  /** The saved card an answer is of becomes the saved Apple card the page holds. */
+  function take(said: AppleSaid, live: () => boolean) {
+    if ("requirements" in said) now.current.adopt(said.requirements.card ?? undefined, live);
+  }
+
+  /** What is said for a press whose answer came while its card was off the screen, once the card
+   *  is shown again and has been read (`fresh`). A failure is said as it was. Anything else is
+   *  said of the card as it now stands: with the reason the measurement did not finish, when the
+   *  card is still the one that answer was of, and otherwise as a check that does not count for
+   *  the card as it is saved now. */
+  function afterAbsence(fresh: AppleRequirements, due: { of: string; said: AppleSaid }): AppleSaid {
+    if ("failure" in due.said) return due.said;
+    const then = due.said.requirements;
+    const same = cardStamp(fresh.card) === due.of;
+    return { requirements: same ? { ...fresh, measurementError: then.measurementError, cardChanged: then.cardChanged } : { ...fresh, cardChanged: true } };
   }
 
   /** Reads the saved card. The answer lands, and is returned, only when the work is still live,
-   *  no newer read was sent, no check is out and the card it was asked of is still the saved one.
-   *  Otherwise it is null: nothing is shown of it and nothing may be decided from it. A read that
-   *  lands is no press's answer, so the mark of the last press goes with it. */
-  async function read(live: () => boolean = begin()): Promise<{ of: string; said: AppleSaid } | null> {
+   *  no newer read was sent, no check is out and the page holds the card it held when it asked.
+   *  Otherwise it is null: nothing is shown of it and nothing may be decided from it. A read
+   *  that lands is no press's answer, unless one is still owed for a card that was off the screen. */
+  async function read(live: () => boolean = begin()): Promise<AppleHeld | null> {
     if (!live()) return null;
     const mine = ++asks.current;
-    const of = stampNow();
-    const lost = () => !live() || mine !== asks.current || checkRunning.current !== null || of !== stampNow();
-    let said = await ask(() => getAppleRequirements(), copy.loadFailed);
-    if (lost()) return null;
-    if (!fits(of, said)) {
-      // The answer and this page disagree on whether a card is saved, so the page reads its
-      // saved cards again. If it then holds another card, this read is lost and the one for
-      // that card follows. If it holds the same, the answer was the older of the two, and the
-      // card is read once more. An answer that still disagrees is shown as a read that failed.
-      const fresh = await reread.current();
-      if (lost()) return null;
-      if (fresh) said = await ask(() => getAppleRequirements(), copy.loadFailed);
-      if (lost()) return null;
-      if (!fresh || !fits(of, said)) said = { failure: copy.loadFailed };
-    }
-    keep(of, said, false);
-    return { of, said };
-  }
-
-  /** Asks the server about the card `of`, then reads the page's saved cards again. The answer is
-   *  of that card only if the page holds the same card afterwards and the answer agrees that one
-   *  is saved. Null when it is of another card, or the work is no longer live. Without that second
-   *  read there is no telling which card the answer is of, so it is then a check that did not finish. */
-  async function askOf(of: string, live: () => boolean, call: () => Promise<unknown>, fallback: string): Promise<AppleSaid | null> {
-    const said = await ask(call, fallback);
-    if (!live()) return null;
-    if (!(await reread.current())) return { failure: copy.checkFailed };
-    return live() && of === stampNow() && fits(of, said) ? said : null;
+    const asked = stampNow();
+    const got = await ask(() => getAppleRequirements(), copy.loadFailed);
+    if (!live() || mine !== asks.current || checkRunning.current !== null || asked !== stampNow()) return null;
+    take(got, live);
+    const due = "requirements" in got && now.current.shown ? owed.current : null;
+    if (due === null || !("requirements" in got)) return keep(got, false);
+    owed.current = null;
+    return keep(afterAbsence(got.requirements, due), true);
   }
 
   /** One press's measurement, to its answer on the page. */
-  async function measure(live: () => boolean): Promise<void> {
+  async function measure(live: () => boolean, onlyUnmeasured: boolean): Promise<void> {
     setChecking(true);
-    // Until this press is answered, nothing on the page is a press's answer.
-    setHeld((now) => (now?.pressed ? { ...now, pressed: false } : now));
-    let of = stampNow();
-    let said = await askOf(of, live, checkAppleRequirements, copy.checkFailed);
-    // The answer was of a card this page no longer holds, so it was dropped. The card as it now
-    // stands is read, and measured when it is saved, has no measurement and the switches still
-    // allow. Again if it moved during that, three times at most.
-    for (let round = 0; said === null && round < 3 && live(); round += 1) {
-      of = stampNow();
-      said = await askOf(of, live, () => getAppleRequirements(), copy.loadFailed);
-      if (said !== null && allowed.current && appleUnmeasured(said)) {
-        said = await askOf(of, live, checkAppleRequirements, copy.checkFailed);
-      }
-    }
+    // Until this press is answered, nothing on the page is a press's answer, and none is owed.
+    setHeld((was) => (was?.pressed ? { ...was, pressed: false } : was));
+    owed.current = null;
+    const of = cardNow();
+    const asked = cardStamp(of);
+    const said: AppleSaid = of
+      ? await ask(
+          () => checkAppleRequirements({ card: { baseUrl: of.baseUrl, model: of.model, hostReach: of.hostReach, updatedAt: of.updatedAt }, onlyUnmeasured }),
+          copy.checkFailed
+        )
+      : { failure: copy.checkFailed };
     checkRunning.current = null;
     if (gone.current) return;
     // A read still in flight was asked before this answer was made, so it is the older one.
     asks.current += 1;
-    // With no answer that is of the card the page holds, the press ends as one that did not finish.
-    keep(stampNow(), said !== null && live() ? said : { failure: copy.checkFailed }, true);
     setChecking(false);
+    // Under another session than the press was made in, the answer is not this page's to show.
+    const answer = live() ? said : { failure: copy.checkFailed };
+    // The page came to hold another card while the check was out. Nothing says which is the newer
+    // word on what is saved, this answer or what the page learned meanwhile, so its card is not
+    // taken. The card is read as it stands, and that read says what became of the check.
+    if ("requirements" in answer && asked !== stampNow()) {
+      owed.current = { of: asked, said: answer };
+      void read(live);
+      return;
+    }
+    const seen = now.current.shown;
+    take(answer, live);
+    const kept = keep(answer, seen);
+    if (!seen) owed.current = { of: kept.of, said: answer };
   }
 
-  function check(live: () => boolean = begin()): Promise<void> {
+  function check(live: () => boolean = begin(), onlyUnmeasured = false): Promise<void> {
     // There is nothing to measure without a saved card, and nothing is begun by work that is no longer live.
-    if (!live() || stampNow() === "") return Promise.resolve();
-    checkRunning.current ??= measure(live);
+    if (!live() || cardNow() === undefined) return Promise.resolve();
+    checkRunning.current ??= measure(live, onlyUnmeasured);
     return checkRunning.current;
   }
 
-  /** Returns once it is settled whether the saved card is measured, with that measurement begun:
-   *  not when it ends, which can be a minute later. `mayCheck` is whether the switches allowed a
-   *  measurement when Save was pressed; they must allow it now as well. `live` is the Save's. */
-  async function settle(mayCheck: boolean, live: () => boolean): Promise<void> {
-    // A read that did not land was replaced by a newer one or was asked of a card since saved
-    // again. It says nothing of the card as it stands, so the card is read again.
-    let now = await read(live);
-    while (now === null && live() && !checkRunning.current) now = await read(live);
-    if (now !== null && mayCheck && allowed.current && now.of === stampNow() && appleUnmeasured(now.said)) void check(live);
+  /** Returns once it is settled whether the card a Save wrote (`wrote`) is measured, with that
+   *  measurement begun: not when it ends, which can be a minute later. `mayCheck` is whether the
+   *  switches allowed a measurement when Save was pressed; they must allow it now as well.
+   *  `live` is the Save's. The server is told the same: that card, and only if it has no measurement. */
+  async function settle(mayCheck: boolean, live: () => boolean, wrote: string): Promise<void> {
+    // A read that did not land was replaced by a newer one, or the page came to hold another
+    // card while it was out. It says nothing of the card as it stands, so the card is read again.
+    let seen = await read(live);
+    while (seen === null && live() && !checkRunning.current) seen = await read(live);
+    if (seen !== null && mayCheck && now.current.mayMeasure && seen.of === wrote && appleUnmeasured(seen.said)) void check(live, true);
   }
 
   // What a press came to is said while its card is on the screen. Once the card has left, it has
-  // been said, and the mark of the press goes. (State adjusted while rendering, as React has it
-  // for state that follows a prop.)
+  // been said, and the mark of the press goes. When the card comes back, the number of the last
+  // answer is noted: Send waits for a newer one. (State adjusted while rendering, as React has
+  // it for state that follows a prop.)
   const [onScreen, setOnScreen] = useState(shown);
+  const [since, setSince] = useState(0);
   if (onScreen !== shown) {
     setOnScreen(shown);
-    if (!shown) setHeld((now) => (now?.pressed ? { ...now, pressed: false } : now));
+    if (shown) setSince(held?.n ?? 0);
+    else setHeld((was) => (was?.pressed ? { ...was, pressed: false } : was));
   }
 
-  // What is held counts for the saved card it was asked of, and for no other.
+  // What is held counts for the saved card it is of, and for no other.
   const current = held !== null && held.of === stamp ? held : null;
 
   useEffect(() => {
-    // A card shown with a press's answer still marked got that answer while it was off the
-    // screen, and it has been said to nobody. The block says it as it appears, and nothing is
-    // read over it. Otherwise the card is read.
+    // Read when the card comes onto the screen, and when the page comes to hold another card.
+    // Not over a press's answer: that is of the card the page holds, and is still being said.
     if (shown && !current?.pressed) void read();
     // The read follows the card on screen and what is saved for it; `read` is new each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, stamp]);
 
-  const reading: AppleReading = current && { ...current.said, checked: current.pressed && stamp !== "", n: current.n };
+  const reading: AppleReading = current && { ...current.said, checked: current.pressed, n: current.n };
   const met = current !== null && "requirements" in current.said && current.said.requirements.met;
-  return { reading, met, checking, check, settle, begin };
+  // Whether what is held landed since the card was last put on the screen.
+  const fresh = current !== null && current.n > since;
+  return { reading, met, fresh, checking, check, settle, begin };
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
@@ -308,10 +322,12 @@ function previewReason(reason: string, de: boolean): string {
  *  and without a trailing slash (`save_provider_config`), and judges a Send the same way. */
 const sameUrl = (typed: string, saved: string) => typed.trim().replace(/\/+$/, "") === saved;
 
+/** The host reach a card is saved with when none was chosen for it (`effective_reach`, on the server). */
+const savedReach = (saved: SavedConfig) => saved.hostReach ?? (saved.provider === "anthropic" ? "custom" : "docker_desktop");
+
 function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading, saved: SavedConfig | undefined, base: string) {
-  if (seen?.runtime === "mac_app" && saved?.baseUrl === base) {
-    return saved.hostReach ?? (saved.provider === "anthropic" ? "custom" : "docker_desktop");
-  }
+  // The saved card's own reach, while the base URL is the saved one as the server would judge it.
+  if (seen?.runtime === "mac_app" && saved && sameUrl(base, saved.baseUrl)) return savedReach(saved);
   return entry?.usesHostReach ? "docker_desktop" : "custom";
 }
 
@@ -408,12 +424,19 @@ function AISettings() {
   const [consentResult, setConsentResult] = useState<Result | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
 
-  const [saved, setSaved] = useState<SavedByProvider>({});
   // The status, or the sentence for why it could not be read — one value, so a line that
   // was true before a Remove can never sit beside the failure to re-read it.
   const [statusReading, setStatusReading] = useState<StatusReading>(null);
   const [savingConfig, setSavingConfig] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  // The Remove question that is open, and what it was asked about: the card the page was on, as
+  // that card was saved then. It is that card's question and no other's. When the page moves to
+  // another card, or that card is saved again or removed, here or elsewhere, the question is
+  // withdrawn, so a press that answers it can only remove the card it named.
+  const [removeQuestion, setRemoveQuestion] = useState<{ provider: Provider; of: string } | null>(null);
+  const removeQuestionLatest = useRef<{ provider: Provider; of: string } | null>(null);
+  const questionRow = useRef<HTMLSpanElement>(null);
+  const [saved, setSaved] = useState<SavedByProvider>({});
+  const confirmRemove = removeQuestion !== null && removeQuestion.provider === provider && removeQuestion.of === cardStamp(saved[provider]);
   const [configResult, setConfigResult] = useState<Result | null>(null);
   // The buttons' row stays while the buttons in it change, so it holds the keyboard's place between
   // them: Remove gives way to its question, and the question to what is left (#1195).
@@ -434,6 +457,17 @@ function AISettings() {
     handed.current = null;
     if (to && document.activeElement === buttons.current) ((to === "beside" && besideSave.current) || saveButton.current)?.focus();
   }, [confirmRemove]);
+  // Which of the card's own fields were typed in since the form was filled or saved: for each,
+  // the number of its last edit among all edits, or 0 for none. The Apple card's untouched
+  // fields follow the card as it is saved (`followApple`). The number tells an edit made before
+  // Save was pressed, which that Save wrote, from one made while it was out.
+  const edits = useRef(0);
+  const typedIn = useRef({ baseUrl: 0, model: 0, serviceLabel: 0 });
+  const typed = (field: "baseUrl" | "model" | "serviceLabel") => {
+    typedIn.current[field] = ++edits.current;
+  };
+  // Whether the form has been filled for a card yet: until then it holds nothing to follow.
+  const formFilled = useRef(false);
   // The saved pills' read reports its own failure, in its own line.
   const [configsError, setConfigsError] = useState<string | null>(null);
   // Whether the saved cards have been read at least once. Until then each card shows its defaults, and a Save
@@ -453,14 +487,13 @@ function AISettings() {
   // on that card and again when what is saved for it moves. Send on that card waits for all
   // three; Save, Remove and Load models do not, and no other card reads this.
   const appleSaved = saved.apple_fm;
-  const appleStamp = (card: SavedConfig | undefined) => (card ? [card.baseUrl, card.model, card.hostReach, card.updatedAt].join(" ") : "");
   const appleShown = providers !== null && provider === "apple_fm" && offeredProviders(detection, saved).includes("apple_fm");
   const apple = useAppleRequirements(
     appleShown,
-    appleStamp(appleSaved),
-    () => appleStamp(savedLatest.current.apple_fm),
+    appleSaved,
+    () => savedLatest.current.apple_fm,
     canWrite && flagOn && consent === true,
-    rereadSaved,
+    adoptApple,
     locale
   );
   // The Apple card's window is being measured and the page is on that card: its Save and its
@@ -486,9 +519,54 @@ function AISettings() {
     setModelsResult(null);
   }
 
+  function setQuestion(next: { provider: Provider; of: string } | null) {
+    removeQuestionLatest.current = next;
+    setRemoveQuestion(next);
+  }
+
   function keepSaved(next: SavedByProvider) {
+    // An open Remove question is about one saved card. Once that card is saved again or gone,
+    // the question is closed and the page says why. If the keyboard was on the question, it is
+    // left on the row and on no button, so a key already going down presses nothing.
+    const asked = removeQuestionLatest.current;
+    if (asked && cardStamp(next[asked.provider]) !== asked.of) {
+      handFocus(questionRow.current, buttons.current);
+      setQuestion(null);
+      setConfigResult(came(t.ai.removeWithdrawn));
+    }
     savedLatest.current = next;
     setSaved(next);
+  }
+
+  /** The Apple card's own fields follow the card as it is saved, when the page comes to hold
+   *  another saved Apple card than `before` and the form on screen is that card's: Send goes to
+   *  the fields, and the requirements are of the saved card. Each of the base URL, the model and
+   *  the service label follows unless it was typed in since the form was filled or saved: what
+   *  someone typed is theirs to keep or save. */
+  function followApple(before: SavedConfig | undefined) {
+    const after = savedLatest.current.apple_fm;
+    if (!after || !formFilled.current || providerLatest.current !== "apple_fm" || cardStamp(after) === cardStamp(before)) return;
+    if (!typedIn.current.baseUrl) {
+      // Another address has other models: what was listed for the old one goes, and so does a listing still out.
+      if (after.baseUrl !== before?.baseUrl) clearModelListing();
+      setBaseUrl(after.baseUrl);
+    }
+    if (!typedIn.current.model) setModel(after.model);
+    if (!typedIn.current.serviceLabel) setServiceLabel(after.serviceLabel ?? "");
+  }
+
+  /** Takes the saved Apple card an answer about its requirements brought (`useAppleRequirements`).
+   *  The row of cards, the Remove question and the form follow it as they follow any change to
+   *  the saved cards, and whether the Prompt bar shows is read again, since that goes by the
+   *  saved cards too. */
+  function adoptApple(card: SavedConfig | undefined, live: () => boolean) {
+    const before = savedLatest.current.apple_fm;
+    if (cardStamp(card) === cardStamp(before)) return;
+    const others = PROVIDER_ORDER.flatMap((each) => (each === "apple_fm" ? (card ? [card] : []) : (savedLatest.current[each] ?? [])));
+    keepSaved(byProvider(others));
+    followApple(before);
+    followOffer();
+    void readPromptStatus(live);
   }
 
   // The two reads the Prompt bar added. Loaded apart from the page's own four, so that
@@ -496,24 +574,20 @@ function AISettings() {
   // failed read of the saved cards blanked the test box, the switches and the detection.
   // Both settle rather than throw; a caller never has to catch them. A body that is not
   // the shape the read promises is an answer that could not be read, never an empty list.
-  function readSaved(): Promise<SavedByProvider | null> {
+  // `live`, when given, is the work the read belongs to (`apple.begin`): an answer that comes
+  // once the page was left or another session took this one's place is not shown.
+  function readSaved(live?: () => boolean): Promise<SavedByProvider | null> {
     const read = ++savedReads.current;
+    const lands = () => read === savedReads.current && (!live || live());
     return listConfigs().then(
       (body: unknown) => {
         const configs = savedConfigsOf(body);
         const savedNow = configs ? byProvider(configs) : null;
-        if (read === savedReads.current) {
+        if (lands()) {
           if (savedNow) {
             const before = savedLatest.current.apple_fm;
             keepSaved(savedNow);
-            // The Apple card's fields follow a card that was saved elsewhere, each field unless
-            // something was typed over it: Send goes to the fields, and the requirements are
-            // of the saved card.
-            const after = savedNow.apple_fm;
-            if (before && after && providerLatest.current === "apple_fm") {
-              setBaseUrl((typed) => (sameUrl(typed, before.baseUrl) ? after.baseUrl : typed));
-              setModel((typed) => (typed === before.model ? after.model : typed));
-            }
+            followApple(before);
             // The first read to land after the opening one failed: the card on screen holds defaults. What is saved
             // for it comes in with the read itself, so Save is never ready before the saved values are.
             const current = providerLatest.current;
@@ -526,34 +600,24 @@ function AISettings() {
         return savedNow;
       },
       (error: unknown) => {
-        if (read === savedReads.current) setConfigsError(t.ai.configsLoadFailed(failureReason(error, t.changes.prompt)));
+        if (lands()) setConfigsError(t.ai.configsLoadFailed(failureReason(error, t.changes.prompt)));
         return null;
       }
     );
   }
 
-  /** The saved cards as the server holds them now, for the Apple card's requirements, which
-   *  must know which card an answer is of. False when this read did not land: it failed, or a
-   *  newer one was sent meanwhile. */
-  async function rereadSaved(): Promise<boolean> {
-    const mine = savedReads.current + 1;
-    const now = await readSaved();
-    if (now === null || mine !== savedReads.current) return false;
-    followOffer();
-    return true;
-  }
-
-  function readPromptStatus(): Promise<void> {
+  function readPromptStatus(live?: () => boolean): Promise<void> {
     const read = ++statusReads.current;
+    const lands = () => read === statusReads.current && (!live || live());
     const failed = (error: unknown): StatusReading => ({
       failure: t.ai.promptStatusLoadFailed(failureReason(error, t.changes.prompt))
     });
     return getPromptStatus().then(
       (status: unknown) => {
-        if (read === statusReads.current) setStatusReading(isPromptStatus(status) ? { status } : failed(null));
+        if (lands()) setStatusReading(isPromptStatus(status) ? { status } : failed(null));
       },
       (error: unknown) => {
-        if (read === statusReads.current) setStatusReading(failed(error));
+        if (lands()) setStatusReading(failed(error));
       }
     );
   }
@@ -609,6 +673,8 @@ function AISettings() {
     const defaults = providerDefaults(entry, seen);
     clearModelListing();
     providerLatest.current = next;
+    formFilled.current = true;
+    typedIn.current = { baseUrl: 0, model: 0, serviceLabel: 0 };
     setProvider(next);
     setBaseUrl(kept?.baseUrl ?? defaults.baseUrl);
     setModel(kept?.model ?? defaults.model);
@@ -646,16 +712,17 @@ function AISettings() {
   function selectCard(loaded: ProvidersResponse, seen: DetectionReading, next: Provider) {
     if (!fillCard(loaded, seen, next)) return;
     setConfigResult(null);
-    setConfirmRemove(false);
+    setQuestion(null);
   }
 
   // After a save or a consent change: what is saved, and whether the Prompt bar now
   // shows. Each read reports its own failure. (A removal re-reads in `handleRemove`.)
   // That read can also be where this page first learns another admin removed a card — this
   // one's, if it was on the row only because that card was saved — so the page follows it.
-  async function reloadSaved() {
-    await Promise.all([readSaved(), readPromptStatus()]);
-    followOffer();
+  async function reloadSaved(live?: () => boolean) {
+    if (live && !live()) return;
+    await Promise.all([readSaved(live), readPromptStatus(live)]);
+    if (!live || live()) followOffer();
   }
 
   function editEndpoint(setField: (value: string) => void, value: string) {
@@ -668,43 +735,64 @@ function AISettings() {
     const entry = providers.entries.find((e) => e.provider === provider);
     setSavingConfig(true);
     setConfigResult(null);
-    let appleSavedNow = false;
-    // What follows the Save itself (reading the saved cards again, measuring the Apple card)
-    // goes on only on this page and under the session the Save was pressed in.
+    let wrote: SavedConfig | undefined;
+    const pressedAt = edits.current;
+    // Everything after the Save's own request goes on only on this page and under the session
+    // the Save was pressed in.
     const live = apple.begin();
     try {
-      const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
-      const config = await saveConfig(provider, {
-        verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
-        serviceLabel,
-        ...(provider === "openai_compatible" ? { serviceKind } : {}),
-        ollamaPolicy,
-        hostReach,
-        baseUrl,
-        model,
-        // Left out on the Apple card, which takes none (`effortToSend`).
-        reasoningEffort: effortToSend(provider, reasoningEffort),
-        // Blank keeps the stored key; the server never sends it back to compare.
-        apiKey: apiKey.trim() ? apiKey.trim() : null
-      });
-      keepSaved({ ...savedLatest.current, [provider]: config });
-      // The key lives on the server now, encrypted; the page stops holding it.
-      if (apiKey) clearModelListing();
-      changeKey("");
-      setConfigResult(came(t.ai.savedNotice));
-      appleSavedNow = provider === "apple_fm";
-      if (live()) await reloadSaved();
-    } catch (error) {
-      // reloadSaved() reports its own failures, so this catch is the save's.
-      setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
-    }
-    try {
-      // The Save sent fm serve nothing. The window is measured for the card as it now stands,
-      // when it has no measurement and the flag and the consent allow a call; the button does the
+      try {
+        const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
+        const config = await saveConfig(provider, {
+          verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
+          serviceLabel,
+          ...(provider === "openai_compatible" ? { serviceKind } : {}),
+          ollamaPolicy,
+          hostReach,
+          baseUrl,
+          model,
+          // Left out on the Apple card, which takes none (`effortToSend`).
+          reasoningEffort: effortToSend(provider, reasoningEffort),
+          // Blank keeps the stored key; the server never sends it back to compare.
+          apiKey: apiKey.trim() ? apiKey.trim() : null
+        });
+        if (!live()) {
+          // The card was saved, under the session the Save was pressed in. This browser holds
+          // another session now. Nothing of the answer is put on the page, because that would
+          // start reads under the other session, and the page says to reload. (On a page that
+          // was left this sets nothing.)
+          setConfigResult(failed(t.ai.saveSessionChanged));
+          return;
+        }
+        keepSaved({ ...savedLatest.current, [provider]: config });
+        // A field that was not typed in after Save was pressed is what is saved now, and no
+        // longer typed over the saved card. On the Apple card it also shows the saved value: if
+        // the card was saved elsewhere while this Save was out, the field followed that card,
+        // and this Save has since written over it.
+        for (const field of ["baseUrl", "model", "serviceLabel"] as const) {
+          if (typedIn.current[field] > pressedAt) continue;
+          typedIn.current[field] = 0;
+          if (provider !== "apple_fm") continue;
+          if (field === "baseUrl") setBaseUrl(config.baseUrl);
+          else if (field === "model") setModel(config.model);
+          else setServiceLabel(config.serviceLabel ?? "");
+        }
+        // The key lives on the server now, encrypted; the page stops holding it.
+        if (apiKey) clearModelListing();
+        changeKey("");
+        setConfigResult(came(t.ai.savedNotice));
+        if (provider === "apple_fm") wrote = config;
+        await reloadSaved(live);
+      } catch (error) {
+        // reloadSaved() reports its own failures, so this catch is the save's.
+        setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
+      }
+      // The Save sent fm serve nothing. The window of the card it wrote is measured, when that
+      // card has no measurement and the flag and the consent allow a call; the button does the
       // same on request. Whether it is measured is settled before the Save lets go of the page,
       // and the measurement has begun by then, so the page is never between the two: Check
       // requirements waits for the Save, and Save for the measurement, which can take a minute.
-      if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true, live);
+      if (wrote) await apple.settle(canWrite && flagOn && consent === true, live, cardStamp(wrote));
     } finally {
       setSavingConfig(false);
     }
@@ -715,6 +803,13 @@ function AISettings() {
   async function handleRemove() {
     if (savingConfig || appleMeasuring) return;
     const target = provider;
+    // The question was asked about one saved card. Only that card is removed: if the page holds
+    // another by now, the question is closed and nothing is sent.
+    const asked = removeQuestionLatest.current;
+    if (!asked || asked.provider !== target || asked.of !== cardStamp(savedLatest.current[target])) {
+      setQuestion(null);
+      return;
+    }
     setSavingConfig(true);
     setConfigResult(null);
     try {
@@ -723,6 +818,9 @@ function AISettings() {
         (error: unknown) => removeAnswer(error, t.ai.configRemoveFailed)
       );
       holdPlace(answer.kind === "failed" ? "beside" : "save");
+      // The question has its answer. Closed here, so that what follows is not taken for a card
+      // that changed under an open question.
+      setQuestion(null);
       // A 204 or a 404 is the server saying the card is gone: its pill and its Remove go
       // now, and a status line naming it with them, whatever the re-reads do.
       keepSaved(savedAfterAnswer(savedLatest.current, target, answer));
@@ -740,7 +838,7 @@ function AISettings() {
       setConfigResult(line.error !== null ? failed(line.error) : line.notice !== null ? came(line.notice) : null);
     } finally {
       // Asked once, for this attempt: the next Remove asks again, and a Save never does.
-      setConfirmRemove(false);
+      setQuestion(null);
       setSavingConfig(false);
     }
   }
@@ -865,8 +963,9 @@ function AISettings() {
   // URL, its model and its host reach.
   const appleReach = endpointReach(entry, detection, appleSaved, baseUrl);
   const appleAsSaved =
-    appleSaved !== undefined && sameUrl(baseUrl, appleSaved.baseUrl) && model === appleSaved.model && (appleSaved.hostReach ?? appleReach) === appleReach;
-  const appleUnmet = provider === "apple_fm" && !(apple.met && appleAsSaved);
+    appleSaved !== undefined && sameUrl(baseUrl, appleSaved.baseUrl) && model === appleSaved.model && savedReach(appleSaved) === appleReach;
+  // And the requirements must have been read since the card was last put on the screen.
+  const appleUnmet = provider === "apple_fm" && !(apple.met && apple.fresh && appleAsSaved);
   // Everything Send needs except Apple's requirements, which have their own sentence beside it.
   const sendReady =
     (!ollamaPolicy || !!previewed?.result?.model) &&
@@ -885,11 +984,15 @@ function AISettings() {
       ? appleCopy.nearMeasuring
       : !apple.reading?.checked
         ? null
-        : "failure" in apple.reading || apple.reading.requirements.measurementError
-          ? appleCopy.nearNotMeasured
-          : apple.reading.requirements.met
-            ? appleCopy.nearMet
-            : appleCopy.nearUnmet;
+        : "failure" in apple.reading
+          ? appleCopy.nearNotFinished
+          : apple.reading.requirements.cardChanged
+            ? appleCopy.nearChanged
+            : apple.reading.requirements.measurementError
+              ? appleCopy.nearNotMeasured
+              : apple.reading.requirements.met
+                ? appleCopy.nearMet
+                : appleCopy.nearUnmet;
   const canLoadModels = switchesOn && baseUrl.trim() !== "";
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);
@@ -920,9 +1023,21 @@ function AISettings() {
     "ai-endpoint": t.ai.providersHeading
   };
 
+  // Why Send waits on the Apple card, when Apple's requirements are the reason. Where a switch
+  // or an empty field is the reason, the line for those says so, and this one says nothing.
+  const appleSendLine = !appleUnmet || !sendReady
+    ? null
+    : !apple.met
+      ? appleCopy.sendBlocked
+      : !apple.fresh
+        ? null
+        : appleModelLine
+          ? appleCopy.sendNeedsModel
+          : appleCopy.sendNeedsSaved;
+
   function askRemove(asking: boolean) {
     holdPlace("beside");
-    setConfirmRemove(asking);
+    setQuestion(asking ? { provider, of: cardStamp(saved[provider]) } : null);
   }
 
   function openConnection(next: Provider) {
@@ -1088,7 +1203,7 @@ function AISettings() {
 
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="font-medium">{de ? "Dienstname für KI-Aktivität" : "Service label for AI Activity"}</span>
-          <Input value={serviceLabel} maxLength={64} disabled={!canWrite || cardsLocked} placeholder={de ? "Automatischer Name" : "Automatic label"} onChange={event => setServiceLabel(event.target.value)} />
+          <Input value={serviceLabel} maxLength={64} disabled={!canWrite || cardsLocked} placeholder={de ? "Automatischer Name" : "Automatic label"} onChange={event => { typed("serviceLabel"); setServiceLabel(event.target.value); }} />
           <span className="block text-xs text-muted-foreground">{de ? "Optionaler kurzer Name, keine URL. Neue Aufrufe erhalten diesen Namen; ältere behalten ihren bisherigen Namen." : "Optional short name, without a URL. New calls use this label; historical calls keep their recorded label."}</span>
         </label>
         {provider === "openai_compatible" && <label className="space-y-1 text-sm"><span className="block font-medium">{de ? "Art des Dienstes" : "Service type"}</span>
@@ -1102,7 +1217,7 @@ function AISettings() {
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input value={baseUrl} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
+          <Input value={baseUrl} onChange={(e) => { typed("baseUrl"); clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
@@ -1172,7 +1287,7 @@ function AISettings() {
           <Input
             id="ai-model"
             value={model}
-            onChange={(e) => editEndpoint(setModel, e.target.value)}
+            onChange={(e) => { typed("model"); editEndpoint(setModel, e.target.value); }}
             list={loaded ? undefined : "ai-models"}
             spellCheck={false}
           />
@@ -1185,7 +1300,7 @@ function AISettings() {
             <label className="block space-y-1">
               <span>{t.ai.listedModels}</span>
               <select className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
-                onChange={event => editEndpoint(setModel, event.target.value)}>
+                onChange={event => { typed("model"); editEndpoint(setModel, event.target.value); }}>
                 <option value="" disabled>{t.ai.chooseListedModel}</option>
                 {loaded.models.map(m => <option key={m.id} value={m.id}>{m.id}</option>)}
               </select>
@@ -1262,7 +1377,7 @@ function AISettings() {
           </Button>
           {stored &&
             (confirmRemove ? (
-              <span className="flex flex-wrap items-center gap-2">
+              <span ref={questionRow} className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-muted-foreground">
                   {t.ai.removeConfirm(t.ai.providerLabels[provider])}
                 </span>
@@ -1298,9 +1413,7 @@ function AISettings() {
         </div>
         {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
         {!sendReady && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
-        {appleUnmet && !sending && !apple.checking && (
-          <p className="text-xs text-muted-foreground md:col-span-2">{apple.met ? appleCopy.sendNeedsSaved : appleCopy.sendBlocked}</p>
-        )}
+        {appleSendLine && !sending && !apple.checking && <p className="text-xs text-muted-foreground md:col-span-2">{appleSendLine}</p>}
         {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}</p>}
       </div>
 

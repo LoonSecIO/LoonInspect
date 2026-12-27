@@ -12,11 +12,10 @@ import { BUSY } from "./pressResult";
 // met; this block is where an administrator reads which one, and what to do about it.
 
 /** The read, or the sentence for why there is none: one value, so a verdict that was true before
- *  a failed check can never sit beside the failure. `checked` says that what is shown is the
- *  answer to the last press of Check requirements, for the card as it is still saved: the
- *  verdict is then said beside the button (#1326), and a press that failed can be made again.
- *  `n` is its number among the answers the page has had, by which the block tells what came
- *  while it was on the page from what it was put there with. */
+ *  a failed check can never sit beside the failure. `checked` says that what is shown answers
+ *  the last press of Check requirements: the verdict is then said beside the button (#1326), and
+ *  a press that failed can be made again. `n` is its number among the answers the page has had,
+ *  by which the block tells what came while it was on the page from what it was put there with. */
 export type AppleReading =
   | { requirements: AppleRequirements; checked?: boolean; n?: number }
   | { failure: string; checked?: boolean; n?: number }
@@ -49,22 +48,23 @@ export function AppleRequirementsBlock({
   const copy = appleRequirementsCopy(locale);
   const requirements = reading && "requirements" in reading ? reading.requirements : null;
   const failure = reading && "failure" in reading ? reading.failure : null;
-  // A check that failed can be chosen again: its answer is of the card this page still holds. A
-  // read that failed with no press before it says nothing about the card.
+  // A check that failed can be chosen again, while the page holds a saved card to check
+  // (`canCheck`). A read that failed with no press before it says nothing about the card.
   const retry = failure !== null && reading?.checked === true;
   const available = canCheck && (requirements?.saved === true || retry);
   // Said only where it is the reason: a read that failed has its own line above the button.
   const unavailable = !canCheck || requirements?.saved === false;
-  // What the block is put on the page with is not news, with one exception. An alert that is
-  // already there when its block appears is read out as if it had just happened. So a failure
-  // and a press's verdict are said only when they came while this block was showing: on a card
-  // left and shown again the block starts with neither, and with the three lines if it has
-  // them, until the read that showing it starts has landed. The exception is a press's answer
-  // that came while the card was off the screen (`checked` on arrival here, because the mark
-  // goes when a card is left): nobody has been told, so this block is the one that says it.
-  const [old] = useState(reading?.checked ? undefined : reading?.n);
+  // What the block is put on the page with is not news. An alert that is already there when its
+  // block appears is read out as if it had just happened, and words put into a status region
+  // with the region itself are not reliably read out at all. So a failure and a press's verdict
+  // are said only when they came while this block was showing: on a card left and shown again
+  // the block starts with neither, and with the three lines if it has them, until the read that
+  // showing it starts has landed.
+  const [old] = useState(reading?.n);
   const news = reading?.n !== old;
-  const verdict = news && requirements && reading?.checked && !requirements.measurementError
+  // A check that counts for nothing because of the card has its own words, and is no verdict.
+  const moved = requirements?.cardChanged === true;
+  const verdict = news && requirements && reading?.checked && !requirements.measurementError && !moved
     ? (requirements.met ? copy.checkMet : copy.checkUnmet)
     : null;
   return (
@@ -83,9 +83,14 @@ export function AppleRequirementsBlock({
           ))}
         </ul>
       )}
-      {/* Neither alert is on the page while a check is out. An alert is announced as it appears,
+      {/* No alert is on the page while a check is out. An alert is announced as it appears,
           so a second failure with the same words is said again only if the first one has gone. */}
-      {!checking && news && requirements?.measurementError && (
+      {!checking && news && requirements && moved && (
+        <p role="alert" className="text-sm text-destructive">
+          {requirements.saved ? copy.cardChanged : copy.cardRemoved}
+        </p>
+      )}
+      {!checking && news && requirements?.measurementError && !moved && (
         <p role="alert" className="text-sm text-destructive">
           {copy.measurementError(requirements.measurementError)}
         </p>

@@ -19,13 +19,20 @@ export interface AppleRequirementsCopy {
   loadFailed: string;
   checkFailed: string;
   sendBlocked: string;
-  /** All three are met for the saved card, and the fields on the card name another one. */
+  /** All three are met for the saved card, and what Send would go to is another: a Save makes it the saved one. */
   sendNeedsSaved: string;
+  /** The same, with a model on the card that Save refuses: the model is corrected first. */
+  sendNeedsModel: string;
+  /** A check that counts for nothing because the card was saved again elsewhere, or removed. */
+  cardChanged: string;
+  cardRemoved: string;
   /** Beside Save and Send, what the Requirements block further up is doing or has just found. */
   nearMeasuring: string;
   nearMet: string;
   nearUnmet: string;
   nearNotMeasured: string;
+  nearNotFinished: string;
+  nearChanged: string;
   state: Record<AppleCheck["state"], string>;
   lines: Record<AppleCheck["code"], Line>;
   measurementError: (reason: string) => string;
@@ -60,11 +67,19 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
   checkFailed: "Check requirements did not finish. Reload this page and try again.",
   sendBlocked: "Sending to this card needs all three requirements above to be met.",
   sendNeedsSaved:
-    "The requirements above are for the card as it is saved, and the fields here differ from it. Choose Save to send to the card as it is typed here.",
+    "The requirements above are for the card as it is saved, and this page would send to another base URL, model or host reach. Choose Save to make the card here the saved one. To go back to the saved card instead, reload this page.",
+  sendNeedsModel:
+    "The requirements above are for the card as it is saved, and the model here is another. This card takes only the model system: change the model to system to send.",
+  cardChanged:
+    "The Apple card was saved again somewhere else after this page read it, so this check does not count for it. The requirements above and the fields below are for the card as it is saved now. Choose Check requirements to measure it.",
+  cardRemoved:
+    "The Apple card was removed somewhere else after this page read it, so there is no saved card to check. Choose Save to save the card again.",
   nearMeasuring: "Measuring the context window for the saved card. This can take a minute. Save and Remove wait until it has ended, and Send until all three requirements above are met.",
   nearMet: "The saved card meets all three requirements above.",
   nearUnmet: "The saved card does not meet all three requirements. Which one, and what to do about it, is under Requirements above.",
   nearNotMeasured: "The context window could not be measured. The reason is under Requirements above.",
+  nearNotFinished: "Check requirements did not finish. The reason is under Requirements above.",
+  nearChanged: "The check does not count: the Apple card was saved again or removed somewhere else. What to do is under Requirements above.",
   state: { pass: "Met", fail: "Not met", unverified: "Not verified" },
   lines: {
     macos_ok: (check) =>
@@ -121,11 +136,19 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
   checkFailed: "„Voraussetzungen prüfen“ wurde nicht abgeschlossen. Laden Sie die Seite neu und versuchen Sie es erneut.",
   sendBlocked: "Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.",
   sendNeedsSaved:
-    "Die Voraussetzungen oben gelten für die Karte, wie sie gespeichert ist, und die Felder hier weichen davon ab. Wählen Sie „Speichern“, um an die Karte zu senden, wie sie hier steht.",
+    "Die Voraussetzungen oben gelten für die Karte, wie sie gespeichert ist, und diese Seite würde an eine andere Basis-URL, ein anderes Modell oder einen anderen Hostzugriff senden. Wählen Sie „Speichern“, um die Karte hier zur gespeicherten zu machen. Um stattdessen zur gespeicherten Karte zurückzukehren, laden Sie diese Seite neu.",
+  sendNeedsModel:
+    "Die Voraussetzungen oben gelten für die Karte, wie sie gespeichert ist, und das Modell hier ist ein anderes. Diese Karte nimmt nur das Modell system: Ändern Sie das Modell auf system, um zu senden.",
+  cardChanged:
+    "Die Apple-Karte wurde an anderer Stelle erneut gespeichert, nachdem diese Seite sie gelesen hatte; diese Prüfung zählt daher nicht für sie. Die Voraussetzungen oben und die Felder unten gelten für die Karte, wie sie jetzt gespeichert ist. Wählen Sie „Voraussetzungen prüfen“, um sie zu messen.",
+  cardRemoved:
+    "Die Apple-Karte wurde an anderer Stelle entfernt, nachdem diese Seite sie gelesen hatte; es gibt daher keine gespeicherte Karte zu prüfen. Wählen Sie „Speichern“, um die Karte erneut zu speichern.",
   nearMeasuring: "Das Kontextfenster wird für die gespeicherte Karte gemessen. Das kann eine Minute dauern. Speichern und Entfernen warten, bis die Messung beendet ist, und Senden, bis alle drei Voraussetzungen oben erfüllt sind.",
   nearMet: "Die gespeicherte Karte erfüllt alle drei Voraussetzungen oben.",
   nearUnmet: "Die gespeicherte Karte erfüllt nicht alle drei Voraussetzungen. Welche es ist und was zu tun ist, steht oben unter Voraussetzungen.",
   nearNotMeasured: "Das Kontextfenster konnte nicht gemessen werden. Den Grund finden Sie oben unter Voraussetzungen.",
+  nearNotFinished: "„Voraussetzungen prüfen“ wurde nicht abgeschlossen. Den Grund finden Sie oben unter Voraussetzungen.",
+  nearChanged: "Die Prüfung zählt nicht: Die Apple-Karte wurde an anderer Stelle erneut gespeichert oder entfernt. Was zu tun ist, steht oben unter Voraussetzungen.",
   state: { pass: "Erfüllt", fail: "Nicht erfüllt", unverified: "Nicht geprüft" },
   lines: {
     macos_ok: (check) =>

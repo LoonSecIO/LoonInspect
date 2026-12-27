@@ -3129,9 +3129,15 @@ export const en = {
       "Save is unavailable: the saved cards could not be read, and saving could replace one of them with the values shown here. Reload this page. If it says this again, follow troubleshooting.md §13, step 7.",
     savedNotice: "Saved on this server.",
     configSaveFailed: "The settings could not be saved.",
+    // The session cookie changed while a Save was out (#1326): another sign-in in another tab.
+    saveSessionChanged:
+      "The card was saved, but the sign-in in this browser changed while it was being saved. Reload this page before doing anything else on it.",
     remove: "Remove",
     removing: "Removing…",
     removeConfirm: (provider: string) => `Remove the saved ${provider} settings? A saved key goes with them.`,
+    // The card under an open Remove question was saved again or removed, here or elsewhere (#1326).
+    removeWithdrawn:
+      "The Remove question was closed, because the saved settings it asked about have changed since. Nothing was removed by it. To remove the settings as they are now, choose Remove again.",
     removedNotice: "Removed from this server.",
     configRemoveFailed: "The saved settings could not be removed.",
     // A Remove answered 404: another tab or admin got there first. The page re-reads.

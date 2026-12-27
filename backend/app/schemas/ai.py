@@ -173,20 +173,6 @@ class AppleCheckOut(BaseModel):
     measured_at: datetime | None = None
 
 
-class AppleRequirementsOut(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-    # Whether an Apple card is saved; without one the checks are about the card's defaults.
-    saved: bool
-    met: bool
-    # LoonInspect runs on the Mac that runs fm serve, so the version and chip were read, not stated.
-    native: bool
-    checks: list[AppleCheckOut]
-    # Set by Check requirements when the measurement it just tried could not finish: why, in a
-    # sentence safe to show. The checks above still say what the saved card holds.
-    measurement_error: str | None = None
-
-
 class VerifiedWindow(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
@@ -232,6 +218,53 @@ class AIConfigOut(BaseModel):
     has_key: bool
     updated_at: datetime | None
     updated_by: str | None
+
+
+class AppleRequirementsOut(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    # Whether an Apple card is saved; without one the checks are about the card's defaults.
+    saved: bool
+    # The saved Apple card the checks are of, as the saved cards list it, or None when none is
+    # saved. Read in the same step as the checks were judged, so a page that takes it as its saved
+    # card never shows these checks beside another card than the one they are of.
+    card: AIConfigOut | None = None
+    met: bool
+    # LoonInspect runs on the Mac that runs fm serve, so the version and chip were read, not stated.
+    native: bool
+    checks: list[AppleCheckOut]
+    # Set by Check requirements when the measurement it just tried could not finish: why, in a
+    # sentence safe to show. The checks above still say what the saved card holds.
+    measurement_error: str | None = None
+    # Set by Check requirements when the check counts for nothing because of the card: the saved
+    # card was not the one the check named, or it was saved with other settings while its window
+    # was being measured. The checks above are of the card as it is saved now.
+    card_changed: bool = False
+
+
+class AppleCardRef(BaseModel):
+    """One saved Apple card, by what tells it from the card as it was saved before or after: its
+    endpoint and the time of its Save, which moves with every Save."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    base_url: str = Field(max_length=512)
+    model: str = Field(max_length=200)
+    host_reach: HostReach | None = None
+    updated_at: datetime | None = None
+
+
+class AppleCheckIn(BaseModel):
+    """What Check requirements may be told. With no body it measures the card as it is saved."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    # The saved card the check is for, as the page that asks holds it (`AppleRequirementsOut.card`).
+    # When this server holds another card, or none, nothing is measured and the answer says so.
+    card: AppleCardRef | None = None
+    # Measure only when that card has no measurement that counts. A Save sends this with the
+    # measurement it starts by itself, so a card measured meanwhile is not measured twice.
+    only_unmeasured: bool = False
 
 
 class AIConfigsOut(BaseModel):

@@ -2591,23 +2591,39 @@ reason names and choose **Check requirements** again. If it says the check did n
 finish and a second press says the same, reload the page. The reason belongs to the press
 that got it: leave the card and come back, and the block shows the card as the server
 holds it, without that reason. A reason that came while another card was shown has been
-said to nobody, so it is said when the Apple card is next shown.
+said to nobody. It is said when the Apple card is next shown, a moment after the block
+appears: the page reads the card again first, so that what it then says is about the
+card as it is saved by then.
 
 A **Save** that leaves the card without a measurement starts one when a measurement is
 allowed: the flag is on, consent is granted, the account holds `system:write`, and the
 macOS and chip requirements are met. The page says so beside **Save** and **Send** as
 well, where the Requirements block may be off the screen: *Measuring the context window
-for the saved card*, then one of three lines. *The saved card meets all three
+for the saved card*, then one of five lines. *The saved card meets all three
 requirements above*. *The saved card does not meet all three requirements*: the check
 ended and one is not met, and that requirement's line under Requirements says which and
-what to do. *The context window could not be measured*, with the reason under
-Requirements. **Send** stays off until all three are met.
+what to do. *The context window could not be measured*: `fm serve` did not answer as a
+measurement needs, and the reason is under Requirements. *Check requirements did not
+finish*: the request itself failed, or the server refused it, and the reason is under
+Requirements. After a request that failed, this page does not know whether the window
+was measured: reload it to see. *The check does not count*:
+the card was saved again or removed somewhere else, as described further down. **Send**
+stays off until all three are met.
 
 **Send** goes to the fields on the card, and the three requirements are of the card as it
-is saved. So **Send** also stays off while the base URL or the model on the card differs
-from the saved card, and the line beside it says *The requirements above are for the card
-as it is saved, and the fields here differ from it*. Choose **Save**: the card is then
-measured as it is typed. A slash after the saved base URL is the same card.
+is saved. So **Send** also stays off while what this page would send to is not the saved
+card: another base URL, another model, or another host reach. The line beside it then
+says *The requirements above are for the card as it is saved, and this page would send
+to another base URL, model or host reach*. Choose **Save** to make the card on the page
+the saved one, or reload the page to go back to the saved card. A slash after the saved
+base URL is the same card. Two cases have their own line, because **Save** cannot be
+chosen in them. With a model other than `system`, the line says to change the model to
+`system`: the Apple card takes no other. With an empty base URL or model, the line for
+the fields says that sending needs every field filled.
+
+When the Apple card is chosen again after another card was shown, **Send** waits until
+the page has read the card's requirements again, which takes a moment. If that read
+fails, the block says *The requirements could not be read*, and **Send** stays off.
 
 A Save that starts no measurement shows no line beside **Save**. The context window's
 line under Requirements says why. If it says the window is measured, the card already has
@@ -2625,34 +2641,54 @@ has ended, which can take a minute; the line beside **Save** says so. In the sam
 about the card as it stands on this page.
 
 The three lines under Requirements are about the card this page holds as saved, and no
-other. When that card changes, by a **Save** here or by a change somewhere else that the
-page has read, the lines are taken away at once and **Send** waits. They come back when
-the server has answered for the card as it is now saved.
+other. Every answer the server gives about the requirements carries the saved card it is
+about, and the page takes that card as its saved Apple card. So when the card was saved
+or removed somewhere else, in another window or by another administrator, the page shows
+that card from the next answer on: its saved time and who saved it on the card, and the
+three lines for it. Until the server has answered for the card the page holds, no lines
+are shown and **Send** waits.
 
-The card can be saved or removed somewhere else while its window is measured, in another
-window or by another administrator. So when a check has its answer, the page reads its
-saved cards again before it shows anything. If the card is no longer the one the check
-was asked of, the page keeps nothing of the result, which was for the card as it was. It
-reads the card as it is now saved and measures that one, when it has no measurement and
-a measurement is still allowed, and says what that came to as it does for any check. The
-fields on the card follow the card as saved elsewhere, each one unless something was
-typed over it. If the card was removed, **Check requirements** is unavailable until a
-card is saved again.
+The fields follow the saved card when it changes that way: the base URL, the model and
+the service label each take the saved value, unless something was typed in that field
+since the page filled it or saved it. What was typed stays, and the line beside **Send**
+says that the page would send to another card than the saved one. When the base URL
+follows to another address, the models listed for the old address are taken away:
+choose **Load models** again. After a **Save** of the Apple card the fields show the card
+as the server saved it, so a base URL typed with a slash after it loses the slash.
 
-Three things can end that differently. *The card was saved with other settings while the
-measurement ran*: the server found the change itself and kept nothing, so choose **Check
-requirements** again. *Check requirements did not finish. Reload this page and try
-again*: the card kept changing, the saved cards could not be read, or the session was
-replaced, so the page could not tell which card an answer was of. *The requirements
-could not be read. Reload this page to try again*: the read failed, or the server's
-answer and the page's saved cards disagreed on whether a card is saved. For either of
-these two, reload the page, which reads everything again.
+A check measures only the card this page holds. If the card was saved again or removed
+somewhere else before the check began or while it ran, the block says so as an alert,
+and nothing is kept for the card as it is saved now. *The Apple card was saved again
+somewhere else after this page read it, so this check does not count for it*: the lines
+and the fields now show that card. Look at them, then choose **Check requirements** to
+measure it. *The Apple card was removed somewhere else after this page read it*: no card
+is saved, and **Check requirements** is unavailable until one is. Choose **Save** to save
+the card on the page, or choose another card. The page does not by itself measure a
+card that another administrator saved: a Save measures the card it wrote and no other.
+
+*The Remove question was closed, because the saved settings it asked about have changed
+since. Nothing was removed by it.* The question that **Remove** asks is about one saved
+card. If that card is saved again or removed, here or somewhere else, while the question
+is open, the page closes the question, on whichever card it then shows. Read the card as
+it is now, and choose **Remove** again if it should still go.
+
+Two lines end with a reload. *Check requirements did not finish. Reload this page and
+try again*: the request failed, or another session replaced this one while it was out.
+A check that the server refused shows the server's reason instead, such as the consent
+being off.
+*The requirements could not be read. Reload this page to try again*: the read failed.
+Reloading reads everything again. If either line comes back after a reload, see what the
+app was doing when it was asked: `docker compose logs app`, or for the Mac app
+`backend.log` (LoonInspect › Show Logs in Finder).
 
 A page that has been left sends nothing more for a **Save** that was still waiting on it:
 it neither reads the saved cards again nor measures. The same holds once another session
-has replaced the one the **Save** was pressed in, in this tab or in another. If a card
-was saved that way and its window line says it is not measured, choose **Check
-requirements**.
+has replaced the one the **Save** was pressed in, in this tab or in another: the browser
+then holds another sign-in, and anything more this page sent would go out under it. If
+that happens while the Save itself is out, the page says *The card was saved, but the
+sign-in in this browser changed while it was being saved. Reload this page before doing
+anything else on it*. The card is saved. After the reload, under the right sign-in, if
+its window line says it is not measured, choose **Check requirements**.
 
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.

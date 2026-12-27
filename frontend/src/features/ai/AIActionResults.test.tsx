@@ -18,7 +18,7 @@ const SAVED_AT = "2026-12-22T15:04:05Z";
 const apple = { provider: "apple_fm", baseUrl: "http://127.0.0.1:1976/v1", model: "system", key: "none" };
 const ollama = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", model: "first", key: "optional" };
 const kept = { hostReach: "custom", hasKey: false, reasoningEffort: null, updatedAt: SAVED_AT, updatedBy: "sam@example.com" };
-const met = { saved: true, native: true, met: true, measurementError: null,
+const met = { native: true, met: true, measurementError: null, cardChanged: false,
   checks: ["macos", "chip", "window"].map(name => ({ name, state: "pass", code: `${name}_ok`, value: null, source: "this_mac", measuredAt: SAVED_AT })) };
 const refusal = { kind: "http_status", status: 500, message: "HTTP 500: The service could not complete the request." };
 type Answer = (opts?: { method?: string }) => unknown;
@@ -32,11 +32,19 @@ async function open(saved: (typeof apple)[], answers: Record<string, Answer> = {
     "/system/ai/host": { runtime: "mac_app", hostOs: "macos", appleSilicon: true, evidence: {} },
     "/system/ai/providers": { entries: [apple, ollama].map(e => ({ ...e, models: [e.model], usesHostReach: false })), reasoningEfforts: ["low"] },
     "/system/ai/configs": { configs: saved.map(card) },
-    "/system/ai/configs/apple_fm": card(apple), "/system/ai/apple/requirements": met,
+    "/system/ai/configs/apple_fm": card(apple),
     "/inventory-summaries/settings": { enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" },
     "/explain/settings": { enabled: false, provider: null, sources: [], disclosure: { inventory: [], change_log: [], definitions: [] } }
   };
-  vi.mocked(apiRequest).mockImplementation(async (path, opts) => answers[path] ? answers[path](opts) : reads[path]);
+  // An answer about the Apple card's requirements carries the saved card it is of, or none: the
+  // card this server holds, which a Save puts there and a Remove takes away.
+  let appleHeld = saved.includes(apple);
+  const requirements = () => ({ ...met, saved: appleHeld, card: appleHeld ? card(apple) : null });
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+    const answer: unknown = await (answers[path] ? answers[path](opts) : path === "/system/ai/apple/requirements" ? requirements() : reads[path]);
+    if (path === "/system/ai/configs/apple_fm" && opts?.method) appleHeld = opts.method === "PUT";
+    return answer;
+  });
   render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
   await screen.findByDisplayValue((saved[0] ?? apple).baseUrl);
 }
