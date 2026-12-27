@@ -882,6 +882,73 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(1);
   });
 
+  it("keeps the server's reason beside the failure of the read that follows, for a card saved elsewhere while a check ran", async () => {
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    const said: string[] = [];
+    new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
+    fireEvent.click(button("Check requirements"));
+    await savedElsewhere({ baseUrl: "http://localhost:1976/v1" });
+
+    // The server kept nothing and says so, and the read of the card as it stands then fails.
+    // Both are said: why this press measured nothing, and that the card could not be read.
+    state.requirements = { unreadable: true };
+    await checks.answer(0, reading([macos, chip, unmeasured], { measurementError: NOT_KEPT }));
+    await waitFor(() => expect(within(card).queryByRole("alert")).not.toBeNull());
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(within(card).getByRole("alert").textContent).toBe(`${appleRequirementsEnglish.measurementError(NOT_KEPT)} ${appleRequirementsEnglish.loadFailed}`);
+    expect(status.textContent).toBe("");
+    expect(said.filter((line) => line !== "Measuring the context window…" && line !== "")).toEqual([]);
+    expect(screen.getByText(appleRequirementsEnglish.nearNotMeasured)).toBeTruthy();
+  });
+
+  it.each([
+    ["with the reason the server gave", NOT_KEPT],
+    ["with what that read finds, when the server gave no reason", null]
+  ] as const)("answers the press by the next read that is shown when the one after a check of a card saved elsewhere is overtaken, %s", async (_case, reason) => {
+    page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    fireEvent.click(button("Check requirements"));
+    await savedElsewhere({ baseUrl: "http://localhost:1976/v1" });
+
+    // From here each read waits to be let through, in the order it was sent.
+    const rest = vi.mocked(apiRequest).getMockImplementation();
+    if (!rest) throw new Error("the page's fixture is missing");
+    const gates: Array<() => void> = [];
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path === REQUIREMENTS) await new Promise<void>((open) => { gates.push(open); });
+      return rest(path, opts);
+    });
+
+    // The check answers, and the card as it stands is read. Before that read is in, the card is
+    // left and shown again, which sends a newer one.
+    await checks.answer(0, reading([macos, chip, unmeasured], { measurementError: reason }));
+    expect(gates).toHaveLength(1);
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    await waitFor(() => expect(gates.length).toBeGreaterThanOrEqual(2));
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+
+    // The first read comes in, overtaken, and is not shown: the block is still busy.
+    await act(async () => { gates[0](); await new Promise((done) => setTimeout(done, 20)); });
+    expect(status.textContent).toBe("Measuring the context window…");
+    expect(within(card).queryByRole("alert")).toBeNull();
+
+    // The newer read is shown. It is the press's answer, with the server's reason if it gave one.
+    await act(async () => { gates.slice(1).forEach((open) => open()); await new Promise((done) => setTimeout(done, 20)); });
+    expect(within(card).queryByRole("alert")?.textContent ?? null).toBe(reason && appleRequirementsEnglish.measurementError(reason));
+    expect(status.textContent).toBe(reason ? "" : appleRequirementsEnglish.checkUnmet);
+    expect(screen.getByText(/has not been measured/)).toBeTruthy();
+    expect(button("Check requirements").getAttribute("aria-disabled")).toBeNull();
+    expect(calls(CHECK)).toHaveLength(1);
+  });
+
   it("says a check's refusal whatever card the page has come to hold, and no stored pass in its place", async () => {
     const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
     let refuse!: (error: unknown) => void;
