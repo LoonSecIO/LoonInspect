@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -155,6 +155,10 @@ export function DestinationsPage() {
   // and leaves the list alone, which is its own read and still current.
   const [depth, setDepth] = useState<OutboxDepth | "unreadable" | null>(null);
   const [loading, setLoading] = useState(true);
+  // Store the refusal separately from action errors. Switching language can
+  // translate a generic failure without another request or unlocking stale rows.
+  const [loadError, setLoadError] = useState<{ detail?: string } | null>(null);
+  const stale = loading || loadError !== null;
   const [error, setError] = useState<string | null>(null);
 
   const [formMode, setFormMode] = useState<FormMode>("closed");
@@ -170,21 +174,20 @@ export function DestinationsPage() {
   const [pendingRedriveId, setPendingRedriveId] = useState<number | null>(null);
   // Keyed by destination id for the same reason the test results are.
   const [redriven, setRedriven] = useState<Record<number, number>>({});
-  const [busyId, setBusyId] = useState<number | null>(null);
+  // Actions on different rows can overlap. Finishing one must never unlock another.
+  const [busy, setBusy] = useState<Record<number, true>>({});
+  const rowLocked = (id: number) => stale || submitting || Boolean(busy[id]);
   // Keyed by destination id, so testing one never erases another's answer. Kyle's
   // reproduction: test A, green line; test B, and A's line vanished.
   const [testResults, setTestResults] = useState<Record<number, DestinationTestResult>>({});
 
-  /** The one read of the list, as a promise chain rather than `await`: the first read is
-   *  started by the effect below, and an effect body is the one place React asks callers
-   *  not to set state (#15). `loading` starts true; only `refresh` turns it back on.
-   *
-   *  Held against the dictionary — the failure line is written in it — so a language switch
-   *  re-reads (#479); `live` is how the effect drops a read that switch superseded, leaving
-   *  the language just left unable to write the last word. A click's re-read is not the
-   *  effect's, is not what the switch replaces, and passes none. */
+  // A test, toggle, redrive, retry or save can start a new read while an
+  // older one is still in flight. Only the newest result may replace the rows or unlock Edit.
+  const latestRead = useRef(0);
   const load = useCallback(
-    (live: () => boolean = () => true): Promise<void> => {
+    (mounted: () => boolean = () => true): Promise<void> => {
+      const request = ++latestRead.current;
+      const live = () => mounted() && request === latestRead.current;
       void getOutbox()
         .then((queue) => {
           if (live()) setDepth(queue);
@@ -194,34 +197,25 @@ export function DestinationsPage() {
         });
       return listDestinations()
         .then((rows) => {
-          if (live()) setDestinations(rows);
+          if (!live()) return;
+          setDestinations(rows);
+          setLoadError(null);
         })
         .catch((caught: unknown) => {
           // A 503 carries a sentence worth showing: the stored secrets cannot be read (#374).
           if (!live()) return;
-          setError(caught instanceof ApiError && caught.status === 503 && caught.detail ? caught.detail : t.destinations.errorLoading);
+          setLoadError(caught instanceof ApiError && caught.status === 503 && caught.detail ? { detail: caught.detail } : {});
         })
         .finally(() => {
           if (live()) setLoading(false);
         });
     },
-    [t]
+    []
   );
 
   function refresh(): Promise<void> {
     setLoading(true);
     return load();
-  }
-
-  // A language switch re-runs the read below, and the page has to read as asking rather than
-  // leave the previous language's answer standing as this one's. Adjusted during the render
-  // that moved the locale, keyed on the effect's whole dependency array — the frontend rule
-  // in CONTRIBUTING.md, and the reason it is there (#479).
-  const [asked, setAsked] = useState({ load });
-  if (asked.load !== load) {
-    setAsked({ load });
-    setLoading(true);
-    setError(null);
   }
 
   useEffect(() => {
@@ -316,7 +310,7 @@ export function DestinationsPage() {
   }
 
   async function handleToggleEnabled(destination: Destination) {
-    setBusyId(destination.id);
+    setBusy(current => ({ ...current, [destination.id]: true }));
     setError(null);
     try {
       await updateDestination(destination.id, { enabled: !destination.enabled });
@@ -324,12 +318,12 @@ export function DestinationsPage() {
     } catch {
       setError(t.destinations.errorUpdating);
     } finally {
-      setBusyId(null);
+      setBusy(current => omit(current, destination.id));
     }
   }
 
   async function handleTest(destination: Destination) {
-    setBusyId(destination.id);
+    setBusy(current => ({ ...current, [destination.id]: true }));
     setError(null);
     // Only this destination's previous answer goes; the reader pressed its button.
     setTestResults((current) => omit(current, destination.id));
@@ -341,12 +335,12 @@ export function DestinationsPage() {
     } catch {
       setError(t.destinations.errorTesting);
     } finally {
-      setBusyId(null);
+      setBusy(current => omit(current, destination.id));
     }
   }
 
   async function handleRedrive(destination: Destination) {
-    setBusyId(destination.id);
+    setBusy(current => ({ ...current, [destination.id]: true }));
     setError(null);
     try {
       const result = await redriveDestination(destination.id);
@@ -357,12 +351,12 @@ export function DestinationsPage() {
     } catch {
       setError(t.destinations.errorRedriving);
     } finally {
-      setBusyId(null);
+      setBusy(current => omit(current, destination.id));
     }
   }
 
   async function handleDelete(id: number) {
-    setBusyId(id);
+    setBusy(current => ({ ...current, [id]: true }));
     setError(null);
     try {
       await deleteDestination(id);
@@ -372,7 +366,7 @@ export function DestinationsPage() {
     } catch {
       setError(t.destinations.errorDeleting);
     } finally {
-      setBusyId(null);
+      setBusy(current => omit(current, id));
     }
   }
 
@@ -384,8 +378,15 @@ export function DestinationsPage() {
           <h1 className="text-3xl font-bold tracking-tight">{t.destinations.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t.destinations.description}</p>
         </div>
-        {canWrite && formMode === "closed" && <Button disabled={submitting} onClick={openCreate}>{t.destinations.add}</Button>}
+        {canWrite && formMode === "closed" && <Button disabled={submitting || stale} onClick={openCreate}>{t.destinations.add}</Button>}
       </div>
+
+      {loadError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">{loadError.detail ?? t.destinations.errorLoading}</p>
+          <Button variant="outline" size="sm" disabled={loading} onClick={refresh}>{t.destinations.retry}</Button>
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -626,7 +627,7 @@ export function DestinationsPage() {
                 </td>
               </tr>
             )}
-            {!loading && destinations.length === 0 && (
+            {!stale && destinations.length === 0 && (
               <tr>
                 <td className="px-4 py-4 text-muted-foreground" colSpan={6}>
                   {t.destinations.empty}
@@ -705,7 +706,7 @@ export function DestinationsPage() {
                           </span>
                           <Button
                             size="sm"
-                            disabled={busyId === destination.id}
+                            disabled={rowLocked(destination.id)}
                             onClick={() => handleRedrive(destination)}
                           >
                             {t.destinations.confirm}
@@ -720,7 +721,7 @@ export function DestinationsPage() {
                           <Button
                             variant="destructive"
                             size="sm"
-                            disabled={busyId === destination.id}
+                            disabled={rowLocked(destination.id)}
                             onClick={() => handleDelete(destination.id)}
                           >
                             {t.destinations.confirm}
@@ -735,7 +736,7 @@ export function DestinationsPage() {
                             <Button
                               variant="outline"
                               size="sm"
-                              disabled={busyId === destination.id}
+                              disabled={rowLocked(destination.id)}
                               onClick={() => setPendingRedriveId(destination.id)}
                             >
                               {t.destinations.redrive(destination.failedCount)}
@@ -744,23 +745,23 @@ export function DestinationsPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === destination.id}
+                            disabled={rowLocked(destination.id)}
                             onClick={() => handleTest(destination)}
                           >
-                            {busyId === destination.id ? t.destinations.testing : t.destinations.test}
+                            {busy[destination.id] ? t.destinations.testing : t.destinations.test}
                           </Button>
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === destination.id}
+                            disabled={rowLocked(destination.id) || formMode === destination.id}
                             onClick={() => handleToggleEnabled(destination)}
                           >
                             {destination.enabled ? t.destinations.disable : t.destinations.enable}
                           </Button>
-                          <Button variant="outline" size="sm" disabled={submitting} onClick={() => openEdit(destination)}>
+                          <Button variant="outline" size="sm" disabled={rowLocked(destination.id)} onClick={() => openEdit(destination)}>
                             {t.destinations.edit}
                           </Button>
-                          <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(destination.id)}>
+                          <Button variant="destructive" size="sm" disabled={rowLocked(destination.id) || formMode === destination.id} onClick={() => setPendingDeleteId(destination.id)}>
                             {t.destinations.delete}
                           </Button>
                         </div>

@@ -695,7 +695,8 @@ export const en = {
       "Could not read the queue depth — the held and dead-letter counts are missing, not zero. Reload, or call GET /api/outbox directly.",
     loading: "Loading destinations…",
     empty: "No destinations configured yet.",
-    errorLoading: "Could not load destinations.",
+    errorLoading: "Destinations could not be read. Any rows shown may be out of date. Check that LoonInspect is running and try again.",
+    retry: "Reload destinations",
     errorCreating: "Could not create the destination.",
     errorUpdating: "Could not update the destination.",
     errorDeleting: "Could not delete the destination."
@@ -2467,6 +2468,7 @@ export const en = {
     add: "Add collection",
     empty: "No collections yet — the defaults are created when a Jamf Pro connection is saved.",
     loading: "Loading collections…",
+    retry: "Reload collections",
     collectionDeleted: (name: string) => `Collection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
     sectionsFailed: "Saving is paused because the Jamf sections could not be read. Check that LoonInspect is running, then copy any changes and reopen this form.",
     noSections: "LoonInspect returned no Jamf sections. A collection of this kind needs at least one section. Check the server version and reopen this form.",

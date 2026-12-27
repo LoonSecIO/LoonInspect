@@ -92,7 +92,9 @@ it("keeps the rows when a re-read fails, says the list was not refreshed, and ta
   expect(alerts()).toEqual([words.errorRefreshing]);
   expect(screen.getByText("Groups")).toBeTruthy();
   answers.GET = () => [{ ...groups, enabled: false }];
-  await press(words.disable);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: words.disable }).disabled).toBe(true);
+  await press(words.retry);
+  expect(patches()).toHaveLength(1);
   expect(alerts()).toEqual([]);
   expect(screen.getByRole("button", { name: words.enable })).toBeTruthy();
 });
@@ -291,4 +293,30 @@ it("a pending section read blocks a device sweep but leaves the group catalog av
   expect(save.disabled).toBe(true);
   fireEvent.change(screen.getByRole("combobox", { name: /^Kind/ }), { target: { value: "catalog" } });
   expect(save.disabled).toBe(false);
+});
+
+it("does not open a collection's old enabled value during its toggle, even when another action finishes first", async () => {
+  const other = { ...groups, id: 8, name: "Other" };
+  answers.GET = () => [groups, other];
+  await open();
+  let answer = () => {};
+  answers.PATCH = () => new Promise(resolve => { answer = () => resolve({ ...groups, enabled: false }); });
+  fireEvent.click(screen.getAllByRole("button", { name: words.disable })[0]);
+  expect(edits()[0].disabled).toBe(true);
+  fireEvent.click(screen.getAllByRole("button", { name: words.runNow })[1]);
+  await settle();
+  expect(edits()[0].disabled).toBe(true);
+  await pressEdit(0);
+  expect(screen.queryByLabelText(words.form.name)).toBeNull();
+  answers.GET = () => [{ ...groups, enabled: false }, other];
+  answer();
+  await settle();
+  await pressEdit(0);
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: words.form.enabled }).checked).toBe(false);
+  const enable = () => screen.getByRole<HTMLButtonElement>("button", { name: words.enable });
+  expect(enable().disabled).toBe(true);
+  fireEvent.click(enable());
+  expect(patches()).toHaveLength(1);
+  await press(words.form.cancel);
+  expect(enable().disabled).toBe(false);
 });

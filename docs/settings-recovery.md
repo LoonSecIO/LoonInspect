@@ -2,17 +2,23 @@
 
 ### Edit is unavailable after a save
 
-1. Wait for the connection or collection list to finish loading. If the refresh
+1. Wait for the connection, collection or destination list to finish loading. If the refresh
    fails, the visible rows show the last successful read. A save can already
    have succeeded even when its new values are missing here.
-2. Copy any unsaved changes before reloading. Check that LoonInspect is
-   running, reload Settings › Connections and compare the saved values before
+2. Check that LoonInspect is running. Use **Reload destinations** or
+   **Reload collections** to read the saved rows again without repeating the
+   change. For a failed connection list, copy any unsaved changes before
+   reloading Settings › Connections. Compare the saved values before
    making another change. For a persistent failure, follow
    [troubleshooting §39, step 6](troubleshooting.md#39-a-connections-collections-say-skipped-and-nothing-new-arrives-from-its-jamf-pro).
 3. If a connection or collection disappears during an edit, the form keeps
    your text for copying. Cancel that edit and check the audit log with an
    administrator before creating a replacement. Deleting the row yourself
    closes its editor.
+
+After **Enable** or **Disable**, wait until the new state appears before
+editing the row. While the form is open, change **Enabled** inside the form
+or cancel before switching it on the row.
 
 On Settings › Destinations, wait for the save to finish before switching rows.
 If a save fails, the editor keeps your text and shows the reason near Save.

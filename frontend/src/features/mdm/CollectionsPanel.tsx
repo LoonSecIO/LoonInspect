@@ -71,13 +71,15 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   const [setupOpenId, setSetupOpenId] = useState<number | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  // A second row's action can finish before the first row's toggle.
+  const [busy, setBusy] = useState<number[]>([]);
   const [queuedId, setQueuedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The list could not be read (#1337). Not kept in `error`, which the panel's next action
   // clears: only a read that succeeds takes this back, the poll's below included. A flag and
   // not its sentence, so a language switch redraws the words and nothing has to be re-read.
   const [loadFailed, setLoadFailed] = useState(false);
+  const rowLocked = (id: number) => saving || loading || loadFailed || busy.includes(id);
   // Run now that joined a run already in flight (#582). Not an error, and not styled as
   // one: nothing went wrong, and nothing was queued behind the run it names.
   // An answer to one click, cleared by the next action the panel takes — the same life
@@ -135,7 +137,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   }, [queuedId, load]);
 
   async function handleRun(id: number) {
-    setBusyId(id);
+    setBusy(current => [...current, id]);
     setError(null);
     setNotice(null);
     try {
@@ -149,12 +151,12 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     } catch (caught) {
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.runError);
     } finally {
-      setBusyId(null);
+      setBusy(current => current.filter(item => item !== id));
     }
   }
 
   async function handleToggle(row: Collection) {
-    setBusyId(row.id);
+    setBusy(current => [...current, row.id]);
     setError(null);
     setNotice(null);
     try {
@@ -163,13 +165,13 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     } catch (caught) {
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.form.error);
     } finally {
-      setBusyId(null);
+      setBusy(current => current.filter(item => item !== row.id));
     }
   }
 
   async function handleDelete(id: number) {
     setDeleting(true);
-    setBusyId(id);
+    setBusy(current => [...current, id]);
     setError(null);
     setNotice(null);
     try {
@@ -182,7 +184,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.errorDeleting);
     } finally {
       setDeleting(false);
-      setBusyId(null);
+      setBusy(current => current.filter(item => item !== id));
     }
   }
 
@@ -277,9 +279,12 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
       )}
 
       {loadFailed && (
-        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {rows.length > 0 ? tc.errorRefreshing : tc.errorLoading}
-        </p>
+        <div className="space-y-2">
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            {rows.length > 0 ? tc.errorRefreshing : tc.errorLoading}
+          </p>
+          <Button variant="outline" size="sm" disabled={loading} onClick={refresh}>{tc.retry}</Button>
+        </div>
       )}
 
       <div className="overflow-x-auto">
@@ -332,7 +337,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                     {pendingDeleteId === row.id ? (
                       <div className="flex items-center justify-end gap-2">
                         <span className="text-xs text-muted-foreground">{tc.deleteConfirm(row.name)}</span>
-                        <Button variant="destructive" size="sm" disabled={saving || deleting || busyId === row.id} onClick={() => handleDelete(row.id)}>
+                        <Button variant="destructive" size="sm" disabled={deleting || rowLocked(row.id)} onClick={() => handleDelete(row.id)}>
                           {t.settings.confirm}
                         </Button>
                         <Button variant="outline" size="sm" disabled={deleting} onClick={() => setPendingDeleteId(null)}>
@@ -345,7 +350,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === row.id || !row.enabled || !connection.isActive || Boolean(connection.unavailableReason)}
+                            disabled={busy.includes(row.id) || !row.enabled || !connection.isActive || Boolean(connection.unavailableReason)}
                             onClick={() => handleRun(row.id)}
                           >
                             {queuedId === row.id ? (
@@ -372,14 +377,14 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                                 receive switch under Set up is the off switch. A row already
                                 off can still be switched back on. */}
                             {(row.kind !== "webhook" || !row.enabled) && (
-                              <Button variant="outline" size="sm" disabled={busyId === row.id} onClick={() => handleToggle(row)}>
+                              <Button variant="outline" size="sm" disabled={rowLocked(row.id) || formMode === row.id} onClick={() => handleToggle(row)}>
                                 {row.enabled ? tc.disable : tc.enable}
                               </Button>
                             )}
-                            <Button variant="outline" size="sm" disabled={saving || loading || loadFailed} onClick={() => setFormMode(row.id)}>
+                            <Button variant="outline" size="sm" disabled={rowLocked(row.id)} onClick={() => setFormMode(row.id)}>
                               {tc.edit}
                             </Button>
-                            <Button variant="destructive" size="sm" disabled={deleting} onClick={() => setPendingDeleteId(row.id)}>
+                            <Button variant="destructive" size="sm" disabled={deleting || rowLocked(row.id)} onClick={() => setPendingDeleteId(row.id)}>
                               {tc.delete}
                             </Button>
                           </>

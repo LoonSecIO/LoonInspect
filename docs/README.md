@@ -74,6 +74,7 @@ ends with a reading order through the rest.
 | [`splunk-setup.md`](splunk-setup.md) | runbook, revised 2026-09-16 | Sending events to Splunk: HEC, tokens, sourcetypes, what a dead letter means. |
 | [`splunk-stand-in.md`](splunk-stand-in.md) | developer tool, 2026-12-24 | Trying a Splunk destination with no Splunk: a small program that checks the token, answers as HEC does, keeps what arrives and fails on request. |
 | [`troubleshooting.md`](troubleshooting.md) | ruled, 2026-09-10 (#290) | The step-throughs, written with only what a fresh operator has. |
+| [`settings-recovery.md`](settings-recovery.md) | operator guide (#1359) | Recover an edit and verify Jamf section and re-emit destination lists. |
 
 ## Plan
 

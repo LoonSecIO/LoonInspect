@@ -800,7 +800,8 @@ export const de: Translations = {
       "Die Warteschlangentiefe konnte nicht gelesen werden — die Zähler für zurückgehaltene und unzustellbare Ereignisse fehlen, sie sind nicht null. Neu laden oder GET /api/outbox direkt aufrufen.",
     loading: "Ziele werden geladen…",
     empty: "Noch keine Ziele konfiguriert.",
-    errorLoading: "Ziele konnten nicht geladen werden.",
+    errorLoading: "Die Ziele konnten nicht gelesen werden. Angezeigte Einträge sind möglicherweise veraltet. Prüfen Sie, ob LoonInspect läuft, und versuchen Sie es erneut.",
+    retry: "Ziele neu laden",
     errorCreating: "Das Ziel konnte nicht erstellt werden.",
     errorUpdating: "Das Ziel konnte nicht aktualisiert werden.",
     errorDeleting: "Das Ziel konnte nicht gelöscht werden."
@@ -2424,6 +2425,7 @@ export const de: Translations = {
     add: "Sammlung hinzufügen",
     empty: "Noch keine Sammlungen – die Standardsammlungen entstehen beim Speichern einer Jamf-Pro-Verbindung.",
     loading: "Sammlungen werden geladen…",
+    retry: "Sammlungen neu laden",
     collectionDeleted: (name: string) => `Die Sammlung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Sammlung hinzufügen.`,
     sectionsFailed: "Speichern ist gesperrt, weil die Jamf-Abschnitte nicht gelesen werden konnten. Prüfen Sie, ob LoonInspect läuft, kopieren Sie Ihre Änderungen und öffnen Sie das Formular erneut.",
     noSections: "LoonInspect meldet keine Jamf-Abschnitte. Diese Art von Sammlung benötigt mindestens einen Abschnitt. Prüfen Sie die Serverversion und öffnen Sie das Formular erneut.",
