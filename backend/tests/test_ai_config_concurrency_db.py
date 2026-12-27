@@ -45,6 +45,9 @@ async def test_save_and_remove_compare_the_original_revision(client, db, clean):
     assert reread == [saved.json()]
     removed = await client.delete(RACE_PATH, headers={"X-Expected-Updated-At": current})
     assert removed.status_code == 204, removed.text
+    # A second admin already removing the card meets the goal of Remove, but not of Save.
+    absent = await client.delete(RACE_PATH, headers={"X-Expected-Updated-At": current})
+    assert absent.status_code == 404, absent.text
     stale = await client.put(RACE_PATH, json={**edited, "expectedUpdatedAt": current})
     assert stale.status_code == 409 and stale.json()["detail"]["updatedAt"] is None
     assert (await client.get("/api/system/ai/configs")).json()["configs"] == []

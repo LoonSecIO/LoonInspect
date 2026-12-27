@@ -268,9 +268,10 @@ export function AISettingsPage() {
   // Background reads can refresh the Saved pill without replacing the draft. Only a fill or our
   // own successful write may advance the revision used by that draft.
   const draftRevision = useRef<string | null | undefined>(undefined);
-  const [conflict, setConflict] = useState(false);
   const [reloadingCard, setReloadingCard] = useState(false);
-  const [configResult, setConfigResult] = useState<Result | null>(null);
+  // A conflict and its reload action belong to the same card. A late opening read can fill
+  // that card after a Remove, and a consent read can move the page off it altogether.
+  const [configResult, setConfigResult] = useState<(Result & { conflict?: boolean }) | null>(null);
   // The buttons' row stays while the buttons in it change, so it holds the keyboard's place between
   // them: Remove gives way to its question, and the question to what is left (#1195).
   const buttons = useRef<HTMLDivElement>(null);
@@ -436,7 +437,7 @@ export function AISettingsPage() {
     if (!entry) return false;
     const kept = savedLatest.current[next];
     draftRevision.current = kept?.updatedAt ?? null;
-    setConflict(false);
+    if (next !== providerLatest.current) setConfigResult(line => line?.conflict ? null : line);
     const defaults = providerDefaults(entry, seen);
     clearModelListing();
     providerLatest.current = next;
@@ -497,8 +498,7 @@ export function AISettingsPage() {
   function reportConflict(error: unknown) {
     const message = conflictText(error, locale);
     if (!message) return false;
-    setConflict(true);
-    setConfigResult(failed(message));
+    if (providerLatest.current === provider) setConfigResult({ ...failed(message), conflict: true });
     return true;
   }
 
@@ -542,7 +542,6 @@ export function AISettingsPage() {
         apiKey: apiKey.trim() ? apiKey.trim() : null
       });
       draftRevision.current = config.updatedAt;
-      setConflict(false);
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
@@ -571,11 +570,12 @@ export function AISettingsPage() {
     // Remove can be offered while the opening provider read is still pending.
     const revision = draftRevision.current === undefined ? saved[target]?.updatedAt : draftRevision.current;
     if (!revision) {
+      holdPlace("beside");
       setConfirmRemove(false);
-      setConflict(true);
-      setConfigResult(failed(de
+      const message = de
         ? "Die gespeicherte Karte fehlt in Ihrem Entwurf. Kopieren Sie Ihre Änderungen und laden Sie die Karte neu."
-        : "Your draft did not include this saved card. Copy your changes and reload the card."));
+        : "Your draft did not include this saved card. Copy your changes and reload the card.";
+      setConfigResult({ ...failed(message), conflict: true });
       return;
     }
     setSavingConfig(true);
@@ -1138,8 +1138,8 @@ export function AISettingsPage() {
         </div>
         <div className="-mt-2 space-y-1 md:col-span-2">
           <ActionResult result={configResult} />
-          {conflict && (
-            <Button variant="outline" disabled={cardsLocked} onClick={() => void reloadCard()}>
+          {configResult?.conflict && (
+            <Button variant="outline" className={BUSY} aria-disabled={cardsLocked || undefined} onClick={() => void reloadCard()}>
               {de ? "Karte neu laden und Entwurf verwerfen" : "Reload card and discard draft"}
             </Button>
           )}

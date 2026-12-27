@@ -575,11 +575,15 @@ def _stale_config(current: SavedConfig | None) -> NoReturn:
     )
 
 
-async def _lock_revision(db: AsyncSession, provider: Provider, expected: datetime) -> None:
+async def _lock_revision(db: AsyncSession, provider: Provider, expected: datetime) -> bool:
+    """Lock the expected row or refuse a newer one. Absence is a conflict only for Save."""
     # Lock only after endpoint checks. Removal or replacement cannot pass the check then race the write.
     current = await saved_config(db, provider, lock=True)
-    if current is None or current.updated_at != expected:
+    if current is None:
+        return False
+    if current.updated_at != expected:
         _stale_config(current)
+    return True
 
 
 @router.put(
@@ -625,8 +629,8 @@ async def save_provider_config(
         or effective_reach(provider, window.host_reach) != effective_reach(provider, payload.host_reach)
     ):
         raise HTTPException(422, "Confirm the context limit for the non-Apple endpoint, host reach and model on this card.")
-    if expected is not None:
-        await _lock_revision(db, provider, expected)
+    if expected is not None and not await _lock_revision(db, provider, expected):
+        _stale_config(None)
     try:
         config = await save_config(
             db,
@@ -675,9 +679,9 @@ async def delete_provider_config(
 ) -> None:
     """Forget what the card saved, key included. Not flag-gated: turning the AI area off
     must not strand a stored key where nobody can remove it."""
-    if expected_updated_at is not None:
-        await _lock_revision(db, provider, expected_updated_at)
-    if not await delete_config(db, provider):
+    # Never issue a DELETE after an absent locked read: it could remove a newly created card.
+    can_delete = expected_updated_at is None or await _lock_revision(db, provider, expected_updated_at)
+    if not can_delete or not await delete_config(db, provider):
         raise HTTPException(status_code=404, detail=f"No saved config for {provider.value}.")
     audit(AuditAction.AI_CONFIG_REMOVED, target_type="ai_provider_config", target_id=provider.value, provider=provider.value)
 

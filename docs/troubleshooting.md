@@ -6368,7 +6368,8 @@ the Changes page says *String should have at most 255 characters*.
 
 ## 43. "A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"
 
-If an AI card changed or was removed, copy your draft before reloading. Check who
+If **Remove** says the AI settings were already removed, no further action is needed.
+If a change was refused, copy your draft before reloading. Check who
 saved it and when, then [compare the saved card with your draft](ai-card-recovery.md)
 before you retry. Do not re-enter a key to resolve a revision conflict.
 

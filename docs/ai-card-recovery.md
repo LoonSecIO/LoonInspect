@@ -1,8 +1,12 @@
 # Recover an AI card after another administrator changed it
 
-A message that the card changed or was removed means LoonInspect refused your
-Save or Remove. Your form still holds your edits. The message names the latest
-save time and administrator when the saved card provides them.
+If **Remove** says the settings were already removed, another administrator or
+tab got there first. There is nothing left to remove. API clients receive HTTP
+404 in this case, even with a revision header.
+
+If **Save** or **Remove** says your change was not applied, the saved card
+changed while you were editing. Your form still holds your edits. The message
+names the latest save time and administrator when the saved card provides them.
 
 1. Copy the non-secret values you want to keep. Leave any API key in your
    password manager. **Reload card and discard draft** replaces this form.
