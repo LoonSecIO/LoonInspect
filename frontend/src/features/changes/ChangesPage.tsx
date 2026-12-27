@@ -179,10 +179,11 @@ export function ChangesPage() {
     setChangeReset(null);
   }
 
-  // Applying a department with the connection a Mac supplied makes the
-  // pair an operator choice. Removing the Mac must leave both filters in place.
+  // The form submits every field. Only picking a connection or
+  // entering a new department on it makes an inherited connection explicit.
   function applyHistorical(next: Partial<ChangeFilters>) {
-    const chosen = next.connectionId !== undefined && (!!next.department || next.connectionId !== filters.connectionId);
+    const chosen = next.connectionId !== undefined &&
+      (next.connectionId !== filters.connectionId || (!!next.department && next.department !== filters.department));
     update(next, chosen ? { ...location.state, connectionWasSet: true, promptConnectionId: undefined } : location.state);
   }
 
