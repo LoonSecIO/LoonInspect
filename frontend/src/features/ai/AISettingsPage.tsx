@@ -79,11 +79,8 @@ const SETTLE_MS = 5000;
  * One measurement is out at a time: a press while one is out sends nothing (#1326). And nothing
  * saves or removes the card while one is out, nor is one started while a Save is in flight: the
  * page holds its Save and Remove for the first and Check requirements for the second, so on this
- * page there is no order of the two to get wrong. Someone else can still save the card while a
- * check is out, and this page can come to hold their card before the answer arrives: the answer
- * is shown only if the saved card is the one the page held when the check began. Otherwise the
- * card as it stands is read, and that read is the press's answer, with any reason the server
- * gave for measuring nothing. A request that was refused is said whatever card the page holds.
+ * page there is no order of the two to get wrong. A card saved elsewhere while a check is out is
+ * not this page's to prevent: the answer is then shown as before, and no verdict is said for it.
  * `settle` is what Save calls before it lets go of the page: it reads, and starts a measurement
  * only when the window has no measurement for the card as it now stands and `mayMeasure` holds,
  * so a Save that changed nothing about the endpoint sends fm serve nothing. A failure replaces
@@ -110,74 +107,53 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
     allowed.current = mayMeasure;
   });
 
-  // A check whose answer could not be shown, because the page had come to hold another card by
-  // then. The next read that is shown is that press's answer, with the reason the server gave
-  // for measuring nothing, if it gave one.
-  const owed = useRef<{ reason: string | null } | null>(null);
+  function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
+    const requirements = isAppleRequirements(body) ? body : null;
+    if (lands) setReading(requirements ? { requirements } : { failure: fallback });
+    return requirements;
+  }
+
+  function fail(lands: boolean, error: unknown, fallback: string) {
+    if (lands) setReading({ failure: error instanceof ApiError && error.detail ? error.detail : fallback });
+    return null;
+  }
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
-    const found = (what: { requirements: AppleRequirements } | { failure: string }) => {
-      // Only the newest answer is shown, and none while a check is out.
-      if (ask === asks.current && !checkRunning.current) {
-        const press = owed.current;
-        owed.current = null;
-        const reason = press?.reason;
-        // The server's reason stays beside what the read found, a failure of the read included.
-        setReading(
-          !reason
-            ? what
-            : "requirements" in what
-              ? { requirements: { ...what.requirements, measurementError: reason } }
-              : { failure: `${copy.measurementError(reason)} ${what.failure}` }
-        );
-        // What a read shows is no press's answer, unless a press is owed one. So the mark of the
-        // last press goes: its verdict, and a failure's retry, are said of a check's own answer
-        // and of nothing else. And the block stops being busy, which it still is for such a press.
-        setAnsweredFor(press ? stampNow() : null);
-        setChecking(false);
-      }
-      return "requirements" in what ? what.requirements : null;
+    // What a read shows is no press's answer. So the mark of the last press goes when one lands:
+    // its verdict, and a failure's retry, are said of a check's own answer and nothing else.
+    const newest = () => {
+      const shown = ask === asks.current && !checkRunning.current;
+      if (shown) setAnsweredFor(null);
+      return shown;
     };
     return getAppleRequirements().then(
-      (body) => found(isAppleRequirements(body) ? { requirements: body } : { failure: copy.loadFailed }),
-      (error: unknown) => found({ failure: error instanceof ApiError && error.detail ? error.detail : copy.loadFailed })
+      (body) => land(newest(), body, copy.loadFailed),
+      (error: unknown) => fail(newest(), error, copy.loadFailed)
     );
   }
 
-  /** One measurement, and what the press that asked for it is told. */
+  /** One measurement, and its answer on the page. */
   async function measure(): Promise<void> {
     const asked = stampNow();
     setChecking(true);
     setAnsweredFor(null);
-    // What the request came to: the server's answer, or the sentence for why there is none.
-    let outcome: { requirements: AppleRequirements } | { failure: string };
+    let answer: () => void;
     try {
       const body = await checkAppleRequirements();
-      outcome = isAppleRequirements(body) ? { requirements: body } : { failure: copy.checkFailed };
+      answer = () => void land(true, body, copy.checkFailed);
     } catch (error) {
-      outcome = { failure: error instanceof ApiError && error.detail ? error.detail : copy.checkFailed };
+      answer = () => void fail(true, error, copy.checkFailed);
     }
     checkRunning.current = null;
     // A read still in flight was asked before this answer was made, so it is the older one.
     asks.current += 1;
-    // A request that was refused, or whose answer cannot be read, is about the request and not
-    // about a card: it is the press's answer whatever card the page holds by now. An answer that
-    // can be read is shown when the saved card is the one the page held when the check began.
-    if ("failure" in outcome || asked === stampNow()) {
-      setReading(outcome);
-      setChecking(false);
-      setAnsweredFor(stampNow());
-      return;
-    }
-    // The card was saved elsewhere, and this page came to hold that card while the check ran.
-    // Whether the verdict in the answer is of that card or of the one before it, the page cannot
-    // tell: the save may have come before the check or after its measurement. So the card as it
-    // stands is read, the block stays busy until a read of it is shown, and that read is the
-    // press's answer, whichever read it is. A reason the server gave for measuring nothing is
-    // about this press, and is kept beside it. The page adds none of its own.
-    owed.current = { reason: outcome.requirements.measurementError };
-    await read();
+    answer();
+    setChecking(false);
+    // The answer is shown, as it always was. It is said as this press's answer only when the
+    // saved card is the one the page held when the check began: the card can be saved elsewhere
+    // meanwhile, and the page must not say one card's verdict of another.
+    if (asked === stampNow()) setAnsweredFor(asked);
   }
 
   function check(): Promise<void> {
@@ -200,10 +176,7 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
   }, [shown, stamp]);
 
   const met = reading !== null && "requirements" in reading && reading.requirements.met;
-  // Of a saved card only: with none saved, on this page or as the server answers, there is
-  // nothing a verdict could be about.
-  const unsaved = reading !== null && "requirements" in reading && !reading.requirements.saved;
-  const checked = stamp !== "" && answeredFor === stamp && !unsaved;
+  const checked = answeredFor !== null && answeredFor === stamp;
   return { reading: reading && { ...reading, checked }, met, checking, check, settle };
 }
 
