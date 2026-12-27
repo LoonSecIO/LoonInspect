@@ -19,6 +19,8 @@ export interface AppleRequirementsCopy {
   loadFailed: string;
   checkFailed: string;
   sendBlocked: string;
+  /** All three are met for the saved card, and the fields on the card name another one. */
+  sendNeedsSaved: string;
   /** Beside Save and Send, what the Requirements block further up is doing or has just found. */
   nearMeasuring: string;
   nearMet: string;
@@ -57,6 +59,8 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
   loadFailed: "The requirements could not be read. Reload this page to try again.",
   checkFailed: "Check requirements did not finish. Reload this page and try again.",
   sendBlocked: "Sending to this card needs all three requirements above to be met.",
+  sendNeedsSaved:
+    "The requirements above are for the card as it is saved, and the fields here differ from it. Choose Save to send to the card as it is typed here.",
   nearMeasuring: "Measuring the context window for the saved card. This can take a minute. Save and Remove wait until it has ended, and Send until all three requirements above are met.",
   nearMet: "The saved card meets all three requirements above.",
   nearUnmet: "The saved card does not meet all three requirements. Which one, and what to do about it, is under Requirements above.",
@@ -116,6 +120,8 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
   loadFailed: "Die Voraussetzungen konnten nicht gelesen werden. Laden Sie die Seite neu, um es erneut zu versuchen.",
   checkFailed: "„Voraussetzungen prüfen“ wurde nicht abgeschlossen. Laden Sie die Seite neu und versuchen Sie es erneut.",
   sendBlocked: "Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.",
+  sendNeedsSaved:
+    "Die Voraussetzungen oben gelten für die Karte, wie sie gespeichert ist, und die Felder hier weichen davon ab. Wählen Sie „Speichern“, um an die Karte zu senden, wie sie hier steht.",
   nearMeasuring: "Das Kontextfenster wird für die gespeicherte Karte gemessen. Das kann eine Minute dauern. Speichern und Entfernen warten, bis die Messung beendet ist, und Senden, bis alle drei Voraussetzungen oben erfüllt sind.",
   nearMet: "Die gespeicherte Karte erfüllt alle drei Voraussetzungen oben.",
   nearUnmet: "Die gespeicherte Karte erfüllt nicht alle drei Voraussetzungen. Welche es ist und was zu tun ist, steht oben unter Voraussetzungen.",

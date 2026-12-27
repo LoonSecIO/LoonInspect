@@ -197,8 +197,12 @@ it("a Send's result goes with the card it was sent from, landed or still out", a
   const reply = { wire: "openai_chat", destination: "d", model: "m", content: "Hi", reasoning: null, finishReason: "stop", completionTokens: 1, latencyMs: 5, error: null, outcome: "answered" };
   let land!: () => void;
   const answers: Record<string, Answer> = { "/system/ai/test": () => reply };
-  await open([ollama], answers);
+  // Both cards are saved: Send on the Apple card goes to the card as saved, and the requirements
+  // this fixture answers with are a saved card's.
+  await open([apple, ollama], answers);
   const pick = (name: RegExp) => { fireEvent.click(screen.getByRole("radio", { name })); };
+  pick(/^OpenAI-compatible/);
+  await screen.findByDisplayValue(ollama.baseUrl);
   fireEvent.click(button(en.ai.send));
   await announced("status", en.ai.resultBelow(en.ai.outcome.answered));
   pick(/^Apple Foundation Models/);

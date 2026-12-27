@@ -73,10 +73,15 @@ those three held as Save was pressed and still hold, and the version and the chi
 One measurement is out at a time, and the page neither saves nor removes the card while one runs:
 its Save and Remove wait for the measurement to end, and Check requirements waits for a Save,
 so a result is always about the card as it stands. The page keeps every answer with the saved
-card it was asked of and shows it for that card only. An answer for a card the page no longer
-holds, because the card was saved or removed elsewhere meanwhile, is dropped: the page reads
-the card as it now stands and measures that one under the same conditions. A page that was
-left, or whose session another account took over, sends nothing more. The gate is
+card it was asked of and shows it for that card only. Neither route says which saved card its
+answer is of, so after each answer a check gets, the page reads the saved cards again: the
+saved time moves with every Save, and the same card before and after means the answer is of
+that card. An answer for a card the page no longer holds, because the card was saved or
+removed elsewhere meanwhile, is dropped: the page reads the card as it now stands and measures
+that one under the same conditions, three times at most. An answer that disagrees with the
+page on whether a card is saved is never shown. Send needs the fields on the card to name the
+card as saved. A page that was left, or whose session was replaced, sends nothing more for
+work it had begun. The gate is
 asked once, under the feature name `apple_requirements_check`; the share-log row declares
 nothing of the fleet (`fields: []`) and names the model, and the requests, three or up to
 five, are metered in AI Activity. Each check that dials writes one audit record,

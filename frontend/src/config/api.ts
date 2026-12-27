@@ -68,6 +68,13 @@ function readCookie(name: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+/** A mark of the session the browser holds right now, for work that must not go on under another
+ *  one: the server issues the CSRF token with a session and keeps it for that session's life, and
+ *  every tab of the browser reads the same cookie. Null when signed out. It is compared, never sent. */
+export function sessionMark(): string | null {
+  return readCookie(CSRF_COOKIE);
+}
+
 export async function apiRequest<TResponse>(
   path: string,
   options: ApiRequestOptions = {}

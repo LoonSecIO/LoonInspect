@@ -2590,7 +2590,8 @@ alert with the reason, every time it happens. The button stays available: fix wh
 reason names and choose **Check requirements** again. If it says the check did not
 finish and a second press says the same, reload the page. The reason belongs to the press
 that got it: leave the card and come back, and the block shows the card as the server
-holds it, without that reason.
+holds it, without that reason. A reason that came while another card was shown has been
+said to nobody, so it is said when the Apple card is next shown.
 
 A **Save** that leaves the card without a measurement starts one when a measurement is
 allowed: the flag is on, consent is granted, the account holds `system:write`, and the
@@ -2601,6 +2602,12 @@ requirements above*. *The saved card does not meet all three requirements*: the 
 ended and one is not met, and that requirement's line under Requirements says which and
 what to do. *The context window could not be measured*, with the reason under
 Requirements. **Send** stays off until all three are met.
+
+**Send** goes to the fields on the card, and the three requirements are of the card as it
+is saved. So **Send** also stays off while the base URL or the model on the card differs
+from the saved card, and the line beside it says *The requirements above are for the card
+as it is saved, and the fields here differ from it*. Choose **Save**: the card is then
+measured as it is typed. A slash after the saved base URL is the same card.
 
 A Save that starts no measurement shows no line beside **Save**. The context window's
 line under Requirements says why. If it says the window is measured, the card already has
@@ -2623,18 +2630,29 @@ page has read, the lines are taken away at once and **Send** waits. They come ba
 the server has answered for the card as it is now saved.
 
 The card can be saved or removed somewhere else while its window is measured, in another
-window or by another administrator. If this page has read that change by the time the
-measurement ends, it keeps nothing of the result, which was for the card as it was. It
+window or by another administrator. So when a check has its answer, the page reads its
+saved cards again before it shows anything. If the card is no longer the one the check
+was asked of, the page keeps nothing of the result, which was for the card as it was. It
 reads the card as it is now saved and measures that one, when it has no measurement and
-a measurement is still allowed, and says what that came to as it does for any check. If
-the card was removed, **Check requirements** is unavailable until a card is saved again.
-If the page says *The card was saved with other settings while the measurement ran*, the
-server found the change before this page did: nothing was kept, so choose **Check
-requirements** again.
+a measurement is still allowed, and says what that came to as it does for any check. The
+fields on the card follow the card as saved elsewhere, each one unless something was
+typed over it. If the card was removed, **Check requirements** is unavailable until a
+card is saved again.
 
-A page that has been left sends nothing more for a **Save** that was still waiting on it,
-and neither does a page whose session another account has taken over. If a card was saved
-that way and its window line says it is not measured, choose **Check requirements**.
+Three things can end that differently. *The card was saved with other settings while the
+measurement ran*: the server found the change itself and kept nothing, so choose **Check
+requirements** again. *Check requirements did not finish. Reload this page and try
+again*: the card kept changing, the saved cards could not be read, or the session was
+replaced, so the page could not tell which card an answer was of. *The requirements
+could not be read. Reload this page to try again*: the read failed, or the server's
+answer and the page's saved cards disagreed on whether a card is saved. For either of
+these two, reload the page, which reads everything again.
+
+A page that has been left sends nothing more for a **Save** that was still waiting on it:
+it neither reads the saved cards again nor measures. The same holds once another session
+has replaced the one the **Save** was pressed in, in this tab or in another. If a card
+was saved that way and its window line says it is not measured, choose **Check
+requirements**.
 
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.

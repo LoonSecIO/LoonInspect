@@ -55,12 +55,14 @@ export function AppleRequirementsBlock({
   const available = canCheck && (requirements?.saved === true || retry);
   // Said only where it is the reason: a read that failed has its own line above the button.
   const unavailable = !canCheck || requirements?.saved === false;
-  // What the block is put on the page with is not news. An alert that is already there when its
-  // block appears is read out as if it had just happened. So a failure and a press's verdict are
-  // said only when they came while this block was showing: on a card left and shown again the
-  // block starts with neither, and with the three lines if it has them, until the read that
-  // showing it starts has landed.
-  const [old] = useState(reading?.n);
+  // What the block is put on the page with is not news, with one exception. An alert that is
+  // already there when its block appears is read out as if it had just happened. So a failure
+  // and a press's verdict are said only when they came while this block was showing: on a card
+  // left and shown again the block starts with neither, and with the three lines if it has
+  // them, until the read that showing it starts has landed. The exception is a press's answer
+  // that came while the card was off the screen (`checked` on arrival here, because the mark
+  // goes when a card is left): nobody has been told, so this block is the one that says it.
+  const [old] = useState(reading?.checked ? undefined : reading?.n);
   const news = reading?.n !== old;
   const verdict = news && requirements && reading?.checked && !requirements.measurementError
     ? (requirements.met ? copy.checkMet : copy.checkUnmet)
