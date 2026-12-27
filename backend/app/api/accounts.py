@@ -378,9 +378,7 @@ async def remove_second_factor(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """The lost-phone path (#653). The account's sessions are revoked, and let go of the factor
-    (`sessions.identity_id` references it), before its row goes; the next sign-in is the password.
-    The removal also holds the account's standing orders, in every organization, until their author
-    renews each from a new sign-in."""
+    (`sessions.identity_id` references it), before its row goes; the next sign-in is the password."""
     account = await _get_or_404(db, account_id, lock=True)
     if account.id == principal.account.id:
         raise HTTPException(
@@ -415,8 +413,7 @@ async def remove_passkeys(
 ) -> None:
     """A lost or stolen device's path (#955), the way the second factor goes: every passkey on the account, and every
     session it has, end together; the next sign-in is the password. Never one's own here: My Account removes those,
-    one at a time. The removal also holds the account's standing orders, in every organization, until their author
-    renews each from a new sign-in."""
+    one at a time."""
     account = await _get_or_404(db, account_id, lock=True)
     if account.id == principal.account.id:
         raise HTTPException(

@@ -37,15 +37,11 @@ from starlette.routing import Route
 
 from app.agent import orders as agent_orders
 from app.agent import runs as agent_runs
-from app.agent import worker as order_worker
 from app.alerts.service import purge_closed_alerts
 from app.api.accounts import router as accounts_router
 from app.api.agent import Refused as AgentRefused
 from app.api.agent import refusal_response as agent_refusal_response
 from app.api.agent import router as agent_router
-from app.api.agent_orders import Refused as AgentOrderRefused
-from app.api.agent_orders import refusal_response as agent_order_refusal_response
-from app.api.agent_orders import router as agent_orders_router
 from app.api.ai import router as ai_router
 from app.api.alerts import router as alerts_router
 from app.api.application_patch_plans import router as application_patch_plans_router
@@ -773,7 +769,6 @@ async def _application_lifespan(app: FastAPI):
 
     summary_task = None
     history_task = None
-    order_task = None
     if settings.scheduler_enabled:
         scheduler.add_job(
             collections_tick,
@@ -844,9 +839,6 @@ async def _application_lifespan(app: FastAPI):
         # organization has the Fleet catalog flag on and only for titles installed there. A
         # loop rather than a job, so a slow title is never an overlapping run.
         history_task = asyncio.create_task(fleet_history_worker(), name="fleet_version_history")
-        # Standing orders (#1169): one pass a minute, at most one order's run in it, and the run
-        # itself awaited. A loop rather than a job, so a run is never cut by a tick's overlap rule.
-        order_task = asyncio.create_task(order_worker.run_worker(app), name="standing_orders")
         logger.info(
             "scheduler started",
             extra={
@@ -869,8 +861,6 @@ async def _application_lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.pause()
     await stop_held_runs(last=True)
-    # The standing orders' worker first, so it records its run's ending and owes the order once more.
-    await order_worker.stop(order_task)
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
     await agent_runs.stop_all()
@@ -1062,8 +1052,6 @@ app.include_router(settings_router)
 app.include_router(ai_router)
 app.include_router(agent_router)
 app.add_exception_handler(AgentRefused, agent_refusal_response)
-app.include_router(agent_orders_router)
-app.add_exception_handler(AgentOrderRefused, agent_order_refusal_response)
 app.include_router(inventory_summaries_router)
 app.include_router(explain_router)
 app.include_router(device_history_router)
