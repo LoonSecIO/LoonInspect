@@ -2261,73 +2261,6 @@
         "title": "ApiTokenOut",
         "type": "object"
       },
-      "AppleCardRef": {
-        "additionalProperties": false,
-        "description": "One saved Apple card, by what tells it from the card as it was saved before or after: its\nendpoint and the time of its Save, which moves with every Save.",
-        "properties": {
-          "baseUrl": {
-            "maxLength": 512,
-            "title": "Baseurl",
-            "type": "string"
-          },
-          "hostReach": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/HostReach"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model": {
-            "maxLength": 200,
-            "title": "Model",
-            "type": "string"
-          },
-          "updatedAt": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updatedat"
-          }
-        },
-        "required": [
-          "baseUrl",
-          "model"
-        ],
-        "title": "AppleCardRef",
-        "type": "object"
-      },
-      "AppleCheckIn": {
-        "additionalProperties": false,
-        "description": "What Check requirements may be told. With no body it measures the card as it is saved.",
-        "properties": {
-          "card": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AppleCardRef"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "onlyUnmeasured": {
-            "default": false,
-            "title": "Onlyunmeasured",
-            "type": "boolean"
-          }
-        },
-        "title": "AppleCheckIn",
-        "type": "object"
-      },
       "AppleCheckOut": {
         "description": "One of the Apple card's three requirements (app.core.apple_requirements). ``code`` names the\nline the card shows; the words are the page's.",
         "properties": {
@@ -2420,21 +2353,6 @@
       },
       "AppleRequirementsOut": {
         "properties": {
-          "card": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AIConfigOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "cardChanged": {
-            "default": false,
-            "title": "Cardchanged",
-            "type": "boolean"
-          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/AppleCheckOut"
@@ -25814,25 +25732,8 @@
     },
     "/api/system/ai/apple/requirements/check": {
       "post": {
-        "description": "Check requirements: read the version and chip again, measure the window through `fm serve`\nwith made-up words, and keep the result on the saved card. The order is the test box's: the\nURL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is\nmeasured only for a Mac whose version and chip both pass: one already known to fail, or one\nwhose version or chip is unknown, is sent nothing, and the answer says which line to fix.\n\nA check may name the saved card it is for (``AppleCheckIn``). Then only that card is measured:\nwhen another administrator has saved the card again or removed it since the asking page read\nit, `fm serve` is sent nothing, and the answer is the card as it is saved now with\n``card_changed`` set. With ``only_unmeasured`` a card whose measurement already counts is not\nmeasured again.",
+        "description": "Check requirements: read the version and chip again, measure the window through `fm serve`\nwith made-up words, and keep the result on the saved card. The order is the test box's: the\nURL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is\nmeasured only for a Mac whose version and chip both pass: one already known to fail, or one\nwhose version or chip is unknown, is sent nothing, and the answer says which line to fix.",
         "operationId": "check_apple_requirements_api_system_ai_apple_requirements_check_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/AppleCheckIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "content": {
@@ -25843,16 +25744,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Check Apple Requirements",

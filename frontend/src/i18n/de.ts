@@ -3020,14 +3020,10 @@ export const de: Translations = {
       "„Speichern“ ist nicht verfügbar: Die gespeicherten Karten konnten nicht gelesen werden, und beim Speichern könnte eine davon durch die hier gezeigten Werte ersetzt werden. Laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §13, Schritt 7.",
     savedNotice: "Auf diesem Server gespeichert.",
     configSaveFailed: "Die Einstellungen konnten nicht gespeichert werden.",
-    saveSessionChanged:
-      "Die Karte wurde gespeichert, aber die Anmeldung in diesem Browser hat sich währenddessen geändert. Laden Sie diese Seite neu, bevor Sie hier etwas anderes tun.",
     remove: "Entfernen",
     removing: "Wird entfernt…",
     removeConfirm: (provider: string) =>
       `Die gespeicherten Einstellungen für ${provider} entfernen? Ein gespeicherter Schlüssel wird mit entfernt.`,
-    removeWithdrawn:
-      "Die Frage zum Entfernen wurde geschlossen, weil sich die gespeicherten Einstellungen, nach denen sie fragte, seither geändert haben. Dadurch wurde nichts entfernt. Um die Einstellungen in ihrem jetzigen Stand zu entfernen, wählen Sie erneut „Entfernen“.",
     removedNotice: "Von diesem Server entfernt.",
     configRemoveFailed: "Die gespeicherten Einstellungen konnten nicht entfernt werden.",
     alreadyRemoved: "Diese Einstellungen waren auf diesem Server bereits entfernt.",

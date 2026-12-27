@@ -10,7 +10,7 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { AISettingsPage } from "./AISettingsPage";
 
 vi.mock("@/config/api", async (original) => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
-vi.mock("@/features/auth/store", () => ({ useAuthStore: () => null, useHasPermission: () => true }));
+vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
 vi.mock("@/features/settings/flagStore", () => ({ useFeatureFlagStore: () => true }));
 vi.mock("./AIActivityEntry", () => ({ AIActivityEntry: () => null }));
 
@@ -18,7 +18,7 @@ const SAVED_AT = "2026-12-22T15:04:05Z";
 const apple = { provider: "apple_fm", baseUrl: "http://127.0.0.1:1976/v1", model: "system", key: "none" };
 const ollama = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", model: "first", key: "optional" };
 const kept = { hostReach: "custom", hasKey: false, reasoningEffort: null, updatedAt: SAVED_AT, updatedBy: "sam@example.com" };
-const met = { native: true, met: true, measurementError: null, cardChanged: false,
+const met = { saved: true, native: true, met: true, measurementError: null,
   checks: ["macos", "chip", "window"].map(name => ({ name, state: "pass", code: `${name}_ok`, value: null, source: "this_mac", measuredAt: SAVED_AT })) };
 const refusal = { kind: "http_status", status: 500, message: "HTTP 500: The service could not complete the request." };
 type Answer = (opts?: { method?: string }) => unknown;
@@ -32,19 +32,11 @@ async function open(saved: (typeof apple)[], answers: Record<string, Answer> = {
     "/system/ai/host": { runtime: "mac_app", hostOs: "macos", appleSilicon: true, evidence: {} },
     "/system/ai/providers": { entries: [apple, ollama].map(e => ({ ...e, models: [e.model], usesHostReach: false })), reasoningEfforts: ["low"] },
     "/system/ai/configs": { configs: saved.map(card) },
-    "/system/ai/configs/apple_fm": card(apple),
+    "/system/ai/configs/apple_fm": card(apple), "/system/ai/apple/requirements": met,
     "/inventory-summaries/settings": { enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" },
     "/explain/settings": { enabled: false, provider: null, sources: [], disclosure: { inventory: [], change_log: [], definitions: [] } }
   };
-  // An answer about the Apple card's requirements carries the saved card it is of, or none: the
-  // card this server holds, which a Save puts there and a Remove takes away.
-  let appleHeld = saved.includes(apple);
-  const requirements = () => ({ ...met, saved: appleHeld, card: appleHeld ? card(apple) : null });
-  vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
-    const answer: unknown = await (answers[path] ? answers[path](opts) : path === "/system/ai/apple/requirements" ? requirements() : reads[path]);
-    if (path === "/system/ai/configs/apple_fm" && opts?.method) appleHeld = opts.method === "PUT";
-    return answer;
-  });
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) => answers[path] ? answers[path](opts) : reads[path]);
   render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
   await screen.findByDisplayValue((saved[0] ?? apple).baseUrl);
 }
@@ -205,12 +197,8 @@ it("a Send's result goes with the card it was sent from, landed or still out", a
   const reply = { wire: "openai_chat", destination: "d", model: "m", content: "Hi", reasoning: null, finishReason: "stop", completionTokens: 1, latencyMs: 5, error: null, outcome: "answered" };
   let land!: () => void;
   const answers: Record<string, Answer> = { "/system/ai/test": () => reply };
-  // Both cards are saved: Send on the Apple card goes to the card as saved, and the requirements
-  // this fixture answers with are a saved card's.
-  await open([apple, ollama], answers);
+  await open([ollama], answers);
   const pick = (name: RegExp) => { fireEvent.click(screen.getByRole("radio", { name })); };
-  pick(/^OpenAI-compatible/);
-  await screen.findByDisplayValue(ollama.baseUrl);
   fireEvent.click(button(en.ai.send));
   await announced("status", en.ai.resultBelow(en.ai.outcome.answered));
   pick(/^Apple Foundation Models/);

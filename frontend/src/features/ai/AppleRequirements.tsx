@@ -12,13 +12,12 @@ import { BUSY } from "./pressResult";
 // met; this block is where an administrator reads which one, and what to do about it.
 
 /** The read, or the sentence for why there is none: one value, so a verdict that was true before
- *  a failed check can never sit beside the failure. `checked` says that what is shown answers
- *  the last press of Check requirements: the verdict is then said beside the button (#1326), and
- *  a press that failed can be made again. `n` is its number among the answers the page has had,
- *  by which the block tells what came while it was on the page from what it was put there with. */
+ *  a failed check can never sit beside the failure. `checked` says that what is shown is the
+ *  answer to the last press of Check requirements, for the card as it is still saved: the
+ *  verdict is then said beside the button (#1326), and a press that failed can be made again. */
 export type AppleReading =
-  | { requirements: AppleRequirements; checked?: boolean; n?: number }
-  | { failure: string; checked?: boolean; n?: number }
+  | { requirements: AppleRequirements; checked?: boolean }
+  | { failure: string; checked?: boolean }
   | null;
 
 const TONE: Record<AppleCheck["state"], string> = {
@@ -38,7 +37,6 @@ export function AppleRequirementsBlock({
 }: {
   reading: AppleReading;
   checking: boolean;
-  /** Whether a check may be asked for: the switches allow one and this page holds a saved Apple card. */
   canCheck: boolean;
   onCheck: () => void;
   locale: Locale;
@@ -48,23 +46,19 @@ export function AppleRequirementsBlock({
   const copy = appleRequirementsCopy(locale);
   const requirements = reading && "requirements" in reading ? reading.requirements : null;
   const failure = reading && "failure" in reading ? reading.failure : null;
-  // A check that failed can be chosen again, while the page holds a saved card to check
-  // (`canCheck`). A read that failed with no press before it says nothing about the card.
-  const retry = failure !== null && reading?.checked === true;
+  // A check that failed can be chosen again, and the button under the keyboard stays a button:
+  // the card was saved when it was pressed, and is still that card. That holds while the retry is
+  // out as well, when `checked` is gone until its answer comes. A read that failed with no press
+  // before it says nothing about the card.
+  const retry = failure !== null && (checking || reading?.checked === true);
   const available = canCheck && (requirements?.saved === true || retry);
   // Said only where it is the reason: a read that failed has its own line above the button.
   const unavailable = !canCheck || requirements?.saved === false;
-  // What the block is put on the page with is not news. An alert that is already there when its
-  // block appears is read out as if it had just happened, and words put into a status region
-  // with the region itself are not reliably read out at all. So a failure and a press's verdict
-  // are said only when they came while this block was showing: on a card left and shown again
-  // the block starts with neither, and with the three lines if it has them, until the read that
-  // showing it starts has landed.
-  const [old] = useState(reading?.n);
-  const news = reading?.n !== old;
-  // A check that counts for nothing because of the card has its own words, and is no verdict.
-  const moved = requirements?.cardChanged === true;
-  const verdict = news && requirements && reading?.checked && !requirements.measurementError && !moved
+  // What a press came to is said by the block that showed it being measured. A block shown again
+  // later starts with nothing to say: a status region made with its words in it is not announced.
+  const [watched, setWatched] = useState(checking);
+  if (checking && !watched) setWatched(true);
+  const verdict = watched && requirements && reading?.checked && !requirements.measurementError
     ? (requirements.met ? copy.checkMet : copy.checkUnmet)
     : null;
   return (
@@ -83,27 +77,20 @@ export function AppleRequirementsBlock({
           ))}
         </ul>
       )}
-      {/* No alert is on the page while a check is out. An alert is announced as it appears,
+      {/* Neither alert is on the page while a check is out. An alert is announced as it appears,
           so a second failure with the same words is said again only if the first one has gone. */}
-      {!checking && news && requirements && moved && (
-        <p role="alert" className="text-sm text-destructive">
-          {requirements.saved ? copy.cardChanged : copy.cardRemoved}
-        </p>
-      )}
-      {!checking && news && requirements?.measurementError && !moved && (
+      {!checking && requirements?.measurementError && (
         <p role="alert" className="text-sm text-destructive">
           {copy.measurementError(requirements.measurementError)}
         </p>
       )}
-      {!checking && news && failure && (
+      {!checking && failure && (
         <p role="alert" className="text-sm text-destructive">
           {failure}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        {/* While a check is out the button stays a button under the keyboard, whatever else
-            changes: it is marked as waiting, and a press does nothing. */}
-        <Button variant="outline" className={BUSY} disabled={!available && !checking} aria-disabled={checking || undefined}
+        <Button variant="outline" className={BUSY} disabled={!available} aria-disabled={checking || undefined}
           onClick={() => { if (available && !checking) onCheck(); }}>
           {copy.check}
         </Button>

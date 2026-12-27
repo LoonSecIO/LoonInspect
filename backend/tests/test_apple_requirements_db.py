@@ -318,8 +318,6 @@ async def test_the_audit_record_says_what_the_answer_says(client, db, fm, monkey
     fm.during = {len(fm.requests) + 2: save_elsewhere}
     body = (await client.post(CHECK)).json()
     assert body["measurementError"] == APPLE_CARD_MOVED and not body["met"]
-    # The answer says the check counted for nothing because of the card, and carries the card it is of.
-    assert body["cardChanged"] is True and body["card"]["baseUrl"] == moved
     assert checked()[-1] == ("not_kept", *where) and len(checked()) == 4
     # The answer is about the card as it is saved now, as the next read is, and nothing is on it.
     assert _codes(body) == _codes((await client.get(REQUIREMENTS)).json())
@@ -421,83 +419,6 @@ async def test_check_requirements_needs_the_flag_the_consent_a_saved_card_and_wr
     await _reset(db)
     assert (await client.post(CHECK)).status_code == 409 and (await client.get(REQUIREMENTS)).status_code == 409
     assert fm.requests == [] and await _ai_rows(db) == []
-
-
-# --- the card an answer is of, and the card a check is for ----------------------------------------
-
-CARD_PATH = "/api/system/ai/configs/apple_fm"
-SAME_CARD = {"baseUrl": BASE, "model": "system"}
-
-
-async def _listed(client) -> dict | None:
-    """The Apple card as the saved cards list it."""
-    configs = (await client.get("/api/system/ai/configs")).json()["configs"]
-    return next((config for config in configs if config["provider"] == "apple_fm"), None)
-
-
-def _named(card: dict) -> dict:
-    """What a page sends to say which saved card it holds."""
-    return {key: card[key] for key in ("baseUrl", "model", "hostReach", "updatedAt")}
-
-
-async def test_every_answer_carries_the_saved_card_it_is_of(client, fm):
-    """A page shows the checks beside the saved card it holds. Both come from one read of the row,
-    so a page that takes the answer's card as its own never shows one card's checks beside another."""
-    listed = await _listed(client)
-    read = (await client.get(REQUIREMENTS)).json()
-    assert read["saved"] is True and read["card"] == listed and read["cardChanged"] is False
-    checked = (await client.post(CHECK)).json()
-    # A measurement is not a Save: it is the same card, saved when it was.
-    assert checked["met"] and checked["cardChanged"] is False
-    assert checked["card"] == await _listed(client) and checked["card"]["updatedAt"] == listed["updatedAt"]
-    # Saved again at the same address: only the time of the Save moves, and that is another card to a page.
-    assert (await client.put(CARD_PATH, json=SAME_CARD)).status_code == 200
-    again = (await client.get(REQUIREMENTS)).json()
-    assert again["card"] == await _listed(client) and again["card"]["updatedAt"] != listed["updatedAt"]
-    assert (await client.delete(CARD_PATH)).status_code == 204
-    gone = (await client.get(REQUIREMENTS)).json()
-    assert gone["saved"] is False and gone["card"] is None and gone["cardChanged"] is False
-
-
-async def test_a_check_measures_only_the_card_it_names(client, db, fm, audit_records):
-    """A page asks about the card it holds. When another administrator has saved the card again or
-    removed it since, fm serve is sent nothing, and the answer is the card as it is saved now."""
-    from app.api.ai import APPLE_CARD_NOT_THE_ONE
-
-    held = _named(await _listed(client))
-    assert (await client.put(CARD_PATH, json=SAME_CARD)).status_code == 200
-    now = await _listed(client)
-    stale = (await client.post(CHECK, json={"card": held})).json()
-    assert stale["cardChanged"] is True and stale["measurementError"] == APPLE_CARD_NOT_THE_ONE
-    assert stale["card"] == now and not stale["met"] and _codes(stale)[2] == "window_not_measured"
-    assert fm.requests == [] and await _ai_rows(db) == []
-    assert not [record for record in audit_records if record["action"] == AuditAction.AI_APPLE_REQUIREMENTS_CHECKED]
-    # The card that answer brought is the one to name next, and that one is measured.
-    current = (await client.post(CHECK, json={"card": _named(stale["card"])})).json()
-    assert current["met"] and current["cardChanged"] is False and len(fm.requests) == 3
-    # Removed: no card is the one named. With no card named, the refusal is what it always was.
-    assert (await client.delete(CARD_PATH)).status_code == 204
-    removed = (await client.post(CHECK, json={"card": _named(now)})).json()
-    assert removed["cardChanged"] is True and removed["saved"] is False and removed["card"] is None
-    assert (await client.post(CHECK)).status_code == 409 and len(fm.requests) == 3
-    assert (await client.post(CHECK, json={"card": held, "also": 1})).status_code == 422
-
-
-async def test_a_check_for_a_card_with_no_measurement_leaves_a_measured_card_alone(client, fm):
-    """What a Save sends with the measurement it starts by itself: the card it wrote, to be
-    measured only while it has no measurement that counts. Measured meanwhile, it is not measured twice."""
-    card = _named(await _listed(client))
-    first = (await client.post(CHECK, json={"card": card, "onlyUnmeasured": True})).json()
-    assert first["met"] and len(fm.requests) == 3
-    second = (await client.post(CHECK, json={"card": card, "onlyUnmeasured": True})).json()
-    assert second["met"] and second["cardChanged"] is False and second["measurementError"] is None
-    assert len(fm.requests) == 3
-    # A window found too small is a verdict as well, not a card still to be measured.
-    fm.window = 4096
-    assert _codes((await client.post(CHECK, json={"card": card})).json())[2] == "window_too_small"
-    sent = len(fm.requests)
-    assert _codes((await client.post(CHECK, json={"card": card, "onlyUnmeasured": True})).json())[2] == "window_too_small"
-    assert len(fm.requests) == sent
 
 
 # --- the refusal, in each place an Apple call passes ----------------------------------------------

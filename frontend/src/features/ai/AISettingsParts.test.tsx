@@ -10,7 +10,7 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { AISettingsPage } from "./AISettingsPage";
 
 vi.mock("@/config/api", async (original) => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
-vi.mock("@/features/auth/store", () => ({ useAuthStore: () => null, useHasPermission: () => true }));
+vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
 vi.mock("@/features/settings/flagStore", () => ({ useFeatureFlagStore: () => true }));
 vi.mock("./AIActivityEntry", () => ({ AIActivityEntry: () => null }));
 

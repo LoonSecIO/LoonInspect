@@ -1,5 +1,4 @@
 import { apiRequest } from "@/config/api";
-import { isSavedConfigList } from "@/features/ai/savedState";
 
 export type Provider = "apple_fm" | "openai_compatible" | "anthropic";
 export type HostReach = "docker_desktop" | "orbstack" | "colima" | "podman" | "remote_mac" | "custom";
@@ -192,19 +191,11 @@ export interface AppleCheck {
 
 export interface AppleRequirements {
   saved: boolean;
-  /** The saved Apple card these checks are of, as the saved cards list it, or null when none is
-   *  saved. The server reads the card and judges it in one step, so the page takes this as its
-   *  saved Apple card: what it shows of the requirements is then of the card it holds. */
-  card: SavedConfig | null;
   met: boolean;
   native: boolean;
   checks: AppleCheck[];
   /** Why the measurement a check just tried could not finish, in the server's words. */
   measurementError: string | null;
-  /** From a check only: it counts for nothing, because the saved card was not the one the check
-   *  named, or was saved with other settings while its window was measured. The checks are of
-   *  the card as it is saved now. */
-  cardChanged: boolean;
 }
 
 /** A 200 whose body is not the three checks is an answer that could not be read, never a pass:
@@ -216,9 +207,6 @@ export function isAppleRequirements(value: unknown): value is AppleRequirements 
   const among = (list: readonly string[], item: unknown) => typeof item === "string" && list.includes(item);
   if (!record(value) || typeof value.saved !== "boolean" || typeof value.met !== "boolean") return false;
   if (typeof value.native !== "boolean" || !textOrNull(value.measurementError) || !Array.isArray(value.checks)) return false;
-  // The card the checks are of: the saved Apple card, exactly when the answer says one is saved.
-  if (typeof value.cardChanged !== "boolean" || value.saved !== (value.card !== null)) return false;
-  if (value.card !== null && !(record(value.card) && value.card.provider === "apple_fm" && isSavedConfigList([value.card]))) return false;
   const checks: unknown[] = value.checks;
   return (
     checks.length === APPLE_CHECK_NAMES.length &&
@@ -240,21 +228,12 @@ export function getAppleRequirements(signal?: AbortSignal): Promise<unknown> {
   return apiRequest<unknown>("/system/ai/apple/requirements", { signal });
 }
 
-/** Which saved Apple card a check is for: the card as the page holds it. */
-export interface AppleCheckRequest {
-  card: Pick<SavedConfig, "baseUrl" | "model" | "hostReach" | "updatedAt">;
-  /** Measure only while that card has no measurement that counts: what a Save asks for. */
-  onlyUnmeasured: boolean;
-}
-
 /** Check requirements: the backend reads the version and chip again and, when both pass, measures
  *  the window through fm serve with made-up words and keeps the verdict on the saved card. Three
- *  requests, five when fm serve refuses the largest, so it can take a minute. Only the card the
- *  page names is measured: when the server holds another, or none, it sends fm serve nothing and
- *  says so (`cardChanged`). The answer is the card as it is saved when the check ends, which is
- *  what the next read returns. */
-export function checkAppleRequirements(body: AppleCheckRequest): Promise<unknown> {
-  return apiRequest<unknown>("/system/ai/apple/requirements/check", { method: "POST", json: body });
+ *  requests, five when fm serve refuses the largest, so it can take a minute. The answer is the
+ *  card as it is saved when the check ends, which is what the next read returns. */
+export function checkAppleRequirements(): Promise<unknown> {
+  return apiRequest<unknown>("/system/ai/apple/requirements/check", { method: "POST" });
 }
 
 export interface OllamaPolicy {

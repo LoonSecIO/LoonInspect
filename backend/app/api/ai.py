@@ -90,8 +90,6 @@ from app.schemas.ai import (
     AIModelsOut,
     AITestIn,
     AITestOut,
-    AppleCardRef,
-    AppleCheckIn,
     AppleCheckOut,
     AppleRequirementsOut,
     HostDetectionOut,
@@ -151,12 +149,8 @@ APPLE_FM_SYSTEM_ONLY = (
 APPLE_CARD_NOT_SAVED = (
     f"The {CARD_LABELS[Provider.apple_fm]} card is not saved in Settings › AI. Save it, then choose Check requirements."
 )
-# Both go with `card_changed`. The Settings page words that case itself; this sentence is for any
-# other reader of the answer.
+# Shown after "LoonInspect could not measure the context window:" on the card.
 APPLE_CARD_MOVED = "The card was saved with other settings while the measurement ran, so its result was not kept."
-APPLE_CARD_NOT_THE_ONE = (
-    "The card was saved again or removed after the page that asked for this check read it, so nothing was measured."
-)
 
 
 def _bounded_key(api_key: str | None) -> None:
@@ -655,12 +649,9 @@ async def delete_provider_config(provider: Provider, db: AsyncSession = Depends(
 # --- Apple's three requirements (#1185) ---------------------------------------------------
 
 
-def _requirements_out(
-    stored: SavedConfig | None, requirements, measurement_error: str | None = None, card_changed: bool = False
-) -> AppleRequirementsOut:
+def _requirements_out(saved: bool, requirements, measurement_error: str | None = None) -> AppleRequirementsOut:
     return AppleRequirementsOut(
-        saved=stored is not None,
-        card=config_out(stored) if stored is not None else None,
+        saved=saved,
         met=requirements.met,
         native=requirements.native,
         checks=[
@@ -675,7 +666,6 @@ def _requirements_out(
             for check in requirements.checks
         ],
         measurement_error=measurement_error,
-        card_changed=card_changed,
     )
 
 
@@ -691,12 +681,9 @@ async def read_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleRe
     return await _apple_reading(db)
 
 
-async def _apple_reading(
-    db: AsyncSession, measurement_error: str | None = None, card_changed: bool = False
-) -> AppleRequirementsOut:
-    """The Apple card as it is saved now, judged, and that card itself: one read of the row gives
-    both. Both routes answer with this, so what Check requirements returns is what the next read
-    returns, plus why a measurement did not finish or did not count."""
+async def _apple_reading(db: AsyncSession, measurement_error: str | None = None) -> AppleRequirementsOut:
+    """The Apple card as it is saved now, judged. Both routes answer with this, so what Check
+    requirements returns is what the next read returns, plus why a measurement did not finish."""
     stored = await saved_config(db, Provider.apple_fm)
     if stored is not None:
         card = apple_requirements.card_of(stored.base_url, stored.host_reach, stored.model)
@@ -705,17 +692,7 @@ async def _apple_reading(
         base = defaults.base_url.format(host="127.0.0.1") if is_native_mac_app() else default_base_url(Provider.apple_fm)
         card = apple_requirements.card_of(base, None, defaults.model)
     requirements = await apple_requirements.judge(card, stored.verified_window if stored else None)
-    return _requirements_out(stored, requirements, measurement_error, card_changed)
-
-
-def _is_card(config, named: AppleCardRef) -> bool:
-    """Whether the saved row is the card a check named: the same endpoint, saved at the same time."""
-    return config is not None and (config.base_url, config.model, config.host_reach, config.updated_at) == (
-        named.base_url,
-        named.model,
-        named.host_reach.value if named.host_reach else None,
-        named.updated_at,
-    )
+    return _requirements_out(stored is not None, requirements, measurement_error)
 
 
 @router.post(
@@ -723,24 +700,14 @@ def _is_card(config, named: AppleCardRef) -> bool:
     response_model=AppleRequirementsOut,
     dependencies=[Depends(require(Permission.SYSTEM_WRITE))],
 )
-async def check_apple_requirements(
-    payload: AppleCheckIn | None = None, db: AsyncSession = Depends(get_db)
-) -> AppleRequirementsOut:
+async def check_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleRequirementsOut:
     """Check requirements: read the version and chip again, measure the window through `fm serve`
     with made-up words, and keep the result on the saved card. The order is the test box's: the
     URL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is
     measured only for a Mac whose version and chip both pass: one already known to fail, or one
-    whose version or chip is unknown, is sent nothing, and the answer says which line to fix.
-
-    A check may name the saved card it is for (``AppleCheckIn``). Then only that card is measured:
-    when another administrator has saved the card again or removed it since the asking page read
-    it, `fm serve` is sent nothing, and the answer is the card as it is saved now with
-    ``card_changed`` set. With ``only_unmeasured`` a card whose measurement already counts is not
-    measured again."""
+    whose version or chip is unknown, is sent nothing, and the answer says which line to fix."""
     await _flag_or_409(db, AI_APPLE_REQUIREMENTS_FEATURE)
     config = await get_config(db, Provider.apple_fm)
-    if payload is not None and payload.card is not None and not _is_card(config, payload.card):
-        return await _apple_reading(db, APPLE_CARD_NOT_THE_ONE, card_changed=True)
     if config is None:
         raise HTTPException(status_code=409, detail=APPLE_CARD_NOT_SAVED)
     _model_accepted(Provider.apple_fm, config.model)
@@ -752,11 +719,8 @@ async def check_apple_requirements(
     )
     card = apple_requirements.card_of(base_url, config.host_reach, config.model)
     _, macos, chip = await apple_requirements.host_facts(card)
-    measurement_error, card_changed = None, False
-    # What the card holds already, for a check that is to measure only a card with no measurement.
-    counted = apple_requirements.stored_window(config.verified_window, apple_requirements.binding(card, macos, chip))
-    wanted = not (payload is not None and payload.only_unmeasured and counted.code != "window_not_measured")
-    if wanted and apple_requirements.may_measure(macos, chip):
+    measurement_error = None
+    if apple_requirements.may_measure(macos, chip):
         try:
             measurement = await apple_requirements.measure(
                 db,
@@ -777,7 +741,7 @@ async def check_apple_requirements(
         ):
             # A Save moved the card while its window was being measured. Nothing was kept, and the
             # answer and the audit record both say so, where the verdict would be read as stored.
-            outcome, measurement_error, card_changed = "not_kept", APPLE_CARD_MOVED, True
+            outcome, measurement_error = "not_kept", APPLE_CARD_MOVED
         audit(
             AuditAction.AI_APPLE_REQUIREMENTS_CHECKED,
             target_type="ai_endpoint",
@@ -785,7 +749,7 @@ async def check_apple_requirements(
             provider=Provider.apple_fm.value,
             outcome=outcome,
         )
-    return await _apple_reading(db, measurement_error, card_changed)
+    return await _apple_reading(db, measurement_error)
 
 
 @router.get("/usage", dependencies=[Depends(require(Permission.SYSTEM_READ))])

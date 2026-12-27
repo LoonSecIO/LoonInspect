@@ -72,31 +72,15 @@ the page also runs once after a Save that leaves the card without a measurement,
 those three held as Save was pressed and still hold, and the version and the chip are met.
 One measurement is out at a time, and the page neither saves nor removes the card while one runs:
 its Save and Remove wait for the measurement to end, and Check requirements waits for a Save,
-so a result is always about the card as it stands on that page. Another page or another
-administrator can still save or remove the card meanwhile, so the routes say which card they
-mean. Both answer with the saved card the checks are of (`card`, the same shape the saved
-cards list, or null when none is saved), read in the same step as the checks are judged. The
-page takes that card as its saved Apple card, so it never shows one card's checks beside
-another. A check may name the card it is for (`card`: the base URL, model, host reach and saved
-time, which moves with every Save). The server then measures that card and no other: when it
-holds another card or none, it sends `fm serve` nothing and answers with the card as it is
-saved now and `cardChanged` set. The page says so, and measures nothing more until an
-administrator chooses Check requirements again. A check with `onlyUnmeasured` leaves a card
-alone whose measurement already counts; the page sends that with the measurement a Save
-starts, which is for the card that Save wrote. Send needs the page's fields to name the card
-as saved. A page that was left, or whose session was replaced, sends nothing more for work it
-had begun. Two requests sent at the same moment are not serialised: both can measure.
-The gate is
+so a result is always about the card as it stands. The gate is
 asked once, under the feature name `apple_requirements_check`; the share-log row declares
 nothing of the fleet (`fields: []`) and names the model, and the requests, three or up to
 five, are metered in AI Activity. Each check that dials writes one audit record,
 `ai.apple-requirements.checked`, whose outcome is `at_least`, `smaller`, `unmeasurable`, or
 `not_kept` when a Save moved the card while its window was being measured; the answer then
-says the same, sets `cardChanged`, and nothing is stored. A check for a Mac that may not be
-measured dials nothing, so it asks no consent and writes no row and no audit record: it reads
-the version and chip again and answers with the lines to fix. The same holds for a check that
-names a card this server no longer holds, and for one with `onlyUnmeasured` on a card already
-measured. Both routes answer with the card as it is
+says the same and nothing is stored. A check for a Mac that may not be measured dials
+nothing, so it asks no consent and writes no row and no audit record: it reads the version
+and chip again and answers with the lines to fix. Both routes answer with the card as it is
 saved at that moment. `GET /api/system/ai/apple/requirements` reads the three checks and
 sends nothing.
 LoonInspect never measures by itself, so after the upgrade to 1.8.0, and after a macOS minor
