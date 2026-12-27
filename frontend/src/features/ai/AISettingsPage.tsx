@@ -200,8 +200,10 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
   }, [shown, stamp]);
 
   const met = reading !== null && "requirements" in reading && reading.requirements.met;
-  // Of a saved card only: with none saved there is nothing a verdict could be about.
-  const checked = stamp !== "" && answeredFor === stamp;
+  // Of a saved card only: with none saved, on this page or as the server answers, there is
+  // nothing a verdict could be about.
+  const unsaved = reading !== null && "requirements" in reading && !reading.requirements.saved;
+  const checked = stamp !== "" && answeredFor === stamp && !unsaved;
   return { reading: reading && { ...reading, checked }, met, checking, check, settle };
 }
 

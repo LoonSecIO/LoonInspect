@@ -1004,6 +1004,33 @@ describe("the Apple card in Settings", () => {
     }
   });
 
+  it("says no verdict when the read that follows such a check finds that the card is no longer saved", async () => {
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    const said: string[] = [];
+    new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
+    fireEvent.click(button("Check requirements"));
+
+    // This page comes to hold the card at another address. Before the read that follows the
+    // check is answered, the card is removed elsewhere: this page still holds it, and the server
+    // says there is none. A verdict "for the saved card" would be about nothing.
+    await savedElsewhere({ baseUrl: "http://localhost:1976/v1" });
+    state.requirements = reading([macos, chip, waits], { saved: false });
+    const reads = calls(REQUIREMENTS).length;
+    await checks.answer(0, met);
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(status.textContent).toBe(""));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(said.filter((line) => line !== "Measuring the context window…" && line !== "")).toEqual([]);
+    expect(within(card).queryByRole("alert")).toBeNull();
+    for (const line of [appleRequirementsEnglish.nearMet, appleRequirementsEnglish.nearNotMeasured, appleRequirementsEnglish.nearMeasuring]) {
+      expect(screen.queryByText(line)).toBeNull();
+    }
+  });
+
   it("keeps a check's failure for a card that was saved again elsewhere at the same address while it ran", async () => {
     const reason = "Connection refused. Check that the endpoint is running and its port is reachable.";
     page(met);
