@@ -569,6 +569,36 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(2);
   });
 
+  it.each([
+    ["en", appleRequirementsEnglish, "Remove", /^Remove the saved /],
+    ["de", appleRequirementsGerman, "Entfernen", /entfernen\?/]
+  ] as const)("holds the Remove that asks first as well, when the measurement started before it was pressed: %s", async (locale, copy, remove, question) => {
+    localStorage.setItem("locale", locale);
+    page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(copy.lines.window_not_measured(unmeasured, null));
+    fireEvent.click(button(copy.check));
+    expect(screen.getByText(copy.nearMeasuring)).toBeTruthy();
+
+    // Still a button under the keyboard, marked as waiting, and a press asks nothing yet.
+    const asks = button(remove);
+    asks.focus();
+    expect(asks.disabled).toBe(false);
+    expect(asks.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(asks);
+    expect(screen.queryByText(question)).toBeNull();
+    expect(button(remove)).toBe(asks);
+    expect(document.activeElement).toBe(asks);
+    expect(calls(APPLE_CARD)).toHaveLength(0);
+
+    // The measurement ends, and Remove asks its question as it always did.
+    await checks.answer(0, met);
+    expect(asks.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(asks);
+    expect(screen.getByText(question)).toBeTruthy();
+    expect(calls(APPLE_CARD)).toHaveLength(0);
+  });
+
   it("holds Save and Check requirements from a Save until the measurement it starts has ended", async () => {
     page(reading([macos, chip, unmeasured]));
     const checks = heldChecks();

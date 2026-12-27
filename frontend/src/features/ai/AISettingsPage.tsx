@@ -1125,8 +1125,13 @@ export function AISettingsPage() {
               <Button
                 ref={besideSave}
                 variant="outline"
+                className={BUSY}
                 disabled={!canRemove}
+                aria-disabled={appleMeasuring || undefined}
                 onClick={() => {
+                  // It waits for a measurement too, and asks nothing meanwhile: what the page
+                  // says of Remove is true of the first press as of the one after the question.
+                  if (appleMeasuring) return;
                   removeAsked.current = true;
                   askRemove(true);
                 }}
