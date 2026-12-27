@@ -2903,6 +2903,8 @@ export const de: Translations = {
     description:
       "Verbinden Sie die Modelldienste, auf die LoonInspects KI-Funktionen zugreifen, und richten Sie Inventar-Zusammenfassungen und „Erklären“ ein. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
     onThisPage: "Auf dieser Seite",
+    sections: "Abschnitte dieser Seite",
+    sectionNoAccess: (section: string) => `Sie haben keinen Zugriff auf ${section}.`,
     parts: {
       "inventory-summaries":
         "Gerätezusammenfassungen: ein kurzer Text dazu, was sich auf einem Mac geändert hat. Er steht im Geräteverlauf und geht an Ihr SIEM. Hier schalten Sie sie ein und wählen den Dienst.",

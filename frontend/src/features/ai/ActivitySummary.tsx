@@ -7,7 +7,9 @@ function Measured({ value, reports, attempts, timing = false }: { value: number 
   const { count, coverage, duration } = formats(t.aiActivity, locale);
   return <><span>{timing ? duration(value) : count(value)}</span><span className="block text-xs text-muted-foreground">{coverage(reports, attempts)}</span></>;
 }
-export function ActivitySummary({ report: r, select }: { report: ActivityReport; select: (key: string, value: string) => void }) {
+/** `setupOff`: the provider setup is not on the page this is drawn on (AI features are off there), so an
+ *  empty history names the switch and not a setup link the reader cannot find (#1396). */
+export function ActivitySummary({ report: r, select, setupOff = false }: { report: ActivityReport; select: (key: string, value: string) => void; setupOff?: boolean }) {
   const { t, locale } = useLocale();
   const c = t.aiActivity, s = c.summary;
   const { count, coverage, duration, share, stamp } = formats(c, locale);
@@ -33,7 +35,7 @@ export function ActivitySummary({ report: r, select }: { report: ActivityReport;
         <dt className="text-sm text-muted-foreground">{card.label}</dt><dd className="mt-2 text-2xl font-semibold tabular-nums">{card.timing ? duration(card.value) : count(card.value)}</dd>
         {card.reports !== undefined && <p className="mt-1 text-xs text-muted-foreground">{coverage(card.reports, m.attempts)}</p>}</div>)}</dl>
       <p className="text-xs text-muted-foreground">{s.dispatchNote}</p>
-      {r.state === "no_calls" && <p role="status" className="rounded-lg border p-4">{s.noCalls} {r.configuredServices.length ? s.noCallsConfigured : s.noCallsUnconfigured}</p>}
+      {r.state === "no_calls" && <p role="status" className="rounded-lg border p-4">{s.noCalls} {r.configuredServices.length ? s.noCallsConfigured : setupOff ? s.noCallsSetupOff : s.noCallsUnconfigured}</p>}
       {r.state === "no_matches" && <p role="status" className="rounded-lg border p-4">{s.noMatches}</p>}
       {(r.state === "ready" || (r.state === "unavailable" && m.attempts > 0)) && <>
         <section className="space-y-3"><Heading level={3} className="font-semibold">{s.servicesTitle}</Heading>

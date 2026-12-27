@@ -30,6 +30,7 @@ import { useHashSection } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
 import { INTELLIGENCE_ACCESS_SECTION, IntelligenceAccessPage } from "@/features/system/IntelligenceAccessPage";
 import { INTELLIGENCE_ACCESS, sharingPointer, useIntelligenceStore } from "@/features/system/intelligenceStore";
+import { receiptShown } from "@/features/system/receiptState";
 
 /** The one section of this page an address can name. */
 const SECTIONS = [INTELLIGENCE_ACCESS_SECTION] as const;
@@ -40,14 +41,18 @@ export function DataSharingPage() {
   const { t, locale } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const pointer = useIntelligenceStore((state) => sharingPointer(state.enabled, state.receipts));
-  // Intelligence Access is this page's last section (#1396), drawn while it has something for this
-  // reader: the paid preview, contribution receipts, or a case to withdraw. That is the verdict its
-  // own Settings entry was listed by (`intelligenceStore`). An address that names the section draws it
-  // whatever the verdict, as the section's own address always opened its page, listed or not: that is
-  // where an administrator still reads a case that expired or closed long ago. So nobody sees more or
-  // less of it than before.
+  // Intelligence Access is this page's last section (#1396). Three things draw it:
+  // - it has something for this reader: the paid preview, contribution receipts, or a case to withdraw.
+  //   That is the verdict its own Settings entry was listed by (`intelligenceStore`);
+  // - the address names it. Its own address always opened its page, listed or not, and that is where an
+  //   administrator still reads a case that expired or closed long ago;
+  // - the sharing status holds a receipt or a withdrawal that still waits (`receiptShown`), with the
+  //   receipt switches off. That withdrawal holds uploads, and the sentence that says so sends the
+  //   operator to this section's Community contribution, so the section has to be there to be found.
+  // It is drawn whatever became of this page's own read of the sharing status, as its page was: a
+  // sharing read that fails does not take paid access, the receipt or the case list with it.
   const intelligenceListed = useIntelligenceStore((state) => state.answering.has(INTELLIGENCE_ACCESS));
-  const intelligenceDrawn = useLocation().hash === `#${INTELLIGENCE_ACCESS_SECTION}` || intelligenceListed;
+  const intelligenceNamed = useLocation().hash === `#${INTELLIGENCE_ACCESS_SECTION}`;
 
   const [settings, setSettings] = useState<DataSharingSettings | null>(null);
   const [globsDraft, setGlobsDraft] = useState("");
@@ -218,11 +223,27 @@ export function DataSharingPage() {
     }
   }
 
+  const intelligenceDrawn = intelligenceNamed || intelligenceListed || receiptShown(settings?.participation);
   // The section sits under everything the settings draw, so it is looked for again once they have.
   useHashSection(SECTIONS, `${intelligenceDrawn}:${settings !== null}`);
+  const intelligence = intelligenceDrawn && (
+    <HeadingsDown>
+      <IntelligenceAccessPage sharing={settings} />
+    </HeadingsDown>
+  );
 
   if (!settings) {
-    return <p className="text-sm text-muted-foreground">{error ?? t.auth.loading}</p>;
+    // The sharing status has not come, or will not. The page's heading and that one line stand for
+    // everything it would have drawn, and the section that needs none of it is under them.
+    return (
+      <div className="max-w-3xl space-y-8">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{t.nav.dataSharing}</h1>
+          <p role={error ? "alert" : "status"} className="mt-1 text-sm text-muted-foreground">{error ?? t.auth.loading}</p>
+        </div>
+        {intelligence}
+      </div>
+    );
   }
 
   // One reason locks these controls, and it is the permission: changing what this
@@ -557,11 +578,7 @@ export function DataSharingPage() {
         </Button>
       </section>
 
-      {intelligenceDrawn && (
-        <HeadingsDown>
-          <IntelligenceAccessPage />
-        </HeadingsDown>
-      )}
+      {intelligence}
     </div>
   );
 }

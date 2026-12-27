@@ -177,13 +177,14 @@ describe("AI connections as a section of Settings › AI (#1396)", () => {
   it("as a page of its own: the Settings eyebrow, and its title as the page's heading", async () => {
     open();
     await screen.findByRole("button", { name: "Create connection token" });
-    expect(screen.getByRole("heading", { level: 1, name: mcpEnglish.title }).id).toBe("");
+    const title = screen.getByRole("heading", { level: 1, name: mcpEnglish.title });
+    expect([title.id, title.getAttribute("tabindex")]).toEqual(["", null]);
     expect(screen.getByText("Settings")).toBeTruthy();
     expect(new Set(levels().slice(1))).toEqual(new Set(["H2", "H3"]));
   });
 
-  it("as a section: every heading is one level down, the title carries the id an address names, and the eyebrow is left to the page", async () => {
-    render(<MemoryRouter><LocaleProvider><HeadingsDown><McpSettingsPage section="ai-connections" /></HeadingsDown></LocaleProvider></MemoryRouter>);
+  it("as one section among others: every heading is one level down, the title carries the id an address names, and the eyebrow is left to the page", async () => {
+    render(<MemoryRouter><LocaleProvider><HeadingsDown><McpSettingsPage section="ai-connections" embedded /></HeadingsDown></LocaleProvider></MemoryRouter>);
     await screen.findByRole("button", { name: "Create connection token" });
     const title = screen.getByRole("heading", { level: 2, name: mcpEnglish.title });
     expect([title.id, title.getAttribute("tabindex")]).toEqual(["ai-connections", "-1"]);
@@ -191,5 +192,15 @@ describe("AI connections as a section of Settings › AI (#1396)", () => {
     expect(screen.queryByText("Settings")).toBeNull();
     expect(new Set(levels().slice(1))).toEqual(new Set(["H3", "H4"]));
   });
-});
 
+  it("as the only section an account may see: the page it was, and its first heading still takes the keyboard from an address that names it", async () => {
+    render(<MemoryRouter><LocaleProvider><McpSettingsPage section="ai-connections" /></LocaleProvider></MemoryRouter>);
+    await screen.findByRole("button", { name: "Create connection token" });
+    const title = screen.getByRole("heading", { level: 1, name: mcpEnglish.title });
+    expect([title.id, title.getAttribute("tabindex")]).toEqual(["ai-connections", "-1"]);
+    title.focus();
+    expect(document.activeElement).toBe(title);
+    expect(screen.getByText("Settings")).toBeTruthy();
+    expect(new Set(levels().slice(1))).toEqual(new Set(["H2", "H3"]));
+  });
+});

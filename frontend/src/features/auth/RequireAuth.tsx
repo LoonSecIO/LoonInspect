@@ -30,8 +30,10 @@ export function RequireAuth() {
   }
 
   if (status === "unauthenticated") {
-    // Carry the attempted path so login can return them where they were headed.
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    // Carry the attempted address so login can return them where they were headed: the path, what
+    // followed its `?`, and the section its `#` named. A section of a Settings page is opened by that
+    // last part alone (#1396), so without it the return would land at the top of the page.
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
 
   const held = enrolmentRedirect(user, location.pathname);

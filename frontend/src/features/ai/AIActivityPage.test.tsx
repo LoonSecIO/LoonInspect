@@ -217,6 +217,16 @@ describe("historical logical-work measurement coverage", () => {
 
 describe("AI Activity as a section of Settings › AI (#1396)", () => {
   const levels = () => screen.getAllByRole("heading").map(heading => [heading.tagName, heading.textContent]);
+  function Address() {
+    const location = useLocation(), navigate = useNavigate();
+    return <><output aria-label="Address">{location.pathname + location.search + location.hash}</output>
+      <button onClick={() => navigate({ search: location.search, hash: "#ai-activity" })}>Come to the section</button></>;
+  }
+  /** `setup`: the settings' own part on the page, or null where the settings are not drawn. */
+  const section = (at: string, setup: string | null = "ai-endpoint") =>
+    render(<MemoryRouter initialEntries={[at]}><Address /><HeadingsDown><AIActivityPage section="ai-activity" setup={setup ?? undefined} /></HeadingsDown></MemoryRouter>);
+  const address = () => screen.getByRole("status", { name: "Address" }).textContent;
+  const historyReads = () => request.mock.calls.filter(call => String(call[0]).split("?")[0] === "/system/ai/activity").length;
 
   it("as a page of its own: its title is the page's heading and it links to the settings", async () => {
     page();
@@ -226,18 +236,79 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     expect(levels().slice(0, 3)).toEqual([["H1", aiActivityEnglish.title], ["H2", aiActivityEnglish.live.title], ["H2", aiActivityEnglish.history.title]]);
   });
 
-  it("as a section: every heading is one level down, the title carries the id an address names, and the link to the page it is on is gone", async () => {
-    render(<MemoryRouter initialEntries={["/settings/ai"]}><HeadingsDown><AIActivityPage section="ai-activity" /></HeadingsDown></MemoryRouter>);
+  it("as a section: every heading is one level down, and the title carries the id an address names", async () => {
+    section("/settings/ai");
     await screen.findByText(aiActivityEnglish.live.title);
     const title = screen.getByRole("heading", { level: 2, name: aiActivityEnglish.title });
     expect([title.id, title.getAttribute("tabindex")]).toEqual(["ai-activity", "-1"]);
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-    expect(screen.queryByRole("link", { name: aiActivityEnglish.providerSetup })).toBeNull();
     expect(levels().slice(0, 3)).toEqual([["H2", aiActivityEnglish.title], ["H3", aiActivityEnglish.live.title], ["H3", aiActivityEnglish.history.title]]);
     // The report's own parts follow one level further down.
     await waitFor(() => expect(screen.getAllByRole("heading", { level: 4 }).length).toBeGreaterThan(0));
-    // The section reads and filters as the page did: same requests, and the filters live in this page's address.
+    // The section reads as the page did: the same two requests.
     expect(request.mock.calls.map(call => String(call[0]).split("?")[0]).sort()).toEqual(["/system/ai/activity", "/system/ai/activity/live"]);
   });
-});
 
+  it("a filter keeps the section in the address, so a filtered report that is bookmarked opens at the section", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07#ai-activity");
+    await screen.findByText(aiActivityEnglish.live.title);
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(aiActivityEnglish.history.purpose), { target: { value: "changes" } });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    fireEvent.click(screen.getByRole("button", { name: aiActivityEnglish.history.days(7) }));
+    expect(address()).toMatch(/^\/settings\/ai\?start=[\d-]+&end=[\d-]+&purpose=changes#ai-activity$/);
+    // And an address with no section stays without one: a filter never adds it.
+    cleanup();
+    section("/settings/ai?start=2026-12-01&end=2026-12-07");
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(aiActivityEnglish.history.purpose), { target: { value: "changes" } });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes");
+  });
+
+  it("coming to the section reads the history again, and keeps the filters", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes");
+    await waitFor(() => expect(historyReads()).toBe(1));
+    // The settings above it can have changed what the history holds. Following a link to the section asks again.
+    fireEvent.click(screen.getByRole("button", { name: "Come to the section" }));
+    await waitFor(() => expect(historyReads()).toBe(2));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    // The same link once more, with the address unchanged, asks once more.
+    fireEvent.click(screen.getByRole("button", { name: "Come to the section" }));
+    await waitFor(() => expect(historyReads()).toBe(3));
+    expect(String(request.mock.calls.filter(call => String(call[0]).startsWith("/system/ai/activity?")).at(-1)?.[0])).toContain("purpose=changes");
+  });
+
+  it("links to the provider setup on the same page, where the settings are drawn, and keeps the filters", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07#ai-activity");
+    await screen.findByText(aiActivityEnglish.live.title);
+    expect(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }).getAttribute("href")).toBe("/settings/ai?start=2026-12-01&end=2026-12-07#ai-endpoint");
+  });
+
+  it.each([["en", aiActivityEnglish], ["de", aiActivityGerman]] as const)(
+    "where the settings are not drawn, shows no setup link and an empty history names the switch, in %s", async (language, words) => {
+      locale.current = language;
+      const empty = { ...report(), state: "no_calls" as const, configuredServices: [] };
+      request.mockImplementation(async path => path === "/system/ai/activity/live" ? live() : empty);
+      section("/settings/ai", null);
+      expect(await screen.findByText(`${words.summary.noCalls} ${words.summary.noCallsSetupOff}`)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: words.providerSetup })).toBeNull();
+      expect(screen.queryByText(words.summary.noCallsUnconfigured, { exact: false })).toBeNull();
+      // With the settings drawn, the same empty history names the link that is there.
+      cleanup();
+      section("/settings/ai");
+      expect(await screen.findByText(`${words.summary.noCalls} ${words.summary.noCallsUnconfigured}`)).toBeTruthy();
+      expect(screen.getByRole("link", { name: words.providerSetup })).toBeTruthy();
+    });
+
+  it("the AI Activity card keeps the filters where it is followed on the page that holds the section, and opens it afresh from anywhere else", () => {
+    const card = (at: string) => {
+      const view = render(<MemoryRouter initialEntries={[at]}><AIActivityEntry /></MemoryRouter>);
+      const href = screen.getByRole("link", { name: /AI Activity/ }).getAttribute("href");
+      view.unmount();
+      return href;
+    };
+    expect(card("/settings/ai?start=2026-12-01&purpose=changes")).toBe("/settings/ai?start=2026-12-01&purpose=changes#ai-activity");
+    expect(card("/settings/ai")).toBe("/settings/ai#ai-activity");
+    expect(card("/?filter=1")).toBe("/settings/ai#ai-activity");
+  });
+});

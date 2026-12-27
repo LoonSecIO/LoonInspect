@@ -2,6 +2,7 @@ import { Heading } from "@/components/Heading";
 import { ContributionReceipt } from "@/features/system/ContributionReceipt";
 import { IntelligenceAccess } from "@/features/system/IntelligenceAccess";
 import { PERMISSIONS } from "@/features/auth/types";
+import type { DataSharingSettings } from "@/features/system/api";
 import { useHasPermission } from "@/features/auth/store";
 import { SubmissionCases } from "@/features/submissions/SubmissionCases";
 import { HASH_HEADING } from "@/hooks/useHashSection";
@@ -19,8 +20,10 @@ export const INTELLIGENCE_ACCESS_SECTION = "intelligence-access";
  *
  * The page draws it while it has something for this reader, as its own Settings entry was listed
  * (`intelligenceStore`), and under `HeadingsDown`, so its title is drawn one level under the page's.
+ * `sharing` is the Data sharing status as the page holds it, for the receipt panel; without it the
+ * panel reads for itself.
  */
-export function IntelligenceAccessPage() {
+export function IntelligenceAccessPage({ sharing }: { sharing?: DataSharingSettings | null } = {}) {
   const { t } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   return (
@@ -32,7 +35,7 @@ export function IntelligenceAccessPage() {
         <p className="mt-1 text-sm text-muted-foreground">{t.intelligence.pageDescription}</p>
       </div>
       <IntelligenceAccess canWrite={canWrite} />
-      <ContributionReceipt />
+      <ContributionReceipt sharing={sharing} />
       {/* A sibling, never a child: the panel above stops at one line while the preview is off, and
           the case list must not, so a withdrawal is never stranded (#623). Its routes need SYSTEM_WRITE. */}
       {canWrite && <SubmissionCases />}

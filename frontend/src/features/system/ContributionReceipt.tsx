@@ -58,22 +58,34 @@ export function ContributionReceiptView({ read, copy, locale }: ViewProps) {
 /**
  * Settings › Intelligence Access: the contribution route beside paid access (#622). It reads the Data sharing
  * status (`participation`), never paid access, so it shows whether or not the paid preview is on.
+ *
+ * Since #1396 it sits on the Data sharing page, under the controls that change that status. Where the page
+ * holds the status it hands it in as `sharing`, and the panel shows that one: a tier turned off, an identity
+ * reset or an exchange sent above is in the panel at once, with no second read to go stale. Where the page
+ * holds none (its own read is still out, or failed) the panel reads for itself, as it did on a page of its own,
+ * so a sharing read that fails does not take the receipt with it.
  */
-export function ContributionReceipt() {
+export function ContributionReceipt({ sharing }: { sharing?: DataSharingSettings | null } = {}) {
   const { t, locale } = useLocale();
-  const [read, setRead] = useState<ReceiptRead>({ state: "loading" });
+  const [own, setOwn] = useState<ReceiptRead>({ state: "loading" });
+  // When the panel was drawn. A receipt's deadline is judged against it, as it was against the read's own time.
+  const [drawnAt] = useState(() => Date.now());
+  const given = sharing ?? null;
+  const readsForItself = given === null;
   useEffect(() => {
+    if (!readsForItself) return;
     let live = true;
     getDataSharing()
-      .then((sharing) => {
-        if (live) setRead({ state: "ready", sharing, now: Date.now() });
+      .then((read) => {
+        if (live) setOwn({ state: "ready", sharing: read, now: Date.now() });
       })
       .catch((caught: unknown) => {
-        if (live) setRead({ state: "failed", said: caught instanceof ApiError ? caught.detail : null });
+        if (live) setOwn({ state: "failed", said: caught instanceof ApiError ? caught.detail : null });
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [readsForItself]);
+  const read: ReceiptRead = given !== null ? { state: "ready", sharing: given, now: drawnAt } : own;
   return <ContributionReceiptView read={read} copy={t.intelligence} locale={locale} />;
 }

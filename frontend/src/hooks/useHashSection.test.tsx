@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+/** `useHashSection` on a small page of its own: where it takes a person, when it takes them again, and when
+ *  it leaves them where they are. jsdom lays nothing out, so `scrollIntoView` is a stand-in that records
+ *  which heading was brought into view. */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Link, MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SETTLE_MS, useHashSection } from "./useHashSection";
+
+const SECTIONS = ["first", "second"] as const;
+const broughtIntoView: string[] = [];
+
+/** `late` stands for a part of the page that is drawn after the first paint: the section named "second"
+ *  is on the page only once it is true, and the hook is told so. */
+function Page({ late = true }: { late?: boolean }) {
+  useHashSection(SECTIONS, late);
+  return (
+    <>
+      <Link to="#first">to first</Link>
+      <Link to="#second">to second</Link>
+      <Link to="#elsewhere">to another part</Link>
+      <a href="https://example.test/#first">outside</a>
+      <h2 id="first" tabIndex={-1}>First</h2>
+      <input aria-label="a control" />
+      {late && <h2 id="second" tabIndex={-1}>Second</h2>}
+    </>
+  );
+}
+
+const open = (at: string, late = true) => render(<MemoryRouter initialEntries={[at]}><Page late={late} /></MemoryRouter>);
+const heading = (name: string) => screen.getByRole("heading", { name });
+const control = () => screen.getByRole("textbox", { name: "a control" });
+
+beforeEach(() => {
+  broughtIntoView.length = 0;
+  Element.prototype.scrollIntoView = function (this: Element) { broughtIntoView.push(this.id); };
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("an address that names a section", () => {
+  it("puts the keyboard on the section's heading and brings it into view", () => {
+    open("/page#first");
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+
+  it("does nothing for no hash, another part's hash, or a section the page has not drawn", () => {
+    for (const at of ["/page", "/page#elsewhere"]) {
+      open(at);
+      expect(document.activeElement).toBe(document.body);
+      cleanup();
+    }
+    open("/page#second", false);
+    expect(document.activeElement).toBe(document.body);
+    expect(broughtIntoView).toEqual([]);
+  });
+
+  it("goes to a section once the page has drawn it", () => {
+    const page = open("/page#second", false);
+    page.rerender(<MemoryRouter initialEntries={["/page#second"]}><Page late /></MemoryRouter>);
+    expect(document.activeElement).toBe(heading("Second"));
+    expect(broughtIntoView).toEqual(["second"]);
+  });
+
+  it("follows a link to another section of the page", () => {
+    open("/page#first");
+    fireEvent.click(screen.getByRole("link", { name: "to second" }));
+    expect(document.activeElement).toBe(heading("Second"));
+    expect(broughtIntoView).toEqual(["first", "second"]);
+  });
+});
+
+describe("the same link again", () => {
+  it("takes a person back to the section after they have moved away from it", () => {
+    open("/page#first");
+    control().focus();
+    fireEvent.keyDown(control(), { key: "a" });
+    expect(document.activeElement).toBe(control());
+    // The address already names the section, so it does not change. The link still works.
+    fireEvent.click(screen.getByRole("link", { name: "to first" }));
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first", "first"]);
+  });
+
+  it("is only a link to this page's own section: a link elsewhere that ends in the same hash moves nothing", () => {
+    open("/page#first");
+    control().focus();
+    const outside = screen.getByRole("link", { name: "outside" });
+    outside.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(outside);
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+});
+
+describe("a part of the page that arrives late", () => {
+  const laterPart = (page: ReturnType<typeof open>, at: string) =>
+    page.rerender(<MemoryRouter initialEntries={[at]}><Page late /></MemoryRouter>);
+
+  it("brings the heading back for a person who is still on it", () => {
+    const page = open("/page#first", false);
+    laterPart(page, "/page#first");
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first", "first"]);
+  });
+
+  it.each([
+    ["pressed a key", () => fireEvent.keyDown(window, { key: "Tab" })],
+    ["turned a wheel", () => fireEvent.wheel(window)],
+    ["pressed a pointer", () => fireEvent.pointerDown(window)],
+    ["touched the screen", () => fireEvent.touchStart(window)]
+  ])("moves nothing for a person who has %s since", (_name, move) => {
+    const page = open("/page#first", false);
+    control().focus();
+    move();
+    laterPart(page, "/page#first");
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+
+  it("moves nothing for a person whose keyboard is somewhere else, with no key or pointer to say so", () => {
+    // A screen reader can move the keyboard's place without sending the page an event.
+    const page = open("/page#first", false);
+    control().focus();
+    laterPart(page, "/page#first");
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+});
+
+describe("holding the heading in place while the page fills in", () => {
+  /** A stand-in for the browser's observer: the test says when the page changed size. */
+  class Observer {
+    static live: Observer[] = [];
+    constructor(private readonly changed: () => void) { Observer.live.push(this); }
+    observe() {}
+    disconnect() { Observer.live = Observer.live.filter((one) => one !== this); }
+    static pageChangedSize() { for (const one of [...Observer.live]) one.changed(); }
+  }
+  beforeEach(() => {
+    Observer.live = [];
+    vi.stubGlobal("ResizeObserver", Observer);
+    vi.useFakeTimers();
+  });
+
+  it("moves at once without waiting for the observer, then again each time the page changes size", () => {
+    open("/page#first");
+    expect(broughtIntoView).toEqual(["first"]);
+    Observer.pageChangedSize();
+    Observer.pageChangedSize();
+    expect(broughtIntoView).toEqual(["first", "first", "first"]);
+  });
+
+  it("ends at the person's first move", () => {
+    open("/page#first");
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(Observer.live).toEqual([]);
+    Observer.pageChangedSize();
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+
+  it(`ends by itself after ${SETTLE_MS / 1000} seconds, for a person who moves without a key or a pointer`, () => {
+    open("/page#first");
+    act(() => void vi.advanceTimersByTime(SETTLE_MS - 1));
+    expect(Observer.live).toHaveLength(1);
+    act(() => void vi.advanceTimersByTime(1));
+    expect(Observer.live).toEqual([]);
+  });
+
+  it("ends when the address moves on or the page is left, and holds one heading at a time", () => {
+    const page = open("/page#first");
+    fireEvent.click(screen.getByRole("link", { name: "to second" }));
+    expect(Observer.live).toHaveLength(1);
+    Observer.pageChangedSize();
+    expect(broughtIntoView).toEqual(["first", "second", "second"]);
+    page.unmount();
+    expect(Observer.live).toEqual([]);
+  });
+});

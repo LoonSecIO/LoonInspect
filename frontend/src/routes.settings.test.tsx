@@ -35,9 +35,14 @@ vi.mock("@/features/mdm/ConnectionsPage", () => ({ ConnectionsPage: () => <p>pag
 vi.mock("@/features/changes/ChangeTrackingPage", () => ({ ChangeTrackingPage: () => <p>page /settings/change-tracking</p> }));
 vi.mock("@/features/destinations/DestinationsPage", () => ({ DestinationsPage: () => <p>page /settings/destinations</p> }));
 vi.mock("@/features/ai/AISettingsPage", () => ({ AISettingsPage: () => <p>page /settings/ai</p> }));
-// A section stand-in says whether it was drawn as a section, with the id an address can name, or as a page of its own.
-vi.mock("@/features/ai/AIActivityPage", () => ({ AIActivityPage: ({ section }: { section?: string }) => <p>{section ? `section ${section}` : "alone activity"}</p> }));
-vi.mock("@/features/mcp/McpSettingsPage", () => ({ McpSettingsPage: ({ section }: { section?: string }) => <p>{section ? `section ${section}` : "alone connections"}</p> }));
+// A section stand-in says how it was drawn: as one section among others, or as the page alone. Its line carries
+// the id an address can name, as the real title does, so the page can put the keyboard on it.
+vi.mock("@/features/ai/AIActivityPage", () => ({
+  AIActivityPage: ({ section, setup }: { section?: string; setup?: string }) => <p id={section} tabIndex={-1} data-setup={setup ?? "none"}>{section ? `section ${section}` : "alone activity"}</p>
+}));
+vi.mock("@/features/mcp/McpSettingsPage", () => ({
+  McpSettingsPage: ({ section, embedded }: { section?: string; embedded?: boolean }) => <p id={section} tabIndex={-1}>{embedded ? `section ${section}` : "alone connections"}</p>
+}));
 vi.mock("@/features/system/DataSharingPage", () => ({ DataSharingPage: () => <p>page /settings/data-sharing</p> }));
 vi.mock("@/features/system/IntelligenceAccessPage", () => ({ INTELLIGENCE_ACCESS_SECTION: "intelligence-access", IntelligenceAccessPage: () => <p>section intelligence-access</p> }));
 vi.mock("@/features/accounts/AccountsPage", () => ({ AccountsPage: () => <p>page /settings/accounts</p> }));
@@ -201,9 +206,45 @@ describe("Settings › AI, three sections under three rules (#1396)", () => {
     expect(drawn()).toEqual(["page /settings/ai", "section ai-activity", "section ai-connections"]);
     expect(screen.getByRole("link", { name: words.nav.ai }).getAttribute("aria-current")).toBe("page");
     expect(currentGroup()).toBe(words.navGroups.ai);
-    // The two folded pages have no entry of their own any more.
-    expect(screen.queryByRole("link", { name: words.nav.aiActivity })).toBeNull();
-    expect(screen.queryByRole("link", { name: words.mcp.title })).toBeNull();
+    // The two folded pages have no entry of their own in the list any more: its AI group holds one link.
+    expect(within(screen.getByRole("group", { name: words.navGroups.ai })).getAllByRole("link").map(link => link.textContent)).toEqual([words.nav.ai]);
+    // They are found from the top of the page instead, before the settings.
+    const jumps = within(screen.getByRole("navigation", { name: words.ai.sections })).getAllByRole("link");
+    expect(jumps.map(link => [link.textContent, link.getAttribute("href")])).toEqual([
+      [words.nav.aiActivity, "/settings/ai#ai-activity"],
+      [words.nav.aiConnections, "/settings/ai#ai-connections"]
+    ]);
+    expect(jumps[0].compareDocumentPosition(screen.getByText("page /settings/ai")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the way down the page keeps what follows the `?`, is there with the switch off, and is left out where there is one section", () => {
+    const hrefs = () => within(screen.getByRole("navigation", { name: en.ai.sections })).getAllByRole("link").map(link => link.getAttribute("href"));
+    open(["/settings/ai?start=2026-12-01&service=local"], "admin");
+    expect(hrefs()).toEqual(["/settings/ai?start=2026-12-01&service=local#ai-activity", "/settings/ai?start=2026-12-01&service=local#ai-connections"]);
+    cleanup();
+    open(["/settings/ai"], "admin", false);
+    expect(hrefs()).toEqual(["/settings/ai#ai-activity", "/settings/ai#ai-connections"]);
+    cleanup();
+    for (const one of [[P.SYSTEM_READ], [P.TOKEN_CREATE]]) {
+      open(["/settings/ai"], one);
+      expect(screen.queryByRole("navigation", { name: en.ai.sections })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("following the way down puts the keyboard on the section it names", () => {
+    open(["/settings/ai"], "admin");
+    fireEvent.click(within(screen.getByRole("navigation", { name: en.ai.sections })).getByRole("link", { name: en.nav.aiConnections }));
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai#ai-connections");
+    expect(document.activeElement?.textContent).toBe("section ai-connections");
+  });
+
+  it("the link from AI Activity to the provider setup goes to the settings' own part while they are drawn, and nowhere while they are not", () => {
+    open(["/settings/ai"], "admin");
+    expect(screen.getByText("section ai-activity").dataset.setup).toBe("ai-endpoint");
+    cleanup();
+    open(["/settings/ai"], "admin", false);
+    expect(screen.getByText("section ai-activity").dataset.setup).toBe("none");
   });
 
   it("each section keeps its own permission, and an account that may see one section finds that one", () => {
@@ -211,15 +252,45 @@ describe("Settings › AI, three sections under three rules (#1396)", () => {
     open(["/settings/ai"], [P.SYSTEM_READ]);
     expect(drawn()).toEqual(["page /settings/ai", "section ai-activity"]);
     cleanup();
-    // Alone on the page, the connections are drawn as the page they were.
+    // Alone on the page, the connections are drawn as the page they were, and still carry the id an address names.
     open(["/settings/ai"], [P.TOKEN_CREATE]);
     expect(drawn()).toEqual(["alone connections"]);
+    expect(screen.getByText("alone connections").id).toBe("ai-connections");
     expect(screen.queryByRole("heading", { name: en.flagGate.areas.ai_features.offTitle })).toBeNull();
     cleanup();
     // Neither: refused. Every other permission together changes nothing.
     open(["/settings/ai"], Object.values(P).filter(one => one !== P.SYSTEM_READ && one !== P.TOKEN_CREATE));
     expect(drawn()).toEqual([]);
     expect(screen.getByRole("heading", { name: en.auth.noAccessTitle })).toBeTruthy();
+  });
+
+  it("an account that follows an address to a section it may not see is told so there, under the sections it was shown", () => {
+    // The connections' old address, for an account that may read the settings and the activity only.
+    open(["/settings/ai-connections"], [P.SYSTEM_READ]);
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai#ai-connections");
+    expect(drawn()).toEqual(["page /settings/ai", "section ai-activity"]);
+    const refused = screen.getByRole("heading", { name: en.nav.aiConnections });
+    expect([refused.id, document.activeElement]).toEqual(["ai-connections", refused]);
+    expect(screen.getByText(en.ai.sectionNoAccess(en.nav.aiConnections))).toBeTruthy();
+    expect(screen.getByText(en.auth.noAccessDescription)).toBeTruthy();
+    expect(screen.getByText("section ai-activity").compareDocumentPosition(refused) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    // The activity's old address, for an account that may open the connections only.
+    open(["/settings/ai/activity?start=2026-12-01"], [P.TOKEN_CREATE]);
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai?start=2026-12-01#ai-activity");
+    expect(drawn()).toEqual(["alone connections"]);
+    const other = screen.getByRole("heading", { name: en.nav.aiActivity });
+    expect([other.id, document.activeElement]).toEqual(["ai-activity", other]);
+    expect(screen.getByText(en.ai.sectionNoAccess(en.nav.aiActivity))).toBeTruthy();
+    cleanup();
+    // Nothing is said of a section nobody asked for.
+    open(["/settings/ai"], [P.SYSTEM_READ]);
+    expect(screen.queryByText(en.ai.sectionNoAccess(en.nav.aiConnections))).toBeNull();
+    cleanup();
+    // And in German.
+    localStorage.setItem("locale", "de");
+    open(["/settings/ai-connections"], [P.SYSTEM_READ]);
+    expect(screen.getByText(de.ai.sectionNoAccess(de.nav.aiConnections))).toBeTruthy();
   });
 
   it("with the switch off, the settings' place says so and points an administrator at Feature Flags; the history and the connections stay", () => {

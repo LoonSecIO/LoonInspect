@@ -151,6 +151,19 @@ answer, while the model is thinking, and on a model that does not think.
 `backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
 the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
 
+## Changed (2026-12-27, #1396): Settings › AI holds AI Activity and AI connections
+
+Settings › AI is one page with three sections: the settings this document describes, AI Activity
+and AI connections. Each section keeps the rule its page had. Where the sections below say that
+the **AI** entry is listed, or the page reachable, only while `ai_features` is on (#319, #402),
+that now holds for the settings alone:
+
+- The entry is listed for an account with `system:read` or `token:create`, whatever the switch
+  says, because AI Activity stays readable with inference off.
+- With the switch off the page opens, says *AI features are off* where the settings would be,
+  and draws the other two sections under it. The settings' own reads still answer `409`.
+- `/settings/ai/activity` and `/settings/ai-connections` open the page at their section.
+
 ## Fixed (2026-12-23, #1204): Save waits until the saved cards have been read
 
 When Settings › AI could not read the saved cards, it said so and filled each card from its

@@ -2,13 +2,20 @@
  *  its own words, the receipt itself never, and the panel is absent where receipts are off and nothing is held or
  *  waiting. Node lane: the stateless view, rendered to markup. */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Participation, SharingTier } from "@/features/system/api";
-import { ContributionReceiptView, type ReceiptRead } from "@/features/system/ContributionReceipt";
+import { getDataSharing, type DataSharingSettings, type Participation, type SharingTier } from "@/features/system/api";
+import { ContributionReceipt, ContributionReceiptView, type ReceiptRead } from "@/features/system/ContributionReceipt";
 import { receiptState, type ReceiptState } from "@/features/system/receiptState";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
+
+vi.mock("@/features/system/api", async (original) => ({ ...(await original<typeof import("@/features/system/api")>()), getDataSharing: vi.fn() }));
+vi.mock("@/i18n/LocaleContext", async () => {
+  const { en: t } = await import("@/i18n/en");
+  return { useLocale: () => ({ t, locale: "en" }) };
+});
+afterEach(() => vi.clearAllMocks());
 
 const NOW = Date.parse("2026-09-27T12:00:00Z");
 const at = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
@@ -125,3 +132,38 @@ describe("the community contribution panel on Settings › Intelligence Access (
     expect(view({ state: "failed", said: "Insufficient permissions" })).toContain(">Insufficient permissions</p>");
   });
 });
+
+describe("the panel on the Data sharing page (#1396)", () => {
+  // Server rendering runs no effect, so a read the panel starts for itself never lands here: what is drawn
+  // is what the panel holds before any read, which is the status it was handed or its own "reading".
+  const status = (participation: Participation, tier: SharingTier = "keys"): DataSharingSettings => ({ tier, submissionUuid: "u", excludeGlobs: [],
+    envDisabled: false, lastExchangeAt: null, lastExchangeOutcome: null, lastExchangeRevealsShed: false, lastExchangeError: null, aiInference: false, participation });
+
+  it("shows the sharing status the page hands it, at once", () => {
+    vi.setSystemTime(NOW);
+    const drawn = renderToStaticMarkup(<ContributionReceipt sharing={status(sample("contributing"))} />);
+    expect(row(drawn, words.state)).toContain(words.states.contributing);
+    vi.useRealTimers();
+  });
+
+  it("follows the page's status when it changes: a tier turned off above is not still Contributing below", () => {
+    vi.setSystemTime(NOW);
+    const before = renderToStaticMarkup(<ContributionReceipt sharing={status(sample("contributing"))} />);
+    const after = renderToStaticMarkup(<ContributionReceipt sharing={status(sample("withdrawal_pending"), "off")} />);
+    expect(row(before, words.state)).toContain(words.states.contributing);
+    expect(row(after, words.state)).toContain(words.states.withdrawal_pending);
+    expect(row(after, words.state)).not.toContain(words.states.contributing);
+    vi.useRealTimers();
+  });
+
+  it("with no status handed in, says it is reading and has not drawn a state of its own making", () => {
+    for (const handed of [undefined, null]) {
+      const drawn = renderToStaticMarkup(<ContributionReceipt sharing={handed} />);
+      expect(drawn).toBe(view({ state: "loading" }));
+    }
+    // Reading for itself is an effect, which this lane does not run: DataSharingPage.test.tsx shows the page
+    // leaving the panel to it when the page's own read is out or failed.
+    expect(getDataSharing).not.toHaveBeenCalled();
+  });
+});
+

@@ -16,17 +16,19 @@ import { clientConfiguration, grantedMcpScopes, pairingCommand, scopeGroups, typ
 
 /** Switching accounts or organizations clears tokens and pending UI state immediately.
  *
- *  With `section` it is a section of Settings › AI (#1396): its title carries that id, which an address
- *  can name, and the eyebrow that says "Settings" is left to the page it sits on. */
-export function McpSettingsPage({ section }: { section?: string } = {}) {
+ *  On Settings › AI (#1396) its title carries the id `section`, which an address can name and the page
+ *  can put the keyboard on. With `embedded` it is one section among others there: the title is drawn
+ *  as a section's, and the eyebrow that says "Settings" is left to the page. Without `embedded` it is
+ *  the whole page, as for an account that may see no other section. */
+export function McpSettingsPage({ section, embedded = false }: { section?: string; embedded?: boolean } = {}) {
   const user = useAuthStore(state => state.user);
   if (!user?.tenant) return null;
   return <OrganizationMcpSettings key={`${user.id}:${user.tenant.id}:${user.permissions.join(",")}`}
-    userId={user.id} organizationId={user.tenant.id} permissions={user.permissions} section={section} />;
+    userId={user.id} organizationId={user.tenant.id} permissions={user.permissions} section={section} embedded={embedded} />;
 }
 
-function OrganizationMcpSettings({ userId, organizationId, permissions, section }: {
-  userId: string; organizationId: string; permissions: string[]; section?: string;
+function OrganizationMcpSettings({ userId, organizationId, permissions, section, embedded }: {
+  userId: string; organizationId: string; permissions: string[]; section?: string; embedded: boolean;
 }) {
   const { t, locale } = useLocale();
   const copy = t.mcp;
@@ -178,9 +180,9 @@ function OrganizationMcpSettings({ userId, organizationId, permissions, section 
 
   return <section className="space-y-6">
     <header>
-      {!section && <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>}
-      {section ? <Heading level={1} id={section} tabIndex={-1} className={`text-2xl font-bold tracking-tight ${HASH_HEADING}`}>{copy.title}</Heading>
-        : <Heading level={1} className="text-3xl font-bold tracking-tight">{copy.title}</Heading>}
+      {!embedded && <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>}
+      <Heading level={1} id={section} tabIndex={section ? -1 : undefined}
+        className={`${embedded ? "text-2xl" : "text-3xl"} font-bold tracking-tight ${section ? HASH_HEADING : ""}`}>{copy.title}</Heading>
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{copy.description}</p>
     </header>
     {error && <div role="alert" className="space-y-2 rounded-lg border border-destructive/30 p-4 text-sm text-destructive">

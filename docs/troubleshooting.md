@@ -2486,18 +2486,24 @@ and a page reload. Report the connection's `id`, the row from
 
 ## 13. "Settings › AI is missing, or says AI features are off"
 
-One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
-**AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address
-refuses in words, and the page's own two reads answer `409`. It takes effect at once in the
-session that flipped it; other open sessions see it at their next reload or sign-in.
+One switch owns the AI settings: **AI features**, on **Settings › Feature Flags**. It no longer
+decides whether **AI** is listed under Settings. Since v1.10.0 (#1396) that page holds three
+sections, and the entry is listed for an account that may see any of them: the settings and
+**AI Activity** need system read access, and **AI connections** needs the permission to create
+tokens. With the switch off the page still opens: where the settings would be it says *AI
+features are off*, the settings' own two reads answer `409`, and AI Activity and AI connections
+are under that sentence as before. The switch takes effect at once in the session that flipped
+it; other open sessions see it at their next reload or sign-in.
 
-1. **The AI entry is not under Settings.** Check whether **Data Sharing** is listed there.
-   Both need the same permission, so if neither is listed it is the role, not the switch — ask
-   an administrator for an account that can read system settings. If Data Sharing is listed and
-   AI is not, the switch is off: turn on **AI features** on Settings › Feature Flags, which
-   needs an administrator, and the entry appears without a reload.
-2. **The address `/settings/ai` says *AI features are off*.** Same switch, same fix — the link
-   under the sentence goes straight to Feature Flags for an account that may toggle it.
+1. **The AI entry is not under Settings.** That is the role, not the switch. Check whether
+   **Data Sharing** or **API Tokens** is listed there: the first needs system read access and the
+   second the permission to create tokens, and AI is listed with either. If neither is listed,
+   ask an administrator for an account with one of those. Turning **AI features** on or off
+   does not add or remove the entry.
+2. **`/settings/ai` says *AI features are off* at the top.** That is the switch: the link under
+   the sentence goes straight to Feature Flags for an account that may toggle it, and the settings
+   appear in its place without a reload. **AI Activity** and **AI connections**, further down the
+   same page, do not wait for it. The links at the top of the page go to them.
 3. **It says *This area could not be checked*, and *the feature flags could not be read*.**
    That is not the switch being off: the answer is missing. This instance did not answer
    `GET /api/feature-flags`, which needs only a session, so the rest of the app is failing too.
@@ -3299,9 +3305,11 @@ this preview or [contribution receipts](#contribution-receipts-622), and, for
 administrators, while this organization holds a case (a coverage request or match
 report) neither withdrawn nor expired, nor closed over 90 days ago
 ([§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
-step 9); the top of the page points down at it where the preview or receipts are on. Otherwise, or
+step 9), or the sharing status still holds a receipt or a withdrawal that waits; the top of the page
+points down at it where the preview or receipts are on. Otherwise, or
 after a failed read (below), the page leaves the section out, and it still opens at
-`/settings/data-sharing#intelligence-access`. The address it had as a page,
+`/settings/data-sharing#intelligence-access`. The section does not depend on the page's own read
+of the sharing status: where that read fails the page says so, and the section is still drawn. The address it had as a page,
 `/settings/intelligence-access`, opens the same place. Activation and rotation are explicit administrator
 actions; no MDM connection license is transmitted, and activation never enables
 inventory sharing.
@@ -3383,8 +3391,8 @@ inventory sharing.
   or bearer/capability values.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in its
-  place. The sidebar entry needs the same read, so it hides too once a reload fails, and
-  the page stays at `/settings/intelligence-access`. Still there after a reload:
+  place. Whether Data Sharing draws this section needs the same read, so the page leaves the
+  section out too once a reload fails, and it stays at `/settings/data-sharing#intelligence-access`. Still there after a reload:
   `docker compose logs app --since 30m | grep '"/api/system/intelligence"'`. No line
   from the reload means the read never reached the app: it was restarting or
   unreachable, or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered for
@@ -3439,10 +3447,11 @@ This build earns, stores, redeems and withdraws receipts.
   receipt), its state in words, when the contribution was accepted, *Updates authorized
   until*, the last and next fetch with the receipt, the withdrawal's progress while it
   waits, and the last error sentence (`participation.error`). The panel needs receipts,
-  not the paid preview, and the sidebar lists the page wherever receipts are on
+  not the paid preview, and Data Sharing draws the section wherever receipts are on
   ([the whole rule](#paid-intelligence-preview-622)). The panel is absent where receipts
-  are off, unless a receipt is still held or a withdrawal still waits. Those two do not
-  list the page, so where nothing else does, open `/settings/intelligence-access`.
+  are off, unless a receipt is still held or a withdrawal still waits. Those two draw the
+  section as well (since v1.10.0, #1396), so the panel is on Data Sharing whenever it has
+  something to say.
   - ***No receipt yet* after an exchange:** press Send now on Data sharing and read the
     payload of the row it shows (a `sent` row in the share log from after receipts were
     turned on serves too). Without `"participation_receipt": true` this instance did not
@@ -3712,7 +3721,7 @@ that log, then repeat the act.
    neither, the page leaves the section out and the list stays at `/settings/data-sharing#intelligence-access`. The service deletes a case 90
    days after it closes (step 7), so once a case expired or closed that long ago a withdrawal has nothing left to
    delete there, and the nightly cleanup clears what was written on it here (step 11).
-   With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the entry and the case list stay, and the list says
+   With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the section and the case list stay, and the list says
    *New cases cannot be sent…*.
 10. ***"…has U+200B at character 12, which a case cannot carry…"*** (any code point, any place), under a
     field of the dialog while *Preview* stays off, or as Preview's or Send's refusal: that field holds a
