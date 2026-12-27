@@ -360,7 +360,7 @@ def _filters(**set_by_the_answer: object) -> dict:
     return {
         "q": None, "artifact": None, "level": None, "section": None, "change": None,
         "model": None, "osVersion": None, "department": None, "managed": None, "departmentName": None,
-        "since": None,
+        "since": None, "connectionId": None,
         **set_by_the_answer,
     }  # fmt: skip
 
@@ -652,7 +652,7 @@ async def test_a_department_read_as_a_profile_is_moved_and_its_guessed_section_c
     body = (await _ask(client, "What changed on Macs in Finance?")).json()
     assert body["outcome"] == "applied", body
     assert body["widening"] == []
-    assert body["filters"] == _filters(department="5", departmentName="Finance")
+    assert body["filters"] == _filters(connectionId=seeded["connection_id"], department="5", departmentName="Finance")
     assert any("as Department Finance" in r and "no app, profile, group or account" in r for r in body["repairs"])
     assert any(r.startswith("Cleared Section Configuration profiles") for r in body["repairs"])
     # The Air is department 5; the mini is not.
@@ -664,7 +664,9 @@ async def test_a_section_the_question_named_stays_beside_the_department(client, 
     await _saved(db)
     endpoint.body = _reply(json.dumps({**WIRESHARK, "filter": "Finance", "section": "Applications"}))
     body = (await _ask(client, "which apps changed in Finance")).json()
-    assert body["filters"] == _filters(department="5", departmentName="Finance", section="applications")
+    assert body["filters"] == _filters(
+        connectionId=seeded["connection_id"], department="5", departmentName="Finance", section="applications"
+    )
     assert not any(r.startswith("Cleared Section") for r in body["repairs"])
 
 
@@ -685,7 +687,9 @@ async def test_a_department_name_two_ids_share_moves_nothing(client, db, clean, 
     try:
         endpoint.body = _reply(json.dumps({**WIRESHARK, "filter": "Finance", "section": "Configuration profiles"}))
         body = (await _ask(client, "What changed on Macs in Finance?")).json()
-        assert (body["filters"]["artifact"], body["filters"]["department"]) == ("Finance", None)
+        assert body["outcome"] == "invalid"
+        assert body["error"]["kind"] == "department_unresolved"
+        assert body["filters"] is None and body["summary"] is None
         assert body["repairs"] == []
     finally:
         await db.delete(twin)
@@ -1165,3 +1169,99 @@ async def test_a_question_too_long_is_refused_without_being_echoed(client, db, c
     assert "Shorten it" in response.json()["detail"]
     assert "wireshark wireshark" not in response.text
     assert endpoint.requests == []
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def second_jamf(db, seeded):
+    """Sales and Finance share a department number, a subject ID and an application."""
+    from app.models.schema import JamfOrgUnit, MdmConnection
+
+    other = MdmConnection(
+        name=f"changes prompt second {uuidlib.uuid4().hex[:8]}", provider="jamf", base_url="https://two.jamfcloud.com"
+    )
+    db.add(other)
+    await db.flush()
+    cid = other.id
+    now = datetime.now(UTC)
+    sales = JamfOrgUnit(
+        mdm_connection_id=cid, kind="department", external_id="5", name="Sales", first_seen_at=now, last_seen_at=now
+    )
+    db.add_all(
+        [
+            sales,
+            _change(
+                cid,
+                subject_id="301",
+                subject_label="Second Jamf",
+                serial_number="OTHER301",
+                device_meta={"departmentId": "5"},
+                entry_identity=_app("Wireshark", "org.wireshark.Wireshark"),
+                observed_at=seeded["base"] + timedelta(days=1),
+                collected_at=seeded["base"] + timedelta(days=1),
+            ),
+        ]
+    )
+    await db.commit()
+    try:
+        yield sales
+    finally:
+        await db.rollback()
+        await db.execute(delete(MdmConnection).where(MdmConnection.id == cid))
+        await db.commit()
+
+
+@pytest.mark.parametrize("term", ["search", "filter"])
+async def test_resolved_department_uses_the_same_connection_in_prompt_and_feed(
+    client, db, clean, seeded, endpoint, second_jamf, term
+):
+    await _switches(db, flag=True, consent=True)
+    await _saved(db)
+    endpoint.body = _reply(json.dumps({**WIRESHARK, term: "Finance"}))
+    question = "wireshark changes in Finance" if term == "search" else "which apps changed in Finance"
+    response = await _ask(client, question)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["outcome"] == "applied", body
+    filters = body["filters"]
+    assert filters["department"] == "5" and filters["connectionId"] == seeded["connection_id"]
+    params = {key: value for key, value in filters.items() if value is not None and key != "departmentName"}
+    feed = (await client.get("/api/changes", params=params)).json()
+    summary = body["summary"]
+    assert summary["total"] == summary["devicesTotal"] == feed["total"] == feed["devicesTotal"] == 1
+    assert summary["when"]["observedAt"] == feed["items"][0]["observedAt"] == _wire(seeded["base"])
+    assert [row["serialNumber"] for row in feed["items"]] == ["TESTMAC001"]
+    assert [row["serial"] for row in summary["devices"]] == ["TESTMAC001"]
+    assert all(row["connectionId"] == filters["connectionId"] for row in summary["devices"])
+
+    # A legacy raw ID on its own still means every matching stamp across connections.
+    raw = (await client.get("/api/changes", params={"department": "5", "subjectId": "301"})).json()
+    assert {row["serialNumber"] for row in raw["items"]} >= {"TESTMAC001", "OTHER301"}
+    policy = (await client.get("/api/changes/policy")).json()
+    assert {"connectionId": seeded["connection_id"], "id": "5", "name": "Finance"} in policy["knownDepartments"]
+    assert {"connectionId": second_jamf.mdm_connection_id, "id": "5", "name": "Sales"} in policy["knownDepartments"]
+
+
+@pytest.mark.parametrize("term", ["search", "filter"])
+async def test_same_name_same_id_on_two_connections_is_not_one_department(client, db, clean, seeded, endpoint, second_jamf, term):
+    await _switches(db, flag=True, consent=True)
+    await _saved(db)
+    second_jamf.name = "FINANCE"
+    await db.commit()
+    endpoint.body = _reply(json.dumps({**WIRESHARK, term: "Finance"}))
+    body = (await _ask(client, "which apps changed in Finance")).json()
+    assert body["outcome"] == "invalid", body
+    assert body["filters"] is None and body["summary"] is None
+    assert body["error"]["kind"] == "department_unresolved"
+    assert "Connection ID and Department ID" in body["error"]["message"]
+
+
+@pytest.mark.parametrize("bad_id", ["", " 5 ", "0", "5.0"])
+async def test_unusable_department_id_does_not_turn_into_an_unfiltered_question(client, db, clean, endpoint, second_jamf, bad_id):
+    await _switches(db, flag=True, consent=True)
+    await _saved(db)
+    second_jamf.external_id = bad_id
+    await db.commit()
+    endpoint.body = _reply(json.dumps({**WIRESHARK, "filter": "Sales"}))
+    body = (await _ask(client, "which apps changed in Sales")).json()
+    assert body["outcome"] == "invalid", body
+    assert body["filters"] is None and body["summary"] is None
