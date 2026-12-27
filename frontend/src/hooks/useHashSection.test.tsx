@@ -26,6 +26,8 @@ function Page({ late = true }: { late?: boolean }) {
       <Link to="#elsewhere">to another part</Link>
       <a href="https://example.test/#first">outside</a>
       <button onClick={() => void navigate({ search: "?filter=1", hash: "#first" }, { state: IN_PLACE })}>a filter that names first</button>
+      <button onClick={() => void navigate(-1)}>back</button>
+      <button onClick={() => void navigate(1)}>forward</button>
       <h2 id="first" tabIndex={-1}>First</h2>
       <input aria-label="a control" />
       {late && <h2 id="second" tabIndex={-1}>Second</h2>}
@@ -154,6 +156,31 @@ describe("a move the page makes in place", () => {
     open("/page");
     fireEvent.click(screen.getByRole("button", { name: "a filter that names first" }));
     fireEvent.click(screen.getByRole("link", { name: "to first" }));
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+
+  it("counts for the move that made it only: going back or forward to that entry is a visit, and takes them to the section", () => {
+    open("/page");
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "a filter that names first" }));
+    expect(document.activeElement).toBe(control());
+    // On to another section, then back to the entry the filter made, which still carries the mark.
+    fireEvent.click(screen.getByRole("link", { name: "to second" }));
+    expect(document.activeElement).toBe(heading("Second"));
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(document.activeElement).toBe(heading("First"));
+    // Back again to the page before the filter, and forward onto the marked entry.
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "forward" }));
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["second", "first", "first"]);
+  });
+
+  it("does not count for an entry loaded afresh: a filtered section that is reloaded opens at its heading", () => {
+    // What a reload restores: the same address, with the state its history entry was given.
+    render(<MemoryRouter initialEntries={[{ pathname: "/page", search: "?filter=1", hash: "#first", state: IN_PLACE }]}><Page /></MemoryRouter>);
     expect(document.activeElement).toBe(heading("First"));
     expect(broughtIntoView).toEqual(["first"]);
   });

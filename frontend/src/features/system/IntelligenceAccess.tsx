@@ -31,7 +31,7 @@ export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; sta
   const [secret, setSecret] = useState("");
   // Two sentences, kept apart. A read that failed is taken back by the next read that succeeds. An
   // operation that failed stays until the next operation: a read after it says nothing about it.
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The read in force: a read answers only while its number is still this one.
@@ -51,10 +51,10 @@ export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; sta
     apiRequest<Access>("/system/intelligence").then((value) => {
       if (!active || mine !== asked.current) return;
       setAccess(value);
-      setLoadError(null);
-    }).catch(() => { if (active && mine === asked.current) setLoadError(copy.loadFailed); });
+      setLoadFailed(false);
+    }).catch(() => { if (active && mine === asked.current) setLoadFailed(true); });
     return () => { active = false; };
-  }, [copy.loadFailed, stale, settled]);
+  }, [stale, settled]);
 
   async function perform(action: "activate" | "rotate" | "refresh" | "disconnect") {
     // A read still out was asked before this, and its answer is no longer the newest.
@@ -69,7 +69,7 @@ export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; sta
         method: "POST", ...(action === "activate" ? { json: { secret: activation } } : {})
       });
       setAccess(answer);
-      setLoadError(null);
+      setLoadFailed(false);
     } catch (caught) {
       setActionError(caught instanceof ApiError ? caught.detail ?? copy.failed : copy.failed);
     } finally {
@@ -83,7 +83,10 @@ export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; sta
   }
   // A failed read is visible. A disabled preview adds no product control: its page says
   // why in one sentence rather than drawing an empty panel (#622).
-  if (!access) return loadError ? <p role="alert">{loadError}</p> : null;
+  // With no status ever read, the sentence stands alone. With one, it stays on show under a sentence
+  // that says it is the last one read and may be out of date (`copy.statusNotRefreshed`).
+  if (!access) return loadFailed ? <p role="alert">{copy.loadFailed}</p> : null;
+  const said = actionError || (loadFailed ? copy.statusNotRefreshed : null) || access.error;
   if (!access.enabled) return <p className="text-sm text-muted-foreground">{copy.notEnabled}</p>;
   const displayTime = (value: string | null) => value ? new Date(value).toLocaleString(locale) : copy.none;
   const state = copy.states[access.state as keyof typeof copy.states] ?? copy.states.unknown;
@@ -101,9 +104,7 @@ export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; sta
     </dl>
     <p className="text-sm text-muted-foreground">{copy.freshness}</p>
     <p className="text-sm text-muted-foreground">{copy.disclosure}</p>
-    {(actionError || loadError || access.error) && (
-      <p role="alert" className="text-sm text-destructive">{actionError || loadError || access.error}</p>
-    )}
+    {said && <p role="alert" className="text-sm text-destructive">{said}</p>}
     {canWrite && <>
       <label className="block text-sm" htmlFor="intelligence-activation">{copy.activation}</label>
       <input id="intelligence-activation" type="password" autoComplete="off" value={secret}

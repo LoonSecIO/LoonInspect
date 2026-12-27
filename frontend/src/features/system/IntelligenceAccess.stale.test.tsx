@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { IntelligenceAccess } from "./IntelligenceAccess";
 
@@ -124,11 +125,14 @@ describe("the paid access panel on the Data sharing page", () => {
     await answer(1, status("release-1"));
     expect(corpus()).toBe("release-1");
     expect(alerts()).toEqual([]);
-    // A later read fails: the status already shown stays, with the sentence beside it.
+    // A later read fails: the status already shown stays, under a sentence that says it is the last
+    // one read and may be out of date. It is not the sentence for a panel that never read anything.
     panel.rerender(<IntelligenceAccess canWrite stale={2} />);
     await refuse(2, new Error("503"));
     expect(corpus()).toBe("release-1");
-    expect(alerts()).toEqual([en.intelligence.loadFailed]);
+    expect(alerts()).toEqual([en.intelligence.statusNotRefreshed]);
+    expect(en.intelligence.statusNotRefreshed).toContain("may be out of date");
+    expect(de.intelligence.statusNotRefreshed).toContain("kann veraltet sein");
     // And the next one that succeeds takes the sentence away.
     panel.rerender(<IntelligenceAccess canWrite stale={3} />);
     await answer(3, status("release-2"));

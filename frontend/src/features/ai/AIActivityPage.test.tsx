@@ -269,7 +269,7 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     expect(address()).toMatch(/^\/settings\/ai\?start=[\d-]+&end=[\d-]+&purpose=changes#ai-activity$/);
   });
 
-  it("and leaves the person on the control they used: the page does not take them to the heading for it", async () => {
+  it("and does not take the keyboard to the heading for it: a filter control above the report keeps it", async () => {
     Element.prototype.scrollIntoView = vi.fn();
     section("/settings/ai?start=2026-12-01&end=2026-12-07");
     await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());

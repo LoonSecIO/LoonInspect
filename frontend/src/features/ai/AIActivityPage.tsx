@@ -31,7 +31,10 @@ export type ProviderSetup = { state: "here"; id: string } | { state: "off" } | {
  *
  *  Three things hold for it as a section that a page of its own got for free:
  *  - a filter makes the address name the section, so a filtered report that is bookmarked opens at it,
- *    and the person who set the filter is left on the control they used;
+ *    and the page does not take the keyboard to the heading for it. A filter control above the report
+ *    stays on the page and keeps the keyboard. A drilldown inside the report (a service, a purpose, a
+ *    day) is a button the new read takes away with the old report, here as on the page of its own:
+ *    where the keyboard goes then is as it was before #1396;
  *  - coming to the section reads the history again, since the settings above it can have changed what
  *    it holds without this page being opened afresh;
  *  - with the settings not drawn, the empty history does not send a reader to a setup that is not there. */

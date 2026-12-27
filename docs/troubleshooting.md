@@ -2509,9 +2509,11 @@ it; other open sessions see it at their next reload or sign-in.
    `GET /api/feature-flags`, which needs only a session, so the rest of the app is failing too.
    Reload; then read `docker compose logs app --since 15m` and § 4 above, which is the path for
    an instance that cannot serve its own settings. Nothing here is evidence about the switch.
-   While it lasts, an empty **AI Activity** further down says *Whether AI features are on has
-   not been read, so the provider setup is not shown here* in place of its link to the setup;
-   it is the same missing answer, and the same steps.
+   While it lasts, an **AI Activity** further down that is empty and has no AI service configured
+   says *Whether AI features are on has not been read, so the provider setup is not shown here*
+   in place of its link to the setup; it is the same missing answer, and the same steps. With a
+   service configured, an empty history says to check the range or use a configured AI feature, as
+   it always did.
 4. **An administrator turned it on, and your session still hides it.** Each session reads the
    flags once, when it signs in. A toggle made in another browser, another tab or by another
    person reaches yours at the next reload — ⌘R. This is deliberate and not a fault.
@@ -3405,8 +3407,10 @@ inventory sharing.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
   panel's place. The panel reads again after each **Send now** above it, since an exchange can
-  select another corpus; if that later read is the one that fails, the sentence is inside the
-  panel, beside the status it last read, and the next read that succeeds takes it away. The rest
+  select another corpus. If that later read is the one that fails, the panel keeps the status it
+  last read and says under it *This status could not be read again, so what is shown is from the
+  last read that worked and may be out of date*; the next read that succeeds takes the sentence
+  away. Same cause, same steps. The rest
   of the section, *Community contribution* and the case list, reads its
   own routes and is not affected. Whether the page draws the section at all is a separate
   matter (the three conditions above). The page asks this same route once as it loads, so if a

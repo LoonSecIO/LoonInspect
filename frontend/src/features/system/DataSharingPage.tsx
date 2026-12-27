@@ -220,8 +220,9 @@ export function DataSharingPage() {
       setSent(result.exchange);
       setPreview(null);
       setSettings(result.settings);
-      // An exchange can acquire and select another corpus, which the paid panel below shows.
-      setExchanges((sent) => sent + 1);
+      // An exchange that was sent can acquire and select another corpus, which the paid panel below
+      // shows. One the server answers as failed or skipped brought none, so nothing is read again for it.
+      if (result.exchange.outcome === "sent") setExchanges((sent) => sent + 1);
     } catch (caught) {
       // A 409 is a refusal before anything was attempted, and its detail is the
       // sentence; anything else never reached the exchange at all.

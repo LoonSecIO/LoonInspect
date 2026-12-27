@@ -25,8 +25,9 @@ const sharing = (over: Record<string, unknown> = {}) => ({ tier: "keys", submiss
   participation: receipt, ...over });
 const paid = (selectedCorpus: string, sourceAsOf: string) => ({ enabled: true, credentialPresent: true, state: "paid", updatesUntil: null,
   lastAttemptAt: null, lastRefreshAt: null, sourceAsOf, selectedCorpus, error: null });
-const exchanged = (settings: object) => ({ settings,
-  exchange: { occurredAt: at(0), outcome: "sent", endpoint: "https://api.example/exchange", revealsShed: false, error: null } });
+const exchanged = (settings: object, outcome = "sent") => ({ settings,
+  exchange: { occurredAt: at(0), outcome, endpoint: "https://api.example/exchange", revealsShed: false,
+    error: outcome === "sent" ? null : "Could not reach https://api.example." } });
 
 /** What the stubbed server answers at once, by method and path; anything else waits for `release`. */
 let answers: Record<string, () => unknown>;
@@ -107,6 +108,22 @@ describe("the real Intelligence Access section under the sharing controls (#1396
     await release("GET /system/intelligence", paid("release-2", at(-1)));
     expect([row(en.intelligence.selected), row(en.intelligence.source)]).toEqual(["release-2", new Date(at(-1)).toLocaleString("en")]);
     expect(secret().value).toBe("half-typed");
+  });
+
+  it("an exchange the server answers as failed brought no corpus: the sharing status above changes, and the paid panel is not read again", async () => {
+    // A failed exchange is an answer like any other, HTTP 200 with its row, and not an error the page catches.
+    answers["GET /system/data-sharing"] = () => sharing();
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    await loaded();
+    await screen.findByText("release-1");
+    send();
+    await release("POST /system/data-sharing/send", exchanged(sharing({ lastExchangeAt: at(0), lastExchangeOutcome: "failed" }), "failed"));
+    // The page took the new sharing status: its last exchange now reads as failed.
+    expect(screen.getByText(`${new Date(at(0)).toLocaleString("en")} (${en.system.sharing.outcomeFailed})`, { exact: false })).toBeTruthy();
+    await act(async () => { await Promise.resolve(); });
+    expect(asked("GET /system/intelligence")).toBe(1);
   });
 
   it("a send the server refuses sends nothing, so the paid panel is not read again", async () => {

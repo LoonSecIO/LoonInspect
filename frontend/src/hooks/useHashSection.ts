@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useHref, useLocation } from "react-router";
+import { useHref, useLocation, useNavigationType } from "react-router";
 
 /** How long a link's section is held in place while the page fills in. */
 export const SETTLE_MS = 5000;
@@ -35,7 +35,8 @@ interface Visit {
  * What it keeps to:
  * - **One move for one visit.** A person is taken to a section when the address comes to name it, and
  *   again when they choose a link to the section the address already names. Nothing else moves them:
- *   not a link opened in another tab or window, and not a move the page marks `IN_PLACE`.
+ *   not a link opened in another tab or window, and not a move the page marks `IN_PLACE`. That mark
+ *   is for the one move: going back or forward to the entry it made, or reloading it, is a visit.
  * - **Once they have done anything of their own, the page leaves them where they are.** A key, a
  *   wheel, a pointer, or the keyboard's place being somewhere other than where this put it: after any
  *   of those, a part of the page that arrives late (`drawn` changing) moves nothing.
@@ -49,7 +50,11 @@ interface Visit {
  */
 export function useHashSection(ids: readonly string[], drawn: unknown = true, again: readonly string[] = NONE) {
   const { hash, pathname, state } = useLocation();
-  const inPlace = (state as { inPlace?: unknown } | null)?.inPlace === true;
+  // The mark stays on the history entry it was made with. It counts for the move that made it, a push
+  // or a replace, and not for coming back to that entry or loading it afresh, which the router calls
+  // POP: a person who returns to a filtered section is taken to it like anyone else.
+  const arrived = useNavigationType();
+  const inPlace = arrived !== "POP" && (state as { inPlace?: unknown } | null)?.inPlace === true;
   // This page's address as a link to it is written, which is what a chosen link is held against.
   const page = useHref(pathname);
   const visit = useRef<Visit>({ moved: false, placed: null, release: () => {} });
