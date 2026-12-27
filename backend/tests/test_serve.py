@@ -21,6 +21,7 @@ import uvicorn
 from pydantic import ValidationError
 
 from app import serve
+from app.core import runs
 from app.core.config import Settings, settings
 
 _RULE = "a proxy's idle timeout must be shorter than the app's keep-alive"
@@ -68,9 +69,12 @@ def test_the_mac_apps_socket_is_the_one_served(monkeypatch: pytest.MonkeyPatch) 
         assert served == [[held], None]
 
 
-async def test_whoever_asked_before_the_server_was_up_is_hung_up_on() -> None:
+async def test_whoever_asked_before_the_server_was_up_is_hung_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
     # On the Mac app's socket a request can wait while no server runs, and its caller give up meanwhile.
     asked: list[str] = []
+    # Stopping the server below tells the process to accept no more runs; the tests after this one start some.
+    monkeypatch.setattr(runs, "_stopping", False)
+    monkeypatch.setattr(runs, "_ending", {})
 
     async def app(scope, receive, send) -> None:
         asked.append(scope["path"])

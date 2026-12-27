@@ -52,6 +52,18 @@ enum FindHarness {
             try await web.evaluateJavaScript("window.getSelection()?.anchorNode?.parentElement?.closest('p')?.id || ''") as? String ?? ""
         }
 
+        /// Chooses the item and waits until the selection has moved to another occurrence, which it answers.
+        func move(_ name: String) async throws -> String {
+            let from = try await selected(), deadline = Date().addingTimeInterval(8)
+            try action(name)
+            while Date() < deadline {
+                let now = try await selected()
+                if !now.isEmpty && now != from { return now }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            throw HarnessFailure.failed("\(name) did not select another rendered occurrence than \(from)")
+        }
+
         window.makeKeyAndOrderFront(nil)
         let previousDelegate = NSApp.delegate
         NSApp.delegate = delegate
@@ -65,15 +77,13 @@ enum FindHarness {
         try await found("Needle")
         print("PASS: native Cmd-F menu opens a focused Find bar and WebKit finds page text")
         let first = try await selected()
-        try action("Find Next")
-        try await Task.sleep(for: .milliseconds(150))
-        let second = try await selected()
-        try check(first != second && !first.isEmpty && !second.isEmpty, "Find Next did not select a different rendered occurrence")
-        try action("Find Previous")
-        try await Task.sleep(for: .milliseconds(150))
-        try check(try await selected() == first, "Find Previous did not return to the previous occurrence")
-        for _ in 0..<3 { try action("Find Next"); try await Task.sleep(for: .milliseconds(100)) }
-        try check(try await selected() == first, "Finding did not wrap across three occurrences")
+        let second = try await move("Find Next")
+        try check(!first.isEmpty, "The first occurrence was not selected")
+        try check(try await move("Find Previous") == first, "Find Previous did not return to the previous occurrence")
+        try check(try await move("Find Next") == second, "Find Next did not select the occurrence it selected before")
+        let third = try await move("Find Next")
+        try check(third != first, "Find Next did not reach the third occurrence")
+        try check(try await move("Find Next") == first, "Finding did not wrap across three occurrences")
         print("PASS: next, previous, and wrap select the expected rendered occurrences")
 
         matchCase.performClick(nil)
