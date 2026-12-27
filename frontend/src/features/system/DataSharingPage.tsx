@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Download, RefreshCw, Send } from "lucide-react";
+import { HeadingsDown } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { PERMISSIONS } from "@/features/auth/types";
 import { useHasPermission } from "@/features/auth/store";
@@ -25,8 +26,13 @@ import { PromotedApps } from "@/features/system/PromotedApps";
 import { endpointHost, sendNowAvailability } from "@/features/system/sendNow";
 import { ApiError } from "@/config/api";
 import { env } from "@/config/env";
+import { useHashSection } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
-import { sharingPointer, useIntelligenceStore } from "@/features/system/intelligenceStore";
+import { INTELLIGENCE_ACCESS_SECTION, IntelligenceAccessPage } from "@/features/system/IntelligenceAccessPage";
+import { INTELLIGENCE_ACCESS, sharingPointer, useIntelligenceStore } from "@/features/system/intelligenceStore";
+
+/** The one section of this page an address can name. */
+const SECTIONS = [INTELLIGENCE_ACCESS_SECTION] as const;
 
 const TIERS: SharingTier[] = ["reveal", "keys", "off"];
 
@@ -34,6 +40,14 @@ export function DataSharingPage() {
   const { t, locale } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const pointer = useIntelligenceStore((state) => sharingPointer(state.enabled, state.receipts));
+  // Intelligence Access is this page's last section (#1396), drawn while it has something for this
+  // reader: the paid preview, contribution receipts, or a case to withdraw. That is the verdict its
+  // own Settings entry was listed by (`intelligenceStore`). An address that names the section draws it
+  // whatever the verdict, as the section's own address always opened its page, listed or not: that is
+  // where an administrator still reads a case that expired or closed long ago. So nobody sees more or
+  // less of it than before.
+  const intelligenceListed = useIntelligenceStore((state) => state.answering.has(INTELLIGENCE_ACCESS));
+  const intelligenceDrawn = useLocation().hash === `#${INTELLIGENCE_ACCESS_SECTION}` || intelligenceListed;
 
   const [settings, setSettings] = useState<DataSharingSettings | null>(null);
   const [globsDraft, setGlobsDraft] = useState("");
@@ -204,6 +218,9 @@ export function DataSharingPage() {
     }
   }
 
+  // The section sits under everything the settings draw, so it is looked for again once they have.
+  useHashSection(SECTIONS, `${intelligenceDrawn}:${settings !== null}`);
+
   if (!settings) {
     return <p className="text-sm text-muted-foreground">{error ?? t.auth.loading}</p>;
   }
@@ -240,11 +257,12 @@ export function DataSharingPage() {
         <p className="mt-1 text-sm text-muted-foreground">{t.system.sharing.pageDescription}</p>
       </div>
 
-      {/* Paid access and the contribution receipt have their own page (#622, #706): sharing describes uploads only. */}
-      {pointer && (
+      {/* Paid access and the contribution receipt have their own section, last on this page (#622, #706,
+          #1396): the controls between here and there describe uploads only. */}
+      {pointer && intelligenceListed && (
         <p className="text-sm">
           {t.intelligence.pointer[pointer]}{" "}
-          <Link to="/settings/intelligence-access" className="underline underline-offset-4">
+          <Link to={`#${INTELLIGENCE_ACCESS_SECTION}`} className="underline underline-offset-4">
             {t.nav.intelligenceAccess}
           </Link>
         </p>
@@ -538,6 +556,12 @@ export function DataSharingPage() {
           {t.system.sharing.downloadLog}
         </Button>
       </section>
+
+      {intelligenceDrawn && (
+        <HeadingsDown>
+          <IntelligenceAccessPage />
+        </HeadingsDown>
+      )}
     </div>
   );
 }

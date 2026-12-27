@@ -1,3 +1,4 @@
+import { Heading } from "@/components/Heading";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
@@ -52,7 +53,7 @@ export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
   const displayTime = (value: string | null) => value ? new Date(value).toLocaleString(locale) : copy.none;
   const state = copy.states[access.state as keyof typeof copy.states] ?? copy.states.unknown;
   return <section className="space-y-3 rounded-md border p-4" aria-label={copy.paidTitle}>
-    <h2 className="font-semibold">{copy.paidTitle}</h2>
+    <Heading level={2} className="font-semibold">{copy.paidTitle}</Heading>
     <p className="text-sm text-muted-foreground">{copy.description}</p>
     <dl className="grid grid-cols-2 gap-2 text-sm">
       <dt>{copy.state}</dt><dd>{state}</dd>

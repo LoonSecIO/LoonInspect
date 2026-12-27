@@ -339,7 +339,7 @@ model at every caller's budget against it.
 The built-in MCP endpoint gives a user-configured assistant bounded access to fleet
 records and explicitly permitted refresh actions. It requires the existing `ai_features`
 master flag and a separate, default-off organization consent, `mcp_access`, under
-**Settings → AI connections**. It does not use `ai_inference`, because LoonInspect is
+**Settings → AI → AI connections**. It does not use `ai_inference`, because LoonInspect is
 returning data to an external client rather than choosing or calling a model provider.
 
 The external client may send that data onward. The consent names the field categories

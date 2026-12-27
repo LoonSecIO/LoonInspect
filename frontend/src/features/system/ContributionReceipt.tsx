@@ -1,3 +1,4 @@
+import { Heading } from "@/components/Heading";
 import { useEffect, useState } from "react";
 import { ApiError } from "@/config/api";
 import { getDataSharing, type DataSharingSettings } from "@/features/system/api";
@@ -27,7 +28,7 @@ export function ContributionReceiptView({ read, copy, locale }: ViewProps) {
     at ? new Date(at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : absent;
   return (
     <section className="space-y-3 rounded-md border p-4" aria-label={words.title}>
-      <h2 className="font-semibold">{words.title}</h2>
+      <Heading level={2} className="font-semibold">{words.title}</Heading>
       <p className="text-sm text-muted-foreground">{words.description}</p>
       {!receipt.enabled && <p className="text-sm">{words.receiptsOff}</p>}
       {receipt.enabled && sharing.envDisabled && state === "idle" && <p className="text-sm">{words.envOverride}</p>}

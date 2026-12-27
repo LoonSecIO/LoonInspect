@@ -1,3 +1,4 @@
+import { Heading } from "@/components/Heading";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
@@ -17,7 +18,7 @@ export function SubmissionCasesView({ read, copy, locale, now, acts = {}, on = {
   const when = (at: string) => new Date(at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
   return (
     <section className="space-y-3 rounded-md border p-4" aria-label={copy.title}>
-      <h2 className="font-semibold">{copy.title}</h2>
+      <Heading level={2} className="font-semibold">{copy.title}</Heading>
       <p className="text-sm text-muted-foreground">{copy.description}</p>
       {read.state === "loading" && <p className="text-sm text-muted-foreground"><LoonLoading label={copy.loading} /></p>}
       {read.state === "failed" && <p role="alert" className="text-sm text-destructive">{read.said ?? copy.loadFailed}</p>}

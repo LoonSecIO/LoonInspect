@@ -33,7 +33,7 @@ describe.each([en, de])("vulnerability access guidance", t => {
   it("shows the paid route to readers with settings access when the preview is enabled", () => {
     useIntelligenceStore.setState({ enabled: true });
     show(null, true);
-    expect(screen.getByRole("link", { name: t.nav.intelligenceAccess }).getAttribute("href")).toBe("/settings/intelligence-access");
+    expect(screen.getByRole("link", { name: t.nav.intelligenceAccess }).getAttribute("href")).toBe("/settings/data-sharing#intelligence-access");
   });
 
   it("keeps restricted settings links out of viewer guidance", () => {

@@ -1,3 +1,4 @@
+import { Heading } from "@/components/Heading";
 import { useLocale } from "@/i18n/LocaleContext";
 import { formats, type ActivityMetrics, type ActivityReport } from "./activity";
 
@@ -35,7 +36,7 @@ export function ActivitySummary({ report: r, select }: { report: ActivityReport;
       {r.state === "no_calls" && <p role="status" className="rounded-lg border p-4">{s.noCalls} {r.configuredServices.length ? s.noCallsConfigured : s.noCallsUnconfigured}</p>}
       {r.state === "no_matches" && <p role="status" className="rounded-lg border p-4">{s.noMatches}</p>}
       {(r.state === "ready" || (r.state === "unavailable" && m.attempts > 0)) && <>
-        <section className="space-y-3"><h3 className="font-semibold">{s.servicesTitle}</h3>
+        <section className="space-y-3"><Heading level={3} className="font-semibold">{s.servicesTitle}</Heading>
           <div className="overflow-x-auto rounded-lg border"><table className="w-full text-left text-sm"><thead className="bg-muted/50"><tr>
             {s.serviceColumns.map(label => <th className="p-3" key={label} scope="col">{label}</th>)}
           </tr></thead><tbody>{r.services.map(service => <tr className="border-t" key={service.serviceId}>
@@ -48,11 +49,11 @@ export function ActivitySummary({ report: r, select }: { report: ActivityReport;
           </tr>)}</tbody></table></div>
         </section>
         <div className="grid gap-5 lg:grid-cols-2">
-          <section className="rounded-lg border p-4"><h3 className="font-semibold">{s.purposesTitle}</h3><ul className="mt-3 space-y-2">{r.purposes.map(purpose => <li key={purpose.feature}>
+          <section className="rounded-lg border p-4"><Heading level={3} className="font-semibold">{s.purposesTitle}</Heading><ul className="mt-3 space-y-2">{r.purposes.map(purpose => <li key={purpose.feature}>
             <button className="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-muted" onClick={() => select("purpose", purpose.feature)}>
               <span className="underline underline-offset-4">{purpose.label}</span><span className="font-semibold tabular-nums">{s.attemptCount(count(purpose.attempts))}</span>
             </button></li>)}</ul></section>
-          <section className="rounded-lg border p-4"><h3 className="font-semibold">{s.trendTitle}</h3><p className="mt-1 text-xs text-muted-foreground">{s.trendHelp}</p>
+          <section className="rounded-lg border p-4"><Heading level={3} className="font-semibold">{s.trendTitle}</Heading><p className="mt-1 text-xs text-muted-foreground">{s.trendHelp}</p>
             <div className="mt-3 flex h-32 items-stretch gap-0.5" role="group" aria-label={s.trendGroup}>{r.trend.map(day => <button key={day.day}
               className="group flex min-w-0 flex-1 flex-col justify-end rounded-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
               aria-label={s.day(day.day, count(day.attempts))} title={s.day(day.day, count(day.attempts))}

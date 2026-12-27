@@ -72,9 +72,9 @@ export const en = {
     notEnabled: "Paid access is not enabled in this instance's configuration.",
     // Data sharing's link to this page names the routes on here (#706).
     pointer: {
-      paid: "Paid intelligence access has its own page:",
-      receipts: "Contribution receipts, which a consenting exchange earns, have their own page:",
-      both: "Paid intelligence access and contribution receipts have their own page:"
+      paid: "Paid intelligence access has its own section, last on this page:",
+      receipts: "Contribution receipts, which a consenting exchange earns, have their own section, last on this page:",
+      both: "Paid intelligence access and contribution receipts have their own section, last on this page:"
     },
     state: "Last reported access", credential: "Stored credential", present: "Present (redacted)", none: "Not available",
     until: "Updates authorized until", attempt: "Last update attempt", refresh: "Last completed paid refresh",
@@ -116,7 +116,7 @@ export const en = {
     }
   },
   submissionCases: {
-    // #623: Settings › Intelligence Access, the organization's cases; the dialog's words are `submissions`.
+    // #623: Settings › Data Sharing › Intelligence Access, the organization's cases; the dialog's words are `submissions`.
     // #687: the list's scope is this organization; "this instance" only where the instance itself acts (what it clears, the answer it gave).
     title: "Coverage requests and match reports",
     description: "Cases this organization sent with Request coverage or Report an incorrect match, newest first. Private to this organization: only its administrators see them, and the key each case travels under is never shown.",
@@ -152,7 +152,7 @@ export const en = {
     sharing: {
       // Sharing describes uploads; paid intelligence is a separate opt-in surface (#622).
       pageDescription:
-        "These controls govern community inventory contributions. A consenting exchange may return vulnerability intelligence. Paid intelligence access, where enabled, is separate, has its own page, and does not require sharing.",
+        "These controls govern community inventory contributions. A consenting exchange may return vulnerability intelligence. Paid intelligence access, where enabled, is separate, has its own section at the end of this page, and does not require sharing.",
       envLocked:
         "COMMUNITY_SHARING=false is set in the environment — the .env file beside docker-compose.yml. Nothing is shared while it is set, whatever is chosen below. A choice made here is recorded and takes effect once that line is removed and the container restarted (docker compose up -d).",
       readOnlyRole:
@@ -167,7 +167,7 @@ export const en = {
         "Daily pseudonymous inventory keys with install counts. Never answers requests for app names — contributes prevalence signal only.",
       tierOff: "Off",
       tierOffHelp:
-        "Stops community inventory uploads. Paid access, when enabled, is managed separately above.",
+        "Stops community inventory uploads. Paid access, when enabled, is managed separately, in the last section of this page.",
       disclosureHeading: "What is shared",
       disclosureShared:
         "Shared daily, per tenant: content-hash keys of installed applications with install counts, OS version-and-build tuples, hardware model-and-architecture tuples, the pseudonymous submission ID below, and this container's build version. Counts are summed across devices before anything leaves — never per-device rows.",
@@ -1940,7 +1940,7 @@ export const en = {
     excluded: (bundleId: string, pattern: string) => `${bundleId} matches “${pattern}” on this organization's data-sharing exclusion list.`,
     override: "Send this one case anyway: a one-time override. The exclusion list stays as it is.",
     permission: "I give permission to send this one case only, for internal investigation and improving the intelligence. Publishing a private app's identity needs separate permission. This changes no ongoing consent and earns no updates.",
-    send: "Send", close: "Close", state: (word: string) => `Case state: ${word}`, follow: "Follow this case under Settings › Intelligence Access.",
+    send: "Send", close: "Close", state: (word: string) => `Case state: ${word}`, follow: "Follow this case under Settings › Data Sharing › Intelligence Access.",
     failed: "The request failed, and this instance gave no reason. Try again: a repeated Send reaches the same open case, never a second one. If it keeps failing, read docker compose logs app.",
     // Report an incorrect match (#623): one finding of a `covered` build, sent with the release that produced it.
     reportMatch: "Report an incorrect match", findingLabel: "The finding that does not apply to this build",

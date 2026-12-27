@@ -72,9 +72,9 @@ export const de: Translations = {
     paidTitle: "Bezahlter Zugang",
     notEnabled: "Der bezahlte Zugang ist in der Konfiguration dieser Instanz nicht aktiviert.",
     pointer: {
-      paid: "Der bezahlte Zugang hat eine eigene Seite:",
-      receipts: "Beitragsquittungen, die ein zustimmender Austausch erwirbt, haben eine eigene Seite:",
-      both: "Der bezahlte Zugang und die Beitragsquittungen haben eine eigene Seite:"
+      paid: "Der bezahlte Zugang hat einen eigenen Abschnitt, den letzten auf dieser Seite:",
+      receipts: "Beitragsquittungen, die ein zustimmender Austausch erwirbt, haben einen eigenen Abschnitt, den letzten auf dieser Seite:",
+      both: "Der bezahlte Zugang und die Beitragsquittungen haben einen eigenen Abschnitt, den letzten auf dieser Seite:"
     },
     state: "Zuletzt gemeldeter Zugang", credential: "Gespeicherter Zugangsschlüssel", present: "Vorhanden (ausgeblendet)", none: "Nicht verfügbar",
     until: "Updates autorisiert bis", attempt: "Letzter Updateversuch", refresh: "Letzte abgeschlossene bezahlte Aktualisierung",
@@ -144,7 +144,7 @@ export const de: Translations = {
     dismissUpdate: "Update-Hinweis ausblenden",
     sharing: {
       pageDescription:
-        "Diese Einstellungen steuern Beiträge aus dem Community-Inventar. Ein freigegebener Austausch kann Sicherheitsinformationen liefern. Bezahlter Zugang ist, sofern aktiviert, unabhängig, hat eine eigene Seite und erfordert keine Inventarfreigabe.",
+        "Diese Einstellungen steuern Beiträge aus dem Community-Inventar. Ein freigegebener Austausch kann Sicherheitsinformationen liefern. Bezahlter Zugang ist, sofern aktiviert, unabhängig, hat einen eigenen Abschnitt am Ende dieser Seite und erfordert keine Inventarfreigabe.",
       envLocked:
         "COMMUNITY_SHARING=false ist in der Umgebung gesetzt — in der Datei .env neben docker-compose.yml. Solange es gesetzt ist, wird nichts geteilt, unabhängig von der Auswahl unten. Eine hier getroffene Wahl wird gespeichert und greift, sobald die Zeile entfernt und der Container neu gestartet wurde (docker compose up -d).",
       readOnlyRole:
@@ -159,7 +159,7 @@ export const de: Translations = {
         "Täglich pseudonyme Inventarschlüssel mit Installationszahlen. Anfragen nach App-Namen werden nie beantwortet — es wird ausschließlich Verbreitungssignal beigetragen.",
       tierOff: "Aus",
       tierOffHelp:
-        "Stoppt Community-Inventarübertragungen. Bezahlter Zugang wird, sofern aktiviert, oben separat verwaltet.",
+        "Stoppt Community-Inventarübertragungen. Bezahlter Zugang wird, sofern aktiviert, separat verwaltet, im letzten Abschnitt dieser Seite.",
       disclosureHeading: "Was geteilt wird",
       disclosureShared:
         "Täglich pro Tenant geteilt: Content-Hash-Schlüssel installierter Anwendungen mit Installationszahlen, Tupel aus OS-Version und Build, Tupel aus Hardware-Modell und Architektur, die pseudonyme Übermittlungs-ID unten und die Build-Version dieses Containers. Zahlen werden vor dem Versand über Geräte summiert — nie einzelne Gerätezeilen.",
@@ -1924,7 +1924,7 @@ export const de: Translations = {
     excluded: (bundleId: string, pattern: string) => `${bundleId} passt auf „${pattern}“ unter den ausgeschlossenen Bundle-IDs der Datenfreigabe dieser Organisation.`,
     override: "Diesen einen Fall trotzdem senden: eine einmalige Ausnahme. Die Ausschlussliste bleibt, wie sie ist.",
     permission: "Ich erlaube, nur diesen einen Fall zu senden, zur internen Untersuchung und zur Verbesserung der Sicherheitsinformationen. Für die Veröffentlichung der Identität einer privaten App ist eine gesonderte Erlaubnis nötig. Das ändert keine laufende Einwilligung und begründet keinen Anspruch auf Updates.",
-    send: "Senden", close: "Schließen", state: (word: string) => `Stand des Falls: ${word}`, follow: "Diesen Fall unter Einstellungen › Informationszugang verfolgen.",
+    send: "Senden", close: "Schließen", state: (word: string) => `Stand des Falls: ${word}`, follow: "Diesen Fall unter Einstellungen › Datenfreigabe › Informationszugang verfolgen.",
     failed: "Die Anfrage ist fehlgeschlagen, und diese Instanz nannte keinen Grund. Versuchen Sie es erneut: Ein wiederholtes Senden erreicht denselben offenen Fall, nie einen zweiten. Schlägt es weiter fehl, lesen Sie docker compose logs app.",
     // Falsche Zuordnung melden (#623): ein Fund eines geprüften Builds, gesendet mit dem Release, das ihn ergab.
     reportMatch: "Falsche Zuordnung melden", findingLabel: "Der Fund, der auf diesen Build nicht zutrifft",

@@ -18,6 +18,10 @@ import { AppRoutes } from "@/routes";
  * The Settings addresses as a saved link meets them (#1248): opened directly, by each
  * role, with the AI switch either way, and walked back and forward. Every page is a
  * stand-in that prints its own address, so a test reads which page a route drew.
+ *
+ * Since #1396 three of the thirteen addresses are sections of another page. The page that
+ * holds AI's three is the product's own (`AIPage`), with a stand-in for each section that
+ * prints its section, so a test reads which sections an account was shown.
  */
 const reader = vi.hoisted(() => ({ grants: [] as string[] }));
 vi.mock("@/features/auth/store", async original => ({
@@ -31,10 +35,11 @@ vi.mock("@/features/mdm/ConnectionsPage", () => ({ ConnectionsPage: () => <p>pag
 vi.mock("@/features/changes/ChangeTrackingPage", () => ({ ChangeTrackingPage: () => <p>page /settings/change-tracking</p> }));
 vi.mock("@/features/destinations/DestinationsPage", () => ({ DestinationsPage: () => <p>page /settings/destinations</p> }));
 vi.mock("@/features/ai/AISettingsPage", () => ({ AISettingsPage: () => <p>page /settings/ai</p> }));
-vi.mock("@/features/ai/AIActivityPage", () => ({ AIActivityPage: () => <p>page /settings/ai/activity</p> }));
-vi.mock("@/features/mcp/McpSettingsPage", () => ({ McpSettingsPage: () => <p>page /settings/ai-connections</p> }));
+// A section stand-in says whether it was drawn as a section, with the id an address can name, or as a page of its own.
+vi.mock("@/features/ai/AIActivityPage", () => ({ AIActivityPage: ({ section }: { section?: string }) => <p>{section ? `section ${section}` : "alone activity"}</p> }));
+vi.mock("@/features/mcp/McpSettingsPage", () => ({ McpSettingsPage: ({ section }: { section?: string }) => <p>{section ? `section ${section}` : "alone connections"}</p> }));
 vi.mock("@/features/system/DataSharingPage", () => ({ DataSharingPage: () => <p>page /settings/data-sharing</p> }));
-vi.mock("@/features/system/IntelligenceAccessPage", () => ({ IntelligenceAccessPage: () => <p>page /settings/intelligence-access</p> }));
+vi.mock("@/features/system/IntelligenceAccessPage", () => ({ INTELLIGENCE_ACCESS_SECTION: "intelligence-access", IntelligenceAccessPage: () => <p>section intelligence-access</p> }));
 vi.mock("@/features/accounts/AccountsPage", () => ({ AccountsPage: () => <p>page /settings/accounts</p> }));
 vi.mock("@/features/tokens/ApiTokensPage", () => ({ ApiTokensPage: () => <p>page /settings/api-tokens</p> }));
 vi.mock("@/features/accounts/MyAccountPage", () => ({ MyAccountPage: () => <p>page /settings/my-account</p> }));
@@ -55,8 +60,14 @@ type Role = keyof typeof ROLES;
 
 const settings = navigationItems.find(item => item.labelKey === "settings");
 const DECLARED = (settings?.children ?? []).map(child => child.to);
-/** Intelligence Access is listed only while its store says the page has something to show.
- *  These tests hold that answer at yes, so the list is decided by role and switch alone. */
+/** The three addresses that were pages until #1396, and where each one's section is now. */
+const MOVED = {
+  "/settings/ai/activity": "/settings/ai#ai-activity",
+  "/settings/ai-connections": "/settings/ai#ai-connections",
+  "/settings/intelligence-access": "/settings/data-sharing#intelligence-access"
+} as const;
+/** What `intelligenceStore` hands the list while Intelligence Access has something to show. No entry
+ *  follows it since #1396, and these tests hold it at yes to show that. */
 const ANSWERING = new Set(["intelligenceAccess"]);
 const flags = (ai: boolean) => new Set(ai ? ["ai_features"] : []);
 const listed = (role: Role, ai: boolean) =>
@@ -72,8 +83,8 @@ function History() {
   return <><button onClick={() => void navigate(-1)}>back</button><button onClick={() => void navigate(1)}>forward</button></>;
 }
 
-function open(entries: string[], role: Role, ai = true, at = entries.length - 1) {
-  reader.grants = [...ROLES[role]];
+function open(entries: string[], role: Role | readonly string[], ai = true, at = entries.length - 1) {
+  reader.grants = [...(typeof role === "string" ? ROLES[role] : role)];
   useFeatureFlagStore.setState({ read: "read", enabled: flags(ai) });
   render(
     <MemoryRouter initialEntries={entries} initialIndex={at}>
@@ -89,6 +100,9 @@ function open(entries: string[], role: Role, ai = true, at = entries.length - 1)
 
 /** Which page stand-in is on screen, or `null` where the route refused. */
 const page = () => screen.queryByText(/^page \//)?.textContent?.slice("page ".length) ?? null;
+/** What Settings › AI drew, top to bottom: the settings (as their page stand-in), each section, and a
+ *  folded page drawn alone because it is the only one this account may see. */
+const drawn = () => screen.queryAllByText(/^(page \/settings\/ai$|section |alone )/).map(one => one.textContent);
 /** The headings of the groups in the list, and the one a person is in. */
 const currentGroup = () => screen.getAllByRole("group").map(group => group.querySelector("p")).find(p => p?.dataset.current === "true")?.textContent;
 
@@ -107,7 +121,7 @@ afterEach(() => {
 });
 
 describe("a saved Settings link", () => {
-  it("the route table holds the thirteen Settings addresses the list declares, and no other", () => {
+  it("the route table holds the ten Settings addresses the list declares and the three that became sections, and no other", () => {
     const paths: string[] = [];
     const walk = (node: ReactNode) => Children.forEach(node, child => {
       if (!isValidElement<{ path?: string; children?: ReactNode }>(child)) return;
@@ -116,8 +130,8 @@ describe("a saved Settings link", () => {
     });
     walk(AppRoutes());
     const routed = paths.filter(path => path.startsWith("settings/")).map(path => "/" + path).sort();
-    expect(routed).toEqual([...DECLARED].sort());
-    expect(routed).toHaveLength(13);
+    expect(DECLARED).toHaveLength(10);
+    expect(routed).toEqual([...DECLARED, ...Object.keys(MOVED)].sort());
     // Six top-level entries, as in 1.8. Grouping happens inside Settings and adds none.
     expect(navigationItems.map(item => item.labelKey)).toEqual(["overview", "ask", "devices", "patchPlans", "posture", "settings"]);
   });
@@ -128,8 +142,11 @@ describe("a saved Settings link", () => {
       for (const address of DECLARED) {
         open([address], role, ai);
         // Listed means it opens, so no entry points at a refusal. Not listed means refused, so
-        // a bookmark kept from a wider role reads why instead of drawing a page.
-        expect([address, ai, page()]).toEqual([address, ai, shown.includes(address) ? address : null]);
+        // a bookmark kept from a wider role reads why instead of drawing a page. Settings › AI
+        // opens when it draws at least one of its sections, with the switch on or off.
+        const opened = address === "/settings/ai" ? drawn().length > 0 : page() === address;
+        expect([address, ai, opened]).toEqual([address, ai, shown.includes(address)]);
+        expect(!opened && screen.queryByRole("heading", { name: en.auth.noAccessTitle }) === null).toBe(false);
         expect(screen.getByRole("status").textContent ?? "").toBe(address);
         cleanup();
       }
@@ -145,46 +162,103 @@ describe("a saved Settings link", () => {
   });
 });
 
-describe("direct entry into Settings › AI", () => {
+describe("the three addresses that became sections (#1396)", () => {
+  it.each(Object.entries(MOVED))("%s opens %s", (old, now) => {
+    open([old], "admin");
+    expect(screen.getByRole("status").textContent).toBe(now);
+    expect(page()).toBe(now.split("#")[0]);
+  });
+
+  it("carries what followed the `?`, so a saved filter of AI Activity still filters", () => {
+    open(["/settings/ai/activity?start=2026-12-01&end=2026-12-07&service=local"], "admin");
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=local#ai-activity");
+    expect(drawn()).toContain("section ai-activity");
+  });
+
+  it("leaves no stop of its own in the history: Back goes to where the person was", () => {
+    open(["/settings/accounts", "/settings/ai-connections"], "admin");
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai#ai-connections");
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(screen.getByRole("status").textContent).toBe("/settings/accounts");
+    fireEvent.click(screen.getByRole("button", { name: "forward" }));
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai#ai-connections");
+  });
+
+  it("is refused for a viewer by the page it opens, in the words every guard uses", () => {
+    for (const old of Object.keys(MOVED)) {
+      open([old], "viewer");
+      expect(screen.getByRole("heading", { name: en.auth.noAccessTitle })).toBeTruthy();
+      expect([page(), drawn()]).toEqual([null, []]);
+      cleanup();
+    }
+  });
+});
+
+describe("Settings › AI, three sections under three rules (#1396)", () => {
   it.each([["en", en], ["de", de]] as const)("opens the page and marks its place in the list, in %s", (locale, words) => {
     localStorage.setItem("locale", locale);
     open(["/settings/ai"], "admin");
-    expect(page()).toBe("/settings/ai");
+    expect(drawn()).toEqual(["page /settings/ai", "section ai-activity", "section ai-connections"]);
     expect(screen.getByRole("link", { name: words.nav.ai }).getAttribute("aria-current")).toBe("page");
     expect(currentGroup()).toBe(words.navGroups.ai);
-    // AI Activity sits one level below the same address and must not read as current too.
-    expect(screen.getByRole("link", { name: words.nav.aiActivity }).getAttribute("aria-current")).toBeNull();
+    // The two folded pages have no entry of their own any more.
+    expect(screen.queryByRole("link", { name: words.nav.aiActivity })).toBeNull();
+    expect(screen.queryByRole("link", { name: words.mcp.title })).toBeNull();
   });
 
-  it("with the switch off, says so and points an administrator at Feature Flags; the list drops the entry", () => {
+  it("each section keeps its own permission, and an account that may see one section finds that one", () => {
+    // The settings and the activity need SYSTEM_READ. The connections need TOKEN_CREATE.
+    open(["/settings/ai"], [P.SYSTEM_READ]);
+    expect(drawn()).toEqual(["page /settings/ai", "section ai-activity"]);
+    cleanup();
+    // Alone on the page, the connections are drawn as the page they were.
+    open(["/settings/ai"], [P.TOKEN_CREATE]);
+    expect(drawn()).toEqual(["alone connections"]);
+    expect(screen.queryByRole("heading", { name: en.flagGate.areas.ai_features.offTitle })).toBeNull();
+    cleanup();
+    // Neither: refused. Every other permission together changes nothing.
+    open(["/settings/ai"], Object.values(P).filter(one => one !== P.SYSTEM_READ && one !== P.TOKEN_CREATE));
+    expect(drawn()).toEqual([]);
+    expect(screen.getByRole("heading", { name: en.auth.noAccessTitle })).toBeTruthy();
+  });
+
+  it("with the switch off, the settings' place says so and points an administrator at Feature Flags; the history and the connections stay", () => {
     open(["/settings/ai"], "admin", false);
-    expect(page()).toBeNull();
+    expect(drawn()).toEqual(["section ai-activity", "section ai-connections"]);
     expect(screen.getByRole("heading", { name: en.flagGate.areas.ai_features.offTitle })).toBeTruthy();
     expect(screen.getByRole("link", { name: en.flagGate.featureFlagsLink }).getAttribute("href")).toBe("/settings/feature-flags");
-    expect(screen.queryByRole("link", { name: en.nav.ai })).toBeNull();
-    // The rest of the AI group is still there, so the way back to the switch's neighbours is one glance.
-    expect(within(screen.getByRole("group", { name: en.navGroups.ai })).getAllByRole("link").map(link => link.textContent))
-      .toEqual([en.nav.aiActivity, en.nav.aiConnections]);
+    // The entry is still listed and still marks the page: AI Activity is read here with inference off.
+    expect(screen.getByRole("link", { name: en.nav.ai }).getAttribute("aria-current")).toBe("page");
   });
 
   it("with the switch off and no right to flip it, names who can and offers no link", () => {
     open(["/settings/ai"], "analyst", false);
     expect(screen.getByRole("heading", { name: en.flagGate.areas.ai_features.offTitle })).toBeTruthy();
     expect(screen.queryByRole("link", { name: en.flagGate.featureFlagsLink })).toBeNull();
+    expect(drawn()).toEqual(["section ai-activity", "section ai-connections"]);
+  });
+
+  it("the switch decides nothing for an account that holds only the connections' permission", () => {
+    for (const ai of [true, false]) {
+      open(["/settings/ai"], [P.TOKEN_CREATE], ai);
+      expect(drawn()).toEqual(["alone connections"]);
+      cleanup();
+    }
   });
 
   it("refuses a viewer on permission whichever way the switch is", () => {
     for (const ai of [true, false]) {
       open(["/settings/ai"], "viewer", ai);
       expect(screen.getByRole("heading", { name: en.auth.noAccessTitle })).toBeTruthy();
+      expect(drawn()).toEqual([]);
       cleanup();
     }
   });
 
-  it("draws neither the page nor a refusal until the switches have been read", () => {
+  it("draws neither the settings nor a refusal until the switches have been read, and the sections that follow no switch are there", () => {
     open(["/settings/ai"], "admin");
     act(() => useFeatureFlagStore.setState({ read: "loading" }));
-    expect(page()).toBeNull();
+    expect(drawn()).toEqual(["section ai-activity", "section ai-connections"]);
     expect(screen.getByText(en.flagGate.checking)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: en.flagGate.areas.ai_features.offTitle })).toBeNull();
   });
@@ -200,13 +274,13 @@ it("back and forward keep each address, its page and its place in the list", () 
   fireEvent.click(screen.getByRole("button", { name: "forward" }));
   expect(here()).toEqual(["/settings/accounts", "/settings/accounts", en.navGroups.access]);
   // A link in the list moves on from there like any other step.
-  fireEvent.click(screen.getByRole("link", { name: en.nav.aiActivity }));
-  expect(here()).toEqual(["/settings/ai/activity", "/settings/ai/activity", en.navGroups.ai]);
+  fireEvent.click(screen.getByRole("link", { name: en.nav.dataSharing }));
+  expect(here()).toEqual(["/settings/data-sharing", "/settings/data-sharing", en.navGroups.sharing]);
   fireEvent.click(screen.getByRole("button", { name: "back" }));
   expect(here()).toEqual(["/settings/accounts", "/settings/accounts", en.navGroups.access]);
   // At each step the list brought the page's own entry into view: the entry, never its
   // section's link, which is also current on Connections.
-  expect(broughtIntoView).toEqual([en.nav.ai, en.nav.connections, en.nav.ai, en.nav.accounts, en.nav.aiActivity, en.nav.accounts]);
+  expect(broughtIntoView).toEqual([en.nav.ai, en.nav.connections, en.nav.ai, en.nav.accounts, en.nav.dataSharing, en.nav.accounts]);
 });
 
 it.each([["en", en], ["de", de]] as const)("the narrow-screen drawer lists the same groups in %s and closes on a choice", (locale, words) => {
@@ -228,7 +302,7 @@ it.each([["en", en], ["de", de]] as const)("the narrow-screen drawer lists the s
   expect(drawer.getByRole("link", { name: words.nav.ai }).getAttribute("aria-current")).toBe("page");
   // The drawer is shorter than its list: it opens on the entry for the page a person is on.
   expect(broughtIntoView).toEqual([words.nav.ai]);
-  fireEvent.click(drawer.getByRole("link", { name: words.nav.aiActivity }));
+  fireEvent.click(drawer.getByRole("link", { name: words.nav.dataSharing }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("status").textContent).toBe("/settings/ai/activity");
+  expect(screen.getByRole("status").textContent).toBe("/settings/data-sharing");
 });

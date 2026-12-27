@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HeadingsDown } from "@/components/Heading";
 import { apiRequest, ApiError } from "@/config/api";
 import { AIActivityPage } from "./AIActivityPage";
 import { AIActivityEntry } from "./AIActivityEntry";
@@ -66,7 +67,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearA
 describe("AI Activity", () => {
   it("has a permission-gated entry and no provider call just to discover it", () => {
     const view = render(<MemoryRouter><AIActivityEntry /></MemoryRouter>);
-    expect(screen.getByRole("link", { name: /AI Activity/ }).getAttribute("href")).toBe("/settings/ai/activity");
+    expect(screen.getByRole("link", { name: /AI Activity/ }).getAttribute("href")).toBe("/settings/ai#ai-activity");
     expect(request).not.toHaveBeenCalled();
     permission.mockReturnValue(false); view.rerender(<MemoryRouter><AIActivityEntry /></MemoryRouter>);
     expect(screen.queryByRole("link")).toBeNull();
@@ -213,3 +214,30 @@ describe("historical logical-work measurement coverage", () => {
     expect(screen.getByText(/Arrivals use arrival time; terminal outcomes use completion time/)).toBeTruthy();
   });
 });
+
+describe("AI Activity as a section of Settings › AI (#1396)", () => {
+  const levels = () => screen.getAllByRole("heading").map(heading => [heading.tagName, heading.textContent]);
+
+  it("as a page of its own: its title is the page's heading and it links to the settings", async () => {
+    page();
+    await screen.findByText(aiActivityEnglish.live.title);
+    expect(screen.getByRole("heading", { level: 1, name: aiActivityEnglish.title }).id).toBe("");
+    expect(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }).getAttribute("href")).toBe("/settings/ai");
+    expect(levels().slice(0, 3)).toEqual([["H1", aiActivityEnglish.title], ["H2", aiActivityEnglish.live.title], ["H2", aiActivityEnglish.history.title]]);
+  });
+
+  it("as a section: every heading is one level down, the title carries the id an address names, and the link to the page it is on is gone", async () => {
+    render(<MemoryRouter initialEntries={["/settings/ai"]}><HeadingsDown><AIActivityPage section="ai-activity" /></HeadingsDown></MemoryRouter>);
+    await screen.findByText(aiActivityEnglish.live.title);
+    const title = screen.getByRole("heading", { level: 2, name: aiActivityEnglish.title });
+    expect([title.id, title.getAttribute("tabindex")]).toEqual(["ai-activity", "-1"]);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("link", { name: aiActivityEnglish.providerSetup })).toBeNull();
+    expect(levels().slice(0, 3)).toEqual([["H2", aiActivityEnglish.title], ["H3", aiActivityEnglish.live.title], ["H3", aiActivityEnglish.history.title]]);
+    // The report's own parts follow one level further down.
+    await waitFor(() => expect(screen.getAllByRole("heading", { level: 4 }).length).toBeGreaterThan(0));
+    // The section reads and filters as the page did: same requests, and the filters live in this page's address.
+    expect(request.mock.calls.map(call => String(call[0]).split("?")[0]).sort()).toEqual(["/system/ai/activity", "/system/ai/activity/live"]);
+  });
+});
+

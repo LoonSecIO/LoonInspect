@@ -131,7 +131,7 @@ export function ApiTokensPage() {
         <h1 className="text-3xl font-bold tracking-tight">{t.apiTokens.title}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t.apiTokens.description}</p>
         {ownPermissions.includes(PERMISSIONS.MCP_CONNECT) && <p className="mt-2 text-sm text-muted-foreground">
-          {t.apiTokens.aiConnectionsHint}{" "}<Link to="/settings/ai-connections" className="underline">{t.mcp.title}</Link>.
+          {t.apiTokens.aiConnectionsHint}{" "}<Link to="/settings/ai#ai-connections" className="underline">{t.mcp.title}</Link>.
         </p>}
       </div>
 

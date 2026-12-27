@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { Heading } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
+import { HASH_HEADING } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
 import { handFocus } from "@/lib/handFocus";
 import { ActivitySummary } from "./ActivitySummary";
@@ -19,7 +21,9 @@ function Filter({ label, value, options, onChange }: {
   </select></label>;
 }
 
-export function AIActivityPage() {
+/** AI Activity. With `section` it is a section of Settings › AI (#1396): its heading is one level down and
+ *  carries that id, which an address can name, and the link to the settings it now sits under is left out. */
+export function AIActivityPage({ section }: { section?: string } = {}) {
   const c = useLocale().t.aiActivity, h = c.history;
   const [params, setParams] = useSearchParams();
   const query = activityQuery(params);
@@ -57,12 +61,14 @@ export function AIActivityPage() {
   const filters = useStickyOpen(filtered), protocol = useStickyOpen(!!query.get("provider"));
   const filtersSummary = useRef<HTMLElement>(null);
   return <div className="space-y-6">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-3xl font-bold tracking-tight">{c.title}</h1>
+    <header className="flex flex-wrap items-start justify-between gap-3"><div>
+      {section ? <Heading level={1} id={section} tabIndex={-1} className={`text-2xl font-bold tracking-tight ${HASH_HEADING}`}>{c.title}</Heading>
+        : <Heading level={1} className="text-3xl font-bold tracking-tight">{c.title}</Heading>}
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{c.intro}</p></div>
-      <Link to="/settings/ai" className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link></header>
+      {!section && <Link to="/settings/ai" className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link>}</header>
     <LiveActivityPanel />
     <section aria-labelledby="ai-history-title" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="ai-history-title" className="text-lg font-semibold">{h.title}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><Heading level={2} id="ai-history-title" className="text-lg font-semibold">{h.title}</Heading>
         <p className="text-sm text-muted-foreground">{h.intro}</p></div>
         <Button variant="outline" size="sm" disabled={!!invalid} onClick={() => setRefresh(value => value + 1)}>{h.refresh}</Button></div>
       <div className="space-y-3 rounded-lg border bg-card p-4">

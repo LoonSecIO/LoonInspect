@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HeadingsDown } from "@/components/Heading";
 import { ApiError } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import type { AuthUser } from "@/features/auth/types";
@@ -169,3 +170,26 @@ describe("AI connection settings", () => {
     expect(screen.queryByLabelText("MCP client configuration")).toBeNull();
   });
 });
+
+describe("AI connections as a section of Settings › AI (#1396)", () => {
+  const levels = () => screen.getAllByRole("heading").map(heading => heading.tagName);
+
+  it("as a page of its own: the Settings eyebrow, and its title as the page's heading", async () => {
+    open();
+    await screen.findByRole("button", { name: "Create connection token" });
+    expect(screen.getByRole("heading", { level: 1, name: mcpEnglish.title }).id).toBe("");
+    expect(screen.getByText("Settings")).toBeTruthy();
+    expect(new Set(levels().slice(1))).toEqual(new Set(["H2", "H3"]));
+  });
+
+  it("as a section: every heading is one level down, the title carries the id an address names, and the eyebrow is left to the page", async () => {
+    render(<MemoryRouter><LocaleProvider><HeadingsDown><McpSettingsPage section="ai-connections" /></HeadingsDown></LocaleProvider></MemoryRouter>);
+    await screen.findByRole("button", { name: "Create connection token" });
+    const title = screen.getByRole("heading", { level: 2, name: mcpEnglish.title });
+    expect([title.id, title.getAttribute("tabindex")]).toEqual(["ai-connections", "-1"]);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByText("Settings")).toBeNull();
+    expect(new Set(levels().slice(1))).toEqual(new Set(["H3", "H4"]));
+  });
+});
+

@@ -1,7 +1,7 @@
 import { GroupDetailPage } from "@/features/smartGroups/GroupDetailPage";
 import { AttributeDetail } from "@/features/attributes/AttributeDetail";
 import { AttributesPage } from "@/features/attributes/AttributesPage";
-import { Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { App } from "@/App";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { MyAccountPage } from "@/features/accounts/MyAccountPage";
@@ -27,11 +27,9 @@ import { ChangeTrackingPage } from "@/features/changes/ChangeTrackingPage";
 import { ConnectionsPage } from "@/features/mdm/ConnectionsPage";
 import { FeatureFlagsPage } from "@/features/settings/FeatureFlagsPage";
 import { DataSharingPage } from "@/features/system/DataSharingPage";
-import { IntelligenceAccessPage } from "@/features/system/IntelligenceAccessPage";
-import { AIActivityPage } from "@/features/ai/AIActivityPage";
-import { AISettingsPage } from "@/features/ai/AISettingsPage";
+import { INTELLIGENCE_ACCESS_SECTION } from "@/features/system/IntelligenceAccessPage";
+import { AI_ACTIVITY, AI_CONNECTIONS, AIPage } from "@/features/ai/AIPage";
 import { ApiTokensPage } from "@/features/tokens/ApiTokensPage";
-import { McpSettingsPage } from "@/features/mcp/McpSettingsPage";
 import { DestinationsPage } from "@/features/destinations/DestinationsPage";
 import { JamfPatchPage } from "@/features/jamfPatch/JamfPatchPage";
 import { JamfPatchDetailPage } from "@/features/jamfPatch/JamfPatchDetailPage";
@@ -45,6 +43,14 @@ import { LegacyFindingsLink, LegacyPolicyLink, VulnerabilitiesLanding, Vulnerabi
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
 import { SupportPage } from "@/features/support/SupportPage";
 import { NotFoundPage } from "@/features/errors/NotFoundPage";
+
+/** An address that was a page of its own before the page became a section of another (#1396). It opens
+ *  that page at the section, keeps what the address carried after its `?`, and leaves no entry of
+ *  its own in the history, so Back does not land on it and bounce forward again. */
+function MovedTo({ page, section }: { page: string; section: string }) {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: page, search, hash: `#${section}` }} replace />;
+}
 
 export function AppRoutes() {
   return (
@@ -134,28 +140,24 @@ export function AppRoutes() {
         {/* SYSTEM_READ to match the backend's GET gate and the sidebar item — the
             page itself hides its write controls without SYSTEM_WRITE. */}
         <Route element={<RequirePermission permission={PERMISSIONS.SYSTEM_READ} />}>
-          {/* History remains readable with inference disabled; the live panel explains that state. */}
-          <Route path="settings/ai/activity" element={<AIActivityPage />} />
+          {/* Intelligence Access is a section of this page (#1396). */}
           <Route path="settings/data-sharing" element={<DataSharingPage />} />
-          <Route path="settings/intelligence-access" element={<IntelligenceAccessPage />} />
         </Route>
-        {/* SYSTEM_READ like data-sharing: the page reads the switches and the
-            provider table for anyone with it, and hides Send without SYSTEM_WRITE,
-            which is what the backend's POST gate requires.
-
-            Then the flag, inside the permission and never instead of it (#402): the
-            master switch owns the whole area — the page's own two reads answer 409 while
-            it is off — so the route says so rather than drawing a page whose every panel
-            is refused. Permission outside, because the narrower refusal is the truer one
-            for an account that may not open Settings › AI at all. */}
-        <Route element={<RequirePermission permission={PERMISSIONS.SYSTEM_READ} />}>
-          <Route element={<RequireFlag flag="ai_features" />}>
-            <Route path="settings/ai" element={<AISettingsPage />} />
-          </Route>
-        </Route>
+        {/* Settings › AI holds three sections, each under the rule its own page had (#1396): the
+            settings need SYSTEM_READ and the `ai_features` switch, AI Activity needs SYSTEM_READ
+            alone, and AI connections needs TOKEN_CREATE. No one guard here fits all three, so the
+            page applies each rule to its section, and refuses an account that passes none of
+            them in the words a guard uses (`AIPage`). The master switch still owns the settings
+            (#402): off, their place says so, and the history under it stays readable. */}
+        <Route path="settings/ai" element={<AIPage />} />
+        {/* The three addresses that were pages until #1396. Each opens the page its section is on,
+            at that section, and carries on whatever followed its `?`. No guard: the page they open
+            applies its own. */}
+        <Route path="settings/ai/activity" element={<MovedTo page="/settings/ai" section={AI_ACTIVITY} />} />
+        <Route path="settings/ai-connections" element={<MovedTo page="/settings/ai" section={AI_CONNECTIONS} />} />
+        <Route path="settings/intelligence-access" element={<MovedTo page="/settings/data-sharing" section={INTELLIGENCE_ACCESS_SECTION} />} />
         <Route element={<RequirePermission permission={PERMISSIONS.TOKEN_CREATE} />}>
           <Route path="settings/api-tokens" element={<ApiTokensPage />} />
-          <Route path="settings/ai-connections" element={<McpSettingsPage />} />
         </Route>
         <Route element={<RequirePermission permission={PERMISSIONS.ACCOUNT_READ} />}>
           <Route path="settings/accounts" element={<AccountsPage />} />

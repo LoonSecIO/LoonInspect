@@ -77,15 +77,19 @@ describe("forget", () => {
   });
 });
 
-describe("Settings › Intelligence Access in an administrator's sidebar (#706)", () => {
-  /** Whether the entry is listed once the store has read `answer`: the store and the tree, as the layout joins them. */
+describe("Intelligence Access, a section of Settings › Data Sharing (#706, #1396)", () => {
+  /** Whether the section is drawn once the store has read `answer`: the verdict Data Sharing reads to draw it,
+   *  which listed the section's own Settings entry until #1396. No entry follows it now. */
   async function listed(answer: object | Error): Promise<boolean> {
     if (answer instanceof Error) vi.mocked(apiRequest).mockRejectedValue(answer);
     else vi.mocked(apiRequest).mockResolvedValue(answer);
     await useIntelligenceStore.getState().load();
-    const tree = visibleNavigation(Object.values(PERMISSIONS), new Set(), useIntelligenceStore.getState().answering);
+    const verdict = useIntelligenceStore.getState().answering;
+    const tree = visibleNavigation(Object.values(PERMISSIONS), new Set(), verdict);
     const settings = tree.find((item) => item.labelKey === "settings");
-    return settings?.children?.some((child) => child.labelKey === "intelligenceAccess") ?? false;
+    expect(settings?.children?.map((child) => child.labelKey)).toContain("dataSharing");
+    expect(settings?.children?.map((child) => child.labelKey)).not.toContain("intelligenceAccess");
+    return verdict.has(INTELLIGENCE_ACCESS);
   }
 
   it.each([
@@ -98,7 +102,7 @@ describe("Settings › Intelligence Access in an administrator's sidebar (#706)"
     expect(await listed(answer)).toBe(expected);
   });
 
-  it("a failed read hides it, whatever the read before said", async () => {
+  it("a failed read hides the section, whatever the read before said", async () => {
     expect(await listed({ enabled: false, receipts: true })).toBe(true);
     expect(await listed(new Error("503"))).toBe(false);
   });
@@ -108,7 +112,7 @@ describe("Settings › Intelligence Access in an administrator's sidebar (#706)"
     expect(useIntelligenceStore.getState()).toMatchObject({ enabled: false, submissions: true, receipts: true });
   });
 
-  it("Data sharing links to the page where either route is on, naming which", () => {
+  it("Data sharing points at the section where either route is on, naming which", () => {
     const pointers = [sharingPointer(true, false), sharingPointer(false, true), sharingPointer(true, true), sharingPointer(false, false)];
     expect(pointers).toEqual(["paid", "receipts", "both", null]);
   });

@@ -925,7 +925,7 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 the date the library was generated; grey has no date, because there is nothing to date.
 
 Community vulnerability updates require no license key. Where the paid preview is enabled,
-an administrator can check **Settings › Intelligence Access** for activation and the selected
+an administrator can check **Settings › Data Sharing › Intelligence Access** for activation and the selected
 corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).
 
 **On a default installation, grey has two causes.** Either this container holds
@@ -3292,15 +3292,17 @@ line's `cause` names it. Find the sentence:
 
 ## Paid intelligence preview (#622)
 
-Settings > Intelligence Access separates paid update access from upload consent. The
-sidebar lists it, for accounts that can read system settings, where the instance offers
+Settings > Data Sharing > Intelligence Access separates paid update access from upload consent. It is
+the last section of Settings > Data Sharing, and until v1.10.0 it was a page of its own (#1396). The
+page draws it, for accounts that can read system settings, where the instance offers
 this preview or [contribution receipts](#contribution-receipts-622), and, for
 administrators, while this organization holds a case (a coverage request or match
 report) neither withdrawn nor expired, nor closed over 90 days ago
 ([§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
-step 9); Data sharing links to it where the preview or receipts are on. Otherwise, or
-after a failed read (below), the entry hides and the page still opens at
-`/settings/intelligence-access`. Activation and rotation are explicit administrator
+step 9); the top of the page points down at it where the preview or receipts are on. Otherwise, or
+after a failed read (below), the page leaves the section out, and it still opens at
+`/settings/data-sharing#intelligence-access`. The address it had as a page,
+`/settings/intelligence-access`, opens the same place. Activation and rotation are explicit administrator
 actions; no MDM connection license is transmitted, and activation never enables
 inventory sharing.
 
@@ -3432,7 +3434,7 @@ This build earns, stores, redeems and withdraws receipts.
   `ENCRYPTION_KEY` on the consent row. It never appears in the share log, a log line, a
   support bundle or the browser. `GET /api/system/data-sharing` reports its presence,
   dates and withdrawal progress under `participation`.
-- **Where to read it.** Settings › Intelligence Access shows the receipt in its
+- **Where to read it.** Settings › Data Sharing › Intelligence Access shows the receipt in its
   *Community contribution* panel, beside *Paid access*: whether one is held (never the
   receipt), its state in words, when the contribution was accepted, *Updates authorized
   until*, the last and next fetch with the receipt, the withdrawal's progress while it
@@ -3646,7 +3648,7 @@ remove the factor. Report the account's email (§8); the account keeps its data 
 
 A case (#623) leaves under a key this instance keeps encrypted and never shows. The dialog behind *Request
 coverage* and *Report an incorrect match*, on Posture › Vulnerabilities, shows each refusal as the server's
-sentence. The case list on Settings › Intelligence Access, for administrators, shows each case's state, the
+sentence. The case list on Settings › Data Sharing › Intelligence Access, for administrators, shows each case's state, the
 reviewer's note and its last failure as one sentence: `state`, `note` and `lastError` on `GET /api/submissions`,
 and `submission case not settled` in `docker compose logs app`. A case reads `pending` (*Not yet received*)
 until the service acknowledges it. The audit log has `submission.*` for each act.
@@ -3704,10 +3706,10 @@ that log, then repeat the act.
    *Request coverage* is on a row that page's *Outside the corpus* chip lists (`unknown_app`). *Report an
    incorrect match* is on a row with findings while the heading reads *Vulnerability corpus as of …*: the page's
    answer then names the release behind them (`corpusRelease`), which the report sends. While the preview is
-   off the case list stays on Settings › Intelligence Access, to refresh and withdraw, and the sidebar keeps the
-   entry for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
+   off the case list stays on Settings › Data Sharing › Intelligence Access, to refresh and withdraw, and the page keeps
+   drawing that section for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
    ago (`casesToWithdraw` on `GET /api/system/intelligence`), or where contribution receipts are on; with
-   neither, the entry hides and the list stays at `/settings/intelligence-access`. The service deletes a case 90
+   neither, the page leaves the section out and the list stays at `/settings/data-sharing#intelligence-access`. The service deletes a case 90
    days after it closes (step 7), so once a case expired or closed that long ago a withdrawal has nothing left to
    delete there, and the nightly cleanup clears what was written on it here (step 11).
    With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the entry and the case list stay, and the list says
@@ -4922,7 +4924,7 @@ Open **Daily coverage** beside the daily crawl. A covered miss means the crawl f
 
 ### AI Activity: missing usage or work falling behind
 
-Open **Overview → AI Activity**, or **Settings → AI Activity**. Its historical range is
+Open **Overview → AI Activity**, or **Settings → AI → AI Activity**. Its historical range is
 UTC, inclusive, and limited to 90 days. **Live workload** always describes the current
 15-minute interval; changing the historical range does not change the live interval.
 The view requires `system:read`; it remains readable with AI disabled so retained
@@ -5009,7 +5011,7 @@ If no compatible model is loaded, load a chat-capable model or explicitly set a 
 
 ## 29. "Codex or Claude cannot use LoonInspect"
 
-Start in **Settings → AI connections**, with the intended organization selected. The
+Start in **Settings → AI → AI connections**, with the intended organization selected. The
 [MCP runbook](mcp.md) has the Mac and hosted setup. Choose the step matching the refusal:
 
 1. **The page is absent, or AI features/MCP access is off.** Viewers cannot create
@@ -5107,7 +5109,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
       privileges to check.
     - *The patch plan was not found in this organization.* The ID is not one of this
       organization's saved plans. Check it with `list_patch_plans`, and check the
-      organization selected in **Settings → AI connections**.
+      organization selected in **Settings → AI → AI connections**.
     - *No current Mac has this hostname or serial number.* `get_device` was given a `name`, and
       no Mac in the fleet today has it as its whole hostname or serial number. Only the case of
       A to Z is ignored, so `café` is not `CAFÉ` and `STRASSE` is not `Straße`. `list_devices`
@@ -5116,7 +5118,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
     - *More than one current Mac has this hostname or serial number.* Two Macs in the fleet
       share the name. `list_devices` with `q` set to the name lists them: read the one meant by
       its `device_id`. The refusal names neither Mac, because an error is not recorded as a
-      disclosure in **Settings → AI connections**.
+      disclosure in **Settings → AI → AI connections**.
     - *Too many Macs have this name inside their hostname or serial number to look it up whole.*
       `get_device` reads at most 1,000 Macs whose hostname or serial number holds the name.
       Find the Mac with `list_devices`, narrowed by its other filters, and read it by its

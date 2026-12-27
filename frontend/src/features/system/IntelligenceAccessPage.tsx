@@ -1,15 +1,24 @@
+import { Heading } from "@/components/Heading";
 import { ContributionReceipt } from "@/features/system/ContributionReceipt";
 import { IntelligenceAccess } from "@/features/system/IntelligenceAccess";
 import { PERMISSIONS } from "@/features/auth/types";
 import { useHasPermission } from "@/features/auth/store";
 import { SubmissionCases } from "@/features/submissions/SubmissionCases";
+import { HASH_HEADING } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
 
+/** The id of the section's heading on Settings › Data Sharing, which its old address names (#1396). */
+export const INTELLIGENCE_ACCESS_SECTION = "intelligence-access";
+
 /**
- * Settings › Intelligence Access (#622): how this instance keeps vulnerability
- * intelligence current, apart from Data Sharing, because paying and contributing are
- * separate decisions and neither may change the other. Paid access is its first panel and
- * the contribution receipt its second; each reads its own route, so neither hides the other.
+ * Intelligence Access (#622): how this instance keeps vulnerability intelligence current. Since
+ * #1396 it is a section of Settings › Data Sharing, under that page's own heading, and still apart
+ * from the sharing controls above it: paying and contributing are separate decisions and neither
+ * may change the other. Paid access is its first panel and the contribution receipt its second;
+ * each reads its own route, so neither hides the other.
+ *
+ * The page draws it while it has something for this reader, as its own Settings entry was listed
+ * (`intelligenceStore`), and under `HeadingsDown`, so its title is drawn one level under the page's.
  */
 export function IntelligenceAccessPage() {
   const { t } = useLocale();
@@ -17,7 +26,9 @@ export function IntelligenceAccessPage() {
   return (
     <div className="max-w-3xl space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">{t.nav.intelligenceAccess}</h1>
+        <Heading level={1} id={INTELLIGENCE_ACCESS_SECTION} tabIndex={-1} className={`text-xl font-bold tracking-tight ${HASH_HEADING}`}>
+          {t.nav.intelligenceAccess}
+        </Heading>
         <p className="mt-1 text-sm text-muted-foreground">{t.intelligence.pageDescription}</p>
       </div>
       <IntelligenceAccess canWrite={canWrite} />

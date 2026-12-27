@@ -52,7 +52,7 @@ REDEEM_RETRY = timedelta(hours=1)
 HELD = (
     "Upload held: sharing was switched off earlier, and the service that issued this instance's contribution "
     "receipt has not yet acknowledged withdrawing it. Nothing left this instance. The withdrawal is retried first "
-    "on every attempt, and Settings › Intelligence Access › Community contribution says why it has not landed "
+    "on every attempt, and Settings › Data Sharing › Intelligence Access › Community contribution says why it has not landed "
     '(participation.error on GET /api/system/data-sharing). See docs/troubleshooting.md, "Contribution receipts".'
 )
 
