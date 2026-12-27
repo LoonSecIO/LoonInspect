@@ -994,6 +994,9 @@ class ShellReliabilityTests(unittest.TestCase):
                 shown = self.run_harness("tail", str(log), "0")
                 self.assertIn("last", shown)
                 self.assertNotIn("synthetic-secret", "\n".join(shown))
+        # A whole line that begins exactly where the 64 KB do is kept.
+        log.write_text("earlier\n" + "z" * 65535 + "\n")
+        self.assertIn("z" * 65535, self.run_harness("tail", str(log), "0"))
         log.write_text("the last server's\nthis server's\n")
         self.assertEqual([line for line in self.run_harness("tail", str(log), str(len("the last server's\n"))) if line], ["this server's"])
 

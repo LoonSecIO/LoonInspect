@@ -254,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// After a restart, reload() loads the workspace again, as before. WebKit replaces a page with
     /// about:blank at once; if it has not within 2 s, `then` runs anyway and shell.log says so.
     private func blankWindow(then: @escaping () -> Void) {
+        opening = nil
         afterBlank.append(then)
         guard blanking == nil else { return }
         webView.stopLoading()
@@ -319,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let title = port == nil ? "LoonInspect could not start" : "The local service stopped"
         serviceFailed = true
         restarting = false  // one that this cuts short does not say so itself
+        loadOnReturn = false
         port = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         // The updater started before the server and does not need it (#1087).
@@ -821,14 +823,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         loadOnReturn = false
         let url = lastLocalURL ?? URL(string: "http://127.0.0.1:\(port)/")!
         show("Opening your workspace", "Connecting to LoonInspect on this Mac.", spinner: true)
-        let navigation = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-        opening = navigation
+        opening = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        guard let navigation = opening else { return pageDidNotOpen("WebKit did not begin to load the window's page") }
         DispatchQueue.main.asyncAfter(deadline: .now() + openingLimit) { [weak self] in
-            guard let self, navigation != nil, self.opening === navigation, !self.quitting, !self.serviceFailed, !self.restarting else { return }
-            self.supervisor.log.error("the window's page did not load within \(Int(self.openingLimit)) s")
-            self.show("The window could not load", "The local service is running, but its page did not open. Try Reload Window. If "
-                + "that does not help, quit and reopen LoonInspect.", spinner: false, canReload: true)
+            guard let self, self.opening === navigation else { return }  // blankWindow and the load's own end clear it
+            self.pageDidNotOpen("the window's page did not load within \(Int(self.openingLimit)) s")
         }
+    }
+    private func pageDidNotOpen(_ why: String) {
+        supervisor.log.error(why)
+        show("The window could not load", "The local service is running, but its page did not open. Try Reload Window. If "
+            + "that does not help, quit and reopen LoonInspect.", spinner: false, canReload: true)
     }
     /// A page that loads asks the server with its sign-in, which lengthens the session: not while nobody is there.
     private func waitForReturn() {

@@ -31,6 +31,15 @@ from app.core.logging import configure_logging
 logger = logging.getLogger("app.serve")
 
 
+def _hang_up_on_waiting(listener: socket.socket) -> None:
+    listener.setblocking(False)
+    for _ in range(socket.SOMAXCONN):
+        try:
+            listener.accept()[0].close()
+        except OSError:  # nobody is left
+            return
+
+
 class Server(uvicorn.Server):
     """uvicorn's server, with the runs this process holds ended before its graceful shutdown (#1089).
 
@@ -40,6 +49,19 @@ class Server(uvicorn.Server):
     `running`. `app.core.runs.stop_held_runs` cancels each such run and closes it interrupted;
     then uvicorn's own shutdown runs, with nothing of ours left for it to wait on.
     """
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        # uvicorn accepts right after the application's own startup. Whoever asked on a socket that was open
+        # before that may have given up since, so they are hung up on first, and ask again.
+        application_startup = self.lifespan.startup
+
+        async def then_hang_up() -> None:
+            await application_startup()
+            for listener in sockets or []:
+                _hang_up_on_waiting(listener)
+
+        self.lifespan.startup = then_hang_up
+        await super().startup(sockets=sockets)
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         # Imported here: the runs module brings the database layer, which a process refusing

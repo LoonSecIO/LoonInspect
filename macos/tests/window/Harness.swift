@@ -398,10 +398,13 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         early.crash()
         try await eventually("the page is back after both processes ended") { up(3) }
         let new = try await requestMarker(page)
-        try check(page.value(forKey: "_webProcessIdentifier") as? Int32 != content && new != old, "The page was not loaded again in a process of its own")
+        let another = page.value(forKey: "_webProcessIdentifier") as? Int32 ?? 0
+        try check(another > 1 && another != content && !old.isEmpty && !new.isEmpty && new != old,
+                  "The page was not loaded again in a process of its own: \(content) \(old), \(another) \(new)")
 
         // A page that does not load is said to have failed, and is shown all the same if it comes late.
-        let (slow, late, notice) = try launch(Supervisor(port: port, directory: directory))
+        let held = Supervisor(port: port, directory: directory)
+        let (slow, late, notice) = try launch(held)
         try await eventually("initial dummy page loads") { late.url != nil && !late.isLoading && !late.isHidden && notice.isHidden }
         late.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/navigation/slow")!))
         try await eventually("the slow page is the window's") { late.url?.path == "/navigation/slow" && !late.isLoading && notice.isHidden }
@@ -420,6 +423,15 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try check(late.isHidden && late.url?.absoluteString == "about:blank", "A page went on loading for nobody: \(late.url?.absoluteString ?? "none")")
         workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         try await eventually("the page loads once somebody is back") { late.url?.path == "/navigation/slow" && !late.isLoading && !late.isHidden && notice.isHidden }
+        // A failure while it loads stays on the screen, whoever comes and goes.
+        _ = slow.perform(NSSelectorFromString("reload"))
+        try await Task.sleep(for: .milliseconds(200))
+        held.onUnexpectedExit?("Fixture service stopped.")
+        try await eventually("the failure is shown") { held.stopCount == 1 && self.heading(notice) == "The local service stopped" }
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(200))
+        try check(late.isHidden && heading(notice) == "The local service stopped", "A display that slept took the failure off the screen: \(heading(notice))")
         print("PASS: the page is back when its process ended with the server's, and one that does not load is said to have failed")
 
         // A server that does not come back, in a window that has not used its restarts up.

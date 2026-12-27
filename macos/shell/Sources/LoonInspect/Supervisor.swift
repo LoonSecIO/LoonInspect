@@ -409,7 +409,7 @@ final class Supervisor: @unchecked Sendable {
     }
 
     /// Listens on 127.0.0.1:`port` (0 = any), keeps the socket as `listener` and returns the port. A request that comes
-    /// before a backend accepts waits, and the next backend answers it: none has seen it yet. No child but the backend inherits the socket.
+    /// while no backend can answer waits until one can, which hangs up on it (app.serve): whoever sent it asks again. No child but the backend inherits the socket.
     private func bindLoopback(_ port: Int) throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ShellFailure("socket() failed: \(String(cString: strerror(errno)))") }
@@ -919,8 +919,9 @@ final class Supervisor: @unchecked Sendable {
     static func tail(_ url: URL, lines: Int = 12, from start: UInt64 = 0) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url), let end = try? handle.seekToEnd() else { return "(no log yet)" }
         defer { try? handle.close() }
-        let from = min(start, end), cut = end - from > 65_536  // then the first line read is the end of one, whatever it held
-        try? handle.seek(toOffset: cut ? end - 65_536 : from)
+        // Of a longer part, what follows the first line break in its last 64 KB and the byte before them: whole lines only.
+        let from = min(start, end), cut = end - from > 65_536
+        try? handle.seek(toOffset: cut ? end - 65_537 : from)
         return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
             .split(separator: "\n", omittingEmptySubsequences: false).dropFirst(cut ? 1 : 0)
             .filter { !$0.contains("claim token") }.suffix(lines).joined(separator: "\n")

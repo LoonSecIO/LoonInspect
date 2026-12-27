@@ -11,10 +11,13 @@ LoonInspect.app hands to `app.serve`, which is the one served.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import socket
 
 import pytest
+import uvicorn
 from pydantic import ValidationError
 
 from app import serve
@@ -63,6 +66,34 @@ def test_the_mac_apps_socket_is_the_one_served(monkeypatch: pytest.MonkeyPatch) 
     with socket.socket() as held:
         assert serve.main(held) == 0 and serve.main() == 0
         assert served == [[held], None]
+
+
+async def test_whoever_asked_before_the_server_was_up_is_hung_up_on() -> None:
+    # On the Mac app's socket a request can wait while no server runs, and its caller give up meanwhile.
+    asked: list[str] = []
+
+    async def app(scope, receive, send) -> None:
+        asked.append(scope["path"])
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"0")]})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def ask(path: str) -> bytes:
+        reader, writer = await asyncio.open_connection(*listener.getsockname())
+        writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+        with contextlib.suppress(ConnectionResetError):
+            return await reader.read()
+        return b""
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        early = asyncio.create_task(ask("/early"))
+        await asyncio.sleep(0.1)
+        server = serve.Server(uvicorn.Config(app, lifespan="off", log_config=None, access_log=False))
+        running = asyncio.create_task(server.serve(sockets=[listener.dup()]))
+        assert await asyncio.wait_for(early, 10) == b""
+        assert (await ask("/late")).startswith(b"HTTP/1.1 200")
+        server.should_exit = True
+        await running
+    assert asked == ["/late"]
 
 
 def test_serve_hands_the_keep_alive_to_uvicorn_and_logs_it(
