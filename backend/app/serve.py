@@ -31,13 +31,24 @@ from app.core.logging import configure_logging
 logger = logging.getLogger("app.serve")
 
 
-def _hang_up_on_waiting(listener: socket.socket) -> None:
+def _hang_up_on_waiting(listener: socket.socket, at_most: int) -> None:
+    """Close each connection that waits on `listener`, unread."""
     listener.setblocking(False)
-    for _ in range(socket.SOMAXCONN):
+    for _ in range(at_most):
         try:
-            listener.accept()[0].close()
-        except OSError:  # nobody is left
+            waiting, _ = listener.accept()
+        except BlockingIOError:  # nobody is left
             return
+        except ConnectionAbortedError:  # this one hung up first; others can still wait
+            continue
+        except OSError:
+            logger.warning(
+                "could not hang up on every request that waited while no server ran, so one whose sender has given up"
+                " may be answered. The traceback below names the cause",
+                exc_info=True,
+            )
+            return
+        waiting.close()
 
 
 class Server(uvicorn.Server):
@@ -58,7 +69,7 @@ class Server(uvicorn.Server):
         async def then_hang_up() -> None:
             await application_startup()
             for listener in sockets or []:
-                _hang_up_on_waiting(listener)
+                _hang_up_on_waiting(listener, self.config.backlog)
 
         self.lifespan.startup = then_hang_up
         await super().startup(sockets=sockets)

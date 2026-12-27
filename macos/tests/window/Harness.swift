@@ -43,10 +43,10 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
                 try await exerciseWindowRecovery()
                 try await exerciseLateStartup()
                 try await exerciseUpdateCheckSwitch()
-                try await exerciseServerCrash()
                 try await exerciseInAppUpdate()
                 try await exerciseFind()
                 try await exerciseNavigation()
+                try await exerciseServerCrash()
                 // Last, because it ends the process: AppKit's own quit, with an update's sheet up (#1087).
                 try await exerciseQuitWithAnUpdateSheet()
             } catch {

@@ -12,9 +12,9 @@ LoonInspect.app hands to `app.serve`, which is the one served.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import socket
+from unittest.mock import Mock
 
 import pytest
 import uvicorn
@@ -70,34 +70,64 @@ def test_the_mac_apps_socket_is_the_one_served(monkeypatch: pytest.MonkeyPatch) 
 
 
 async def test_whoever_asked_before_the_server_was_up_is_hung_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    # On the Mac app's socket a request can wait while no server runs, and its caller give up meanwhile.
+    # On the Mac app's socket a request can wait while no server runs, and its caller give up meanwhile. This one is sent
+    # while the application starts, which is when most of the wait is.
     asked: list[str] = []
+    starting, may_start = asyncio.Event(), asyncio.Event()
     # Stopping the server below tells the process to accept no more runs; the tests after this one start some.
     monkeypatch.setattr(runs, "_stopping", False)
     monkeypatch.setattr(runs, "_ending", {})
 
     async def app(scope, receive, send) -> None:
+        if scope["type"] == "lifespan":
+            await receive()
+            starting.set()
+            await may_start.wait()
+            await send({"type": "lifespan.startup.complete"})
+            await receive()
+            await send({"type": "lifespan.shutdown.complete"})
+            return
         asked.append(scope["path"])
         await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"0")]})
         await send({"type": "http.response.body", "body": b""})
 
-    async def ask(path: str) -> bytes:
+    async def ask(path: str, sent: asyncio.Event) -> bytes:
         reader, writer = await asyncio.open_connection(*listener.getsockname())
         writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
-        with contextlib.suppress(ConnectionResetError):
+        sent.set()
+        try:
             return await reader.read()
-        return b""
+        except ConnectionResetError:
+            return b""
+        finally:
+            writer.close()
 
     with socket.create_server(("127.0.0.1", 0)) as listener:
-        early = asyncio.create_task(ask("/early"))
-        await asyncio.sleep(0.1)
-        server = serve.Server(uvicorn.Config(app, lifespan="off", log_config=None, access_log=False))
+        server = serve.Server(uvicorn.Config(app, lifespan="on", log_config=None, access_log=False))
         running = asyncio.create_task(server.serve(sockets=[listener.dup()]))
+        await asyncio.wait_for(starting.wait(), 10)
+        sent = asyncio.Event()
+        early = asyncio.create_task(ask("/early", sent))
+        await asyncio.wait_for(sent.wait(), 10)
+        may_start.set()
         assert await asyncio.wait_for(early, 10) == b""
-        assert (await ask("/late")).startswith(b"HTTP/1.1 200")
+        assert (await asyncio.wait_for(ask("/late", asyncio.Event()), 10)).startswith(b"HTTP/1.1 200")
         server.should_exit = True
-        await running
+        await asyncio.wait_for(running, 10)
     assert asked == ["/late"]
+
+
+@pytest.mark.parametrize("ending", [BlockingIOError(), OSError(24, "Too many open files")])
+def test_a_caller_who_hung_up_first_does_not_end_the_hanging_up(ending: OSError, caplog: pytest.LogCaptureFixture) -> None:
+    first, second = Mock(), Mock()
+    listener = Mock()
+    listener.accept.side_effect = [(first, None), ConnectionAbortedError(), (second, None), ending]
+    with caplog.at_level(logging.WARNING, logger="app.serve"):
+        serve._hang_up_on_waiting(listener, 10)
+    first.close.assert_called_once_with()
+    second.close.assert_called_once_with()
+    # Nobody being left is the ordinary end; anything else is said.
+    assert ["could not hang up" in line for line in caplog.messages] == ([] if isinstance(ending, BlockingIOError) else [True])
 
 
 def test_serve_hands_the_keep_alive_to_uvicorn_and_logs_it(
