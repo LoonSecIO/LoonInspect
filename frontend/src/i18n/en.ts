@@ -1385,7 +1385,7 @@ export const en = {
   devices: {
     inventoryLinks: { attribute: "Open attribute", single: "Find other Macs with this value", match: "Find other Macs with all these values", base: "Open attribute in the current scope without adding a value filter", group: "Open group" },
     exportCsv: "Export CSV",
-    exportCount: (count: number) => `Export CSV (${count} devices)`,
+    exportCount: (count: number) => `Export CSV (${count} device${count === 1 ? "" : "s"})`,
     preparingCsv: "Preparing CSV…",
     csvStarted: "CSV download started.",
     csvFailed: "Could not download the CSV. Check the connection and retry.",

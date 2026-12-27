@@ -1432,7 +1432,7 @@ export const de: Translations = {
   devices: {
     inventoryLinks: { attribute: "Attribut öffnen", single: "Andere Macs mit diesem Wert finden", match: "Andere Macs mit allen diesen Werten finden", base: "Attribut im aktuellen Gerätefilter ohne zusätzlichen Wertfilter öffnen", group: "Gruppe öffnen" },
     exportCsv: "CSV exportieren",
-    exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
+    exportCount: (count: number) => `CSV exportieren (${count} Gerät${count === 1 ? "" : "e"})`,
     preparingCsv: "CSV wird vorbereitet…",
     csvStarted: "CSV-Download gestartet.",
     csvFailed: "CSV konnte nicht heruntergeladen werden. Verbindung prüfen und erneut versuchen.",
