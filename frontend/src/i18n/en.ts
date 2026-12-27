@@ -2415,6 +2415,10 @@ export const en = {
       `Sends the current inventory snapshot of every device on this connection regardless of change — ${devices} device${devices === 1 ? "" : "s"}, about ${megabytes} MB, paced by the outbox. For the events an outage lost after the dead letters were purged; a redrive covers the rest. Nothing is read from ${mdm}.`,
     reEmitDestination: "Send to",
     reEmitEveryDestination: "Every enabled destination",
+    destinationsFailed: "Sending is paused because the destinations could not be read. Check Settings › Destinations, then cancel and reopen Re-emit inventory.",
+    noEnabledDestinations: "No destinations are enabled. Enable the intended destination in Settings › Destinations, then reopen Re-emit inventory.",
+    staleConnections: "These rows may be out of date. Check that LoonInspect is running and reload before editing.",
+    connectionDeleted: (name: string) => `Connection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
     reEmitConfirm: "Re-emit",
     reEmitError: "Could not start the re-emit.",
     // The evidence report (#473). Where an auditor already is: the connection is what the report is *of*,
@@ -2463,6 +2467,9 @@ export const en = {
     add: "Add collection",
     empty: "No collections yet — the defaults are created when a Jamf Pro connection is saved.",
     loading: "Loading collections…",
+    collectionDeleted: (name: string) => `Collection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
+    sectionsFailed: "Saving is paused because the Jamf sections could not be read. Check that LoonInspect is running, then copy any changes and reopen this form.",
+    noSections: "LoonInspect returned no Jamf sections. A collection of this kind needs at least one section. Check the server version and reopen this form.",
     // A read that failed (#1337), which is never `empty`: the first when there is nothing to
     // show, the second over the rows last read.
     errorLoading:

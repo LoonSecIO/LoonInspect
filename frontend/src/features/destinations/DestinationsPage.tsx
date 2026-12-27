@@ -163,6 +163,7 @@ export function DestinationsPage() {
   const [showHttpInfo, setShowHttpInfo] = useState(false);
   const isHttp = /^http:/i.test(form.url.trim());
   const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
   // The redrive asks first, like the delete: it re-sends tenant data to a destination,
   // and a destination that already received some of it will receive it again (#91).
@@ -232,6 +233,7 @@ export function DestinationsPage() {
   }, [load]);
 
   function openCreate() {
+    setSaveError(null);
     setError(null);
     setShowHttpInfo(false);
     setEditorVisit((current) => current + 1);
@@ -240,6 +242,7 @@ export function DestinationsPage() {
   }
 
   function openEdit(destination: Destination) {
+    setSaveError(null);
     setError(null);
     setShowHttpInfo(false);
     setEditorVisit((current) => current + 1);
@@ -271,7 +274,9 @@ export function DestinationsPage() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
+    setSaveError(null);
     setError(null);
 
     try {
@@ -298,7 +303,7 @@ export function DestinationsPage() {
       setFormMode("closed");
       await refresh();
     } catch (caught) {
-      setError(
+      setSaveError(
         caught instanceof ApiError && caught.detail
           ? caught.detail
           : formMode === "create"
@@ -379,7 +384,7 @@ export function DestinationsPage() {
           <h1 className="text-3xl font-bold tracking-tight">{t.destinations.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t.destinations.description}</p>
         </div>
-        {canWrite && formMode === "closed" && <Button onClick={openCreate}>{t.destinations.add}</Button>}
+        {canWrite && formMode === "closed" && <Button disabled={submitting} onClick={openCreate}>{t.destinations.add}</Button>}
       </div>
 
       {error && (
@@ -402,6 +407,7 @@ export function DestinationsPage() {
               </label>
               <Input
                 id="destName"
+                disabled={submitting}
                 required
                 value={form.name}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
@@ -413,7 +419,7 @@ export function DestinationsPage() {
               </label>
               <select
                 id="destType"
-                disabled={formMode !== "create"}
+                disabled={submitting || formMode !== "create"}
                 value={form.type}
                 onChange={(event) => handleTypeChange(event.target.value as DestinationType)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -433,6 +439,7 @@ export function DestinationsPage() {
             <div className="relative">
               <Input
                 id="destUrl"
+                disabled={submitting}
                 className={isHttp ? "border-amber-500/60 bg-amber-500/10 pr-10" : undefined}
                 aria-describedby={isHttp && showHttpInfo ? "destHttpInfo" : undefined}
                 type="url"
@@ -470,6 +477,7 @@ export function DestinationsPage() {
             </label>
             <select
               id="destTransport"
+              disabled={submitting}
               value={form.allowInsecureHttp === null ? "inherit" : String(form.allowInsecureHttp)}
               onChange={(event) =>
                 setForm((current) => ({
@@ -498,6 +506,7 @@ export function DestinationsPage() {
               </label>
               <Input
                 id="destElasticIndex"
+                disabled={submitting}
                 placeholder={ELASTIC_DEFAULT_INDEX}
                 value={form.elasticIndex}
                 onChange={(event) => setForm((current) => ({ ...current, elasticIndex: event.target.value }))}
@@ -514,6 +523,7 @@ export function DestinationsPage() {
                 </label>
                 <select
                   id="destAuthType"
+                  disabled={submitting}
                   value={form.authType}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, authType: event.target.value as AuthType }))
@@ -532,6 +542,7 @@ export function DestinationsPage() {
                   </label>
                   <Input
                     id="destAuthHeaderName"
+                    disabled={submitting}
                     required
                     placeholder="X-Api-Key"
                     value={form.authHeaderName}
@@ -557,6 +568,7 @@ export function DestinationsPage() {
               </label>
               <Input
                 id="destAuthSecret"
+                disabled={submitting}
                 type="password"
                 autoComplete="off"
                 required={formMode === "create"}
@@ -574,16 +586,18 @@ export function DestinationsPage() {
             <input
               type="checkbox"
               checked={form.enabled}
+              disabled={submitting}
               onChange={(event) => setForm((current) => ({ ...current, enabled: event.target.checked }))}
             />
             {t.destinations.enabled}
           </label>
 
+          {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={submitting}>
               {submitting ? t.destinations.saving : t.destinations.save}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setFormMode("closed")}>
+            <Button type="button" variant="outline" disabled={submitting} onClick={() => setFormMode("closed")}>
               {t.destinations.cancel}
             </Button>
           </div>
@@ -743,7 +757,7 @@ export function DestinationsPage() {
                           >
                             {destination.enabled ? t.destinations.disable : t.destinations.enable}
                           </Button>
-                          <Button variant="outline" size="sm" onClick={() => openEdit(destination)}>
+                          <Button variant="outline" size="sm" disabled={submitting} onClick={() => openEdit(destination)}>
                             {t.destinations.edit}
                           </Button>
                           <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(destination.id)}>
