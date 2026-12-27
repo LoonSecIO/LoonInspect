@@ -177,9 +177,9 @@ for an event whose delivery dead-lettered), finished runs and the closed alert l
 audit log (30 days), the share log of what left the box for community sharing or AI (90 days), terminal inventory
 summary jobs and cached prose (8 days), summary metric counters (25 hours), AI usage aggregates and lifecycle metadata
 (90 days), the URL, text and contact written on a coverage request or match report (90 days after its case closes),
-each question asked of the agent with its answer and the tool calls behind it (30 days), a standing order an
-administrator stopped or that expired, with its findings (30 days after), expired or revoked sessions (a day after they
-die), and the passkey challenges nobody answered (five minutes). The change log joins that list only if you set its clock.
+each question asked of the agent with its answer and the tool calls behind it (30 days), expired or revoked sessions
+(a day after they die), and the passkey challenges nobody answered (five minutes). The change log joins that list
+only if you set its clock.
 [Known issues](KNOWN_ISSUES.md) says what keeping everything means at scale.
 
 </details>
