@@ -3,26 +3,33 @@
  *  it leaves them where they are. jsdom lays nothing out, so `scrollIntoView` is a stand-in that records
  *  which heading was brought into view. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Link, MemoryRouter } from "react-router";
+import { Link, MemoryRouter, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SETTLE_MS, useHashSection } from "./useHashSection";
+import { IN_PLACE, SETTLE_MS, useHashSection } from "./useHashSection";
 
 const SECTIONS = ["first", "second"] as const;
+/** A heading another part of the page takes a person to when the address comes to name it. */
+const OWNED_ELSEWHERE = ["third"] as const;
 const broughtIntoView: string[] = [];
 
 /** `late` stands for a part of the page that is drawn after the first paint: the section named "second"
  *  is on the page only once it is true, and the hook is told so. */
 function Page({ late = true }: { late?: boolean }) {
-  useHashSection(SECTIONS, late);
+  useHashSection(SECTIONS, late, OWNED_ELSEWHERE);
+  const navigate = useNavigate();
   return (
     <>
       <Link to="#first">to first</Link>
+      <Link to="#first" target="_blank">to first in another tab</Link>
       <Link to="#second">to second</Link>
+      <Link to="#third">to third</Link>
       <Link to="#elsewhere">to another part</Link>
       <a href="https://example.test/#first">outside</a>
+      <button onClick={() => void navigate({ search: "?filter=1", hash: "#first" }, { state: IN_PLACE })}>a filter that names first</button>
       <h2 id="first" tabIndex={-1}>First</h2>
       <input aria-label="a control" />
       {late && <h2 id="second" tabIndex={-1}>Second</h2>}
+      <h2 id="third" tabIndex={-1}>Third</h2>
     </>
   );
 }
@@ -86,6 +93,40 @@ describe("the same link again", () => {
     expect(broughtIntoView).toEqual(["first", "first"]);
   });
 
+  it.each([
+    ["with Command held", { metaKey: true }],
+    ["with Control held", { ctrlKey: true }],
+    ["with Shift held", { shiftKey: true }],
+    ["with Option held", { altKey: true }],
+    ["with another button", { button: 1 }]
+  ])("is a plain press only: %s the link opens somewhere else, and this page stays as it is", (_name, how) => {
+    open("/page#first");
+    control().focus();
+    fireEvent.click(screen.getByRole("link", { name: "to first" }), how);
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+
+  it("is a link that opens here: one that opens in another tab moves nothing", () => {
+    open("/page#first");
+    control().focus();
+    fireEvent.click(screen.getByRole("link", { name: "to first in another tab" }));
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+
+  it("goes back to a heading another part of the page owns, and leaves the first move to that part", () => {
+    open("/page");
+    // The address comes to name it: not this hook's move to make.
+    fireEvent.click(screen.getByRole("link", { name: "to third" }));
+    expect(broughtIntoView).toEqual([]);
+    expect(document.activeElement).not.toBe(heading("Third"));
+    // Its link chosen once more, with the address unchanged: nothing else on the page would move, so this does.
+    fireEvent.click(screen.getByRole("link", { name: "to third" }));
+    expect(document.activeElement).toBe(heading("Third"));
+    expect(broughtIntoView).toEqual(["third"]);
+  });
+
   it("is only a link to this page's own section: a link elsewhere that ends in the same hash moves nothing", () => {
     open("/page#first");
     control().focus();
@@ -93,6 +134,27 @@ describe("the same link again", () => {
     outside.addEventListener("click", (event) => event.preventDefault());
     fireEvent.click(outside);
     expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+  });
+});
+
+describe("a move the page makes in place", () => {
+  it("lets the address come to name a section without taking the person to it, then or when a late part arrives", () => {
+    const page = open("/page", false);
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "a filter that names first" }));
+    // The keyboard is where it was. The heading did not take it, and nothing was brought into view.
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual([]);
+    page.rerender(<MemoryRouter initialEntries={["/page"]}><Page late /></MemoryRouter>);
+    expect(broughtIntoView).toEqual([]);
+  });
+
+  it("and the section's own link still takes them there afterwards", () => {
+    open("/page");
+    fireEvent.click(screen.getByRole("button", { name: "a filter that names first" }));
+    fireEvent.click(screen.getByRole("link", { name: "to first" }));
+    expect(document.activeElement).toBe(heading("First"));
     expect(broughtIntoView).toEqual(["first"]);
   });
 });
@@ -153,6 +215,15 @@ describe("holding the heading in place while the page fills in", () => {
     Observer.pageChangedSize();
     Observer.pageChangedSize();
     expect(broughtIntoView).toEqual(["first", "first", "first"]);
+  });
+
+  it("ends when the keyboard is somewhere else, with no key or pointer to say so, and does not take what the person is on out of view", () => {
+    open("/page#first");
+    // A screen reader, or the page itself, puts the keyboard in a control. No event reaches the window.
+    control().focus();
+    Observer.pageChangedSize();
+    expect(broughtIntoView).toEqual(["first"]);
+    expect(Observer.live).toEqual([]);
   });
 
   it("ends at the person's first move", () => {

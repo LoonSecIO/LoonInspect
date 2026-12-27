@@ -64,11 +64,15 @@ export function ContributionReceiptView({ read, copy, locale }: ViewProps) {
  * reset or an exchange sent above is in the panel at once, with no second read to go stale. Where the page
  * holds none (its own read is still out, or failed) the panel reads for itself, as it did on a page of its own,
  * so a sharing read that fails does not take the receipt with it.
+ *
+ * `readAt` is when the page read the status it hands in. A receipt's deadline is judged against that moment, as
+ * it is against the panel's own read: each newer status is judged at its own time, so a receipt that ran out
+ * while the page was open does not go on reading as Contributing.
  */
-export function ContributionReceipt({ sharing }: { sharing?: DataSharingSettings | null } = {}) {
+export function ContributionReceipt({ sharing, readAt }: { sharing?: DataSharingSettings | null; readAt?: number } = {}) {
   const { t, locale } = useLocale();
   const [own, setOwn] = useState<ReceiptRead>({ state: "loading" });
-  // When the panel was drawn. A receipt's deadline is judged against it, as it was against the read's own time.
+  // For a status handed in with no time of its own: when the panel was drawn.
   const [drawnAt] = useState(() => Date.now());
   const given = sharing ?? null;
   const readsForItself = given === null;
@@ -86,6 +90,6 @@ export function ContributionReceipt({ sharing }: { sharing?: DataSharingSettings
       live = false;
     };
   }, [readsForItself]);
-  const read: ReceiptRead = given !== null ? { state: "ready", sharing: given, now: drawnAt } : own;
+  const read: ReceiptRead = given !== null ? { state: "ready", sharing: given, now: readAt ?? drawnAt } : own;
   return <ContributionReceiptView read={read} copy={t.intelligence} locale={locale} />;
 }

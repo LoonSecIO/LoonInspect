@@ -2509,6 +2509,9 @@ it; other open sessions see it at their next reload or sign-in.
    `GET /api/feature-flags`, which needs only a session, so the rest of the app is failing too.
    Reload; then read `docker compose logs app --since 15m` and § 4 above, which is the path for
    an instance that cannot serve its own settings. Nothing here is evidence about the switch.
+   While it lasts, an empty **AI Activity** further down says *Whether AI features are on has
+   not been read, so the provider setup is not shown here* in place of its link to the setup;
+   it is the same missing answer, and the same steps.
 4. **An administrator turned it on, and your session still hides it.** Each session reads the
    flags once, when it signs in. A toggle made in another browser, another tab or by another
    person reaches yours at the next reload — ⌘R. This is deliberate and not a fault.
@@ -3299,17 +3302,27 @@ line's `cause` names it. Find the sentence:
 ## Paid intelligence preview (#622)
 
 Settings > Data Sharing > Intelligence Access separates paid update access from upload consent. It is
-the last section of Settings > Data Sharing, and until v1.10.0 it was a page of its own (#1396). The
-page draws it, for accounts that can read system settings, where the instance offers
-this preview or [contribution receipts](#contribution-receipts-622), and, for
-administrators, while this organization holds a case (a coverage request or match
-report) neither withdrawn nor expired, nor closed over 90 days ago
-([§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
-step 9), or the sharing status still holds a receipt or a withdrawal that waits; the top of the page
-points down at it where the preview or receipts are on. Otherwise, or
-after a failed read (below), the page leaves the section out, and it still opens at
-`/settings/data-sharing#intelligence-access`. The section does not depend on the page's own read
-of the sharing status: where that read fails the page says so, and the section is still drawn. The address it had as a page,
+the last section of Settings > Data Sharing, and until v1.10.0 it was a page of its own (#1396). For
+accounts that can read system settings, the page draws it when any one of three things holds, each on
+its own:
+
+1. **The address names it:** `/settings/data-sharing#intelligence-access`.
+2. **The instance offers something there.** `GET /api/system/intelligence`, asked once as the signed-in
+   pages load, answered with this preview on (`enabled`), with
+   [contribution receipts](#contribution-receipts-622) on (`receipts`) or, for administrators, with a
+   case (a coverage request or match report) neither withdrawn nor expired, nor closed over 90 days ago
+   (`casesToWithdraw`;
+   [§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
+   step 9).
+3. **The sharing status says a receipt matters.** `GET /api/system/data-sharing`, the page's own read,
+   reports under `participation` that receipts are on, that a receipt is held, or that a withdrawal
+   still waits.
+
+The top of the page points down at the section where the preview or receipts are on (2). A read that
+fails takes only its own condition away. With the read in 2 failed, the section is still drawn by 1 or
+3. With the page's own sharing read failed, the page says so in one line and the section is still drawn
+by 1 or 2. With none of the three, the page leaves the section out; open it by its address. The
+address it had as a page,
 `/settings/intelligence-access`, opens the same place. Activation and rotation are explicit administrator
 actions; no MDM connection license is transmitted, and activation never enables
 inventory sharing.
@@ -3390,9 +3403,13 @@ inventory sharing.
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies
   or bearer/capability values.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
-  panel's read of `GET /api/system/intelligence` failed, and this sentence stands in its
-  place. Whether Data Sharing draws this section needs the same read, so the page leaves the
-  section out too once a reload fails, and it stays at `/settings/data-sharing#intelligence-access`. Still there after a reload:
+  panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
+  panel's place. The rest of the section, *Community contribution* and the case list, reads its
+  own routes and is not affected. Whether the page draws the section at all is a separate
+  matter (the three conditions above). The page asks this same route once as it loads, so if a
+  reload fails too, that condition is gone and the section is drawn only where its address names it,
+  `/settings/data-sharing#intelligence-access`, or the sharing status reports receipts on, a held
+  receipt or a withdrawal that waits. Still there after a reload:
   `docker compose logs app --since 30m | grep '"/api/system/intelligence"'`. No line
   from the reload means the read never reached the app: it was restarting or
   unreachable, or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered for
@@ -3717,8 +3734,10 @@ that log, then repeat the act.
    answer then names the release behind them (`corpusRelease`), which the report sends. While the preview is
    off the case list stays on Settings › Data Sharing › Intelligence Access, to refresh and withdraw, and the page keeps
    drawing that section for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
-   ago (`casesToWithdraw` on `GET /api/system/intelligence`), or where contribution receipts are on; with
-   neither, the page leaves the section out and the list stays at `/settings/data-sharing#intelligence-access`. The service deletes a case 90
+   ago (`casesToWithdraw` on `GET /api/system/intelligence`), where contribution receipts are on, or where the
+   sharing status still holds a receipt or a withdrawal that waits
+   ([the three conditions](#paid-intelligence-preview-622)); with none of those, the page leaves the section out
+   and the list stays at `/settings/data-sharing#intelligence-access`. The service deletes a case 90
    days after it closes (step 7), so once a case expired or closed that long ago a withdrawal has nothing left to
    delete there, and the nightly cleanup clears what was written on it here (step 11).
    With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the section and the case list stay, and the list says

@@ -20,10 +20,17 @@ export const INTELLIGENCE_ACCESS_SECTION = "intelligence-access";
  *
  * The page draws it while it has something for this reader, as its own Settings entry was listed
  * (`intelligenceStore`), and under `HeadingsDown`, so its title is drawn one level under the page's.
- * `sharing` is the Data sharing status as the page holds it, for the receipt panel; without it the
- * panel reads for itself.
+ * `page` is what the Data sharing page knows that its panels need: the sharing status it holds and when
+ * it read it, for the receipt panel, which otherwise reads for itself; and how many exchanges it has sent,
+ * after each of which the paid panel reads its status again.
  */
-export function IntelligenceAccessPage({ sharing }: { sharing?: DataSharingSettings | null } = {}) {
+export interface SharingPage {
+  sharing: DataSharingSettings | null;
+  readAt: number;
+  exchanges: number;
+}
+
+export function IntelligenceAccessPage({ page }: { page?: SharingPage } = {}) {
   const { t } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   return (
@@ -34,8 +41,8 @@ export function IntelligenceAccessPage({ sharing }: { sharing?: DataSharingSetti
         </Heading>
         <p className="mt-1 text-sm text-muted-foreground">{t.intelligence.pageDescription}</p>
       </div>
-      <IntelligenceAccess canWrite={canWrite} />
-      <ContributionReceipt sharing={sharing} />
+      <IntelligenceAccess canWrite={canWrite} stale={page?.exchanges} />
+      <ContributionReceipt sharing={page?.sharing} readAt={page?.sharing ? page.readAt : undefined} />
       {/* A sibling, never a child: the panel above stops at one line while the preview is off, and
           the case list must not, so a withdrawal is never stranded (#623). Its routes need SYSTEM_WRITE. */}
       {canWrite && <SubmissionCases />}

@@ -1,4 +1,4 @@
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useMatch } from "react-router";
 import { Activity, ArrowUpRight } from "lucide-react";
 import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
@@ -9,11 +9,13 @@ export function AIActivityEntry() {
   const canRead = useHasPermission(PERMISSIONS.SYSTEM_READ);
   const de = useLocale().locale === "de";
   const location = useLocation();
+  const [page, section] = activityPath.split("#");
+  // The page that holds the section, as the router matches it: with or without a trailing slash.
+  const here = useMatch(page) !== null;
   if (!canRead) return null;
   // On the page that holds the section the card moves down the page, and what the address carries after
   // its `?` is the section's own filters: they stay. From anywhere else it opens the section afresh.
-  const [page, section] = activityPath.split("#");
-  const to = location.pathname === page ? { search: location.search, hash: `#${section}` } : activityPath;
+  const to = here ? { search: location.search, hash: `#${section}` } : activityPath;
   return <Link to={to} className="flex items-center gap-3 rounded-lg border bg-card p-4 hover:bg-muted/50">
     <Activity className="size-5 shrink-0 text-primary" aria-hidden="true" />
     <div className="flex-1"><span className="font-semibold">{de ? "KI-Aktivität" : "AI Activity"}</span>

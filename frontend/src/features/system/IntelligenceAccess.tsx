@@ -1,5 +1,5 @@
 import { Heading } from "@/components/Heading";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -16,32 +16,42 @@ interface Access {
   error: string | null;
 }
 
-export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
+/** `stale` changes when something outside the panel may have changed what it shows (#1396). On the Data
+ *  sharing page that is an exchange sent from the controls above it, which can acquire and select another
+ *  corpus: the panel reads its status again, and what is typed in it stays. On a page of its own it read
+ *  afresh each time the page was opened, and that was enough. */
+export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; stale?: unknown }) {
   const { t, locale } = useLocale();
   const copy = t.intelligence;
   const [access, setAccess] = useState<Access | null>(null);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Each read and each operation takes the next number, and only the newest one's answer is kept: a read
+  // that was asked before an operation and answers after it does not put the older status back.
+  const asked = useRef(0);
   useEffect(() => {
+    const mine = (asked.current += 1);
     let active = true;
     apiRequest<Access>("/system/intelligence").then((value) => {
-      if (active) setAccess(value);
-    }).catch(() => { if (active) setError(copy.loadFailed); });
+      if (active && mine === asked.current) setAccess(value);
+    }).catch(() => { if (active && mine === asked.current) setError(copy.loadFailed); });
     return () => { active = false; };
-  }, [copy.loadFailed]);
+  }, [copy.loadFailed, stale]);
 
   async function perform(action: "activate" | "rotate" | "refresh" | "disconnect") {
+    const mine = (asked.current += 1);
     setBusy(true);
     setError(null);
     const activation = secret;
     setSecret("");
     try {
-      setAccess(await apiRequest<Access>(`/system/intelligence/${action}`, {
+      const answer = await apiRequest<Access>(`/system/intelligence/${action}`, {
         method: "POST", ...(action === "activate" ? { json: { secret: activation } } : {})
-      }));
+      });
+      if (mine === asked.current) setAccess(answer);
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.detail ?? copy.failed : copy.failed);
+      if (mine === asked.current) setError(caught instanceof ApiError ? caught.detail ?? copy.failed : copy.failed);
     } finally {
       setBusy(false);
     }

@@ -14,7 +14,7 @@
 // The addresses the two folded pages had open this page at their section (`routes.tsx`).
 import { Link, useLocation } from "react-router";
 import { Heading, HeadingsDown } from "@/components/Heading";
-import { AIActivityPage } from "@/features/ai/AIActivityPage";
+import { AIActivityPage, type ProviderSetup } from "@/features/ai/AIActivityPage";
 import { AISettingsPage } from "@/features/ai/AISettingsPage";
 import { RequireFlag } from "@/features/auth/RequireFlag";
 import { RequirePermission } from "@/features/auth/RequirePermission";
@@ -29,8 +29,11 @@ import { useLocale } from "@/i18n/LocaleContext";
 export const AI_ACTIVITY = "ai-activity";
 export const AI_CONNECTIONS = "ai-connections";
 const SECTIONS = [AI_ACTIVITY, AI_CONNECTIONS] as const;
-/** The part of the settings where a provider is set up (`AISettingsPage`'s own id for it). */
+/** The part of the settings where a provider is set up (`AISettingsPage`'s own id for it). The settings
+ *  take a person there when the address comes to name it. This page only takes them back when its link
+ *  is chosen again, which the settings' own effect does not see. */
 const PROVIDER_SETUP = "ai-endpoint";
+const SETTINGS_PARTS = [PROVIDER_SETUP] as const;
 
 /** A section this account may not see, at the place an address asked for it. */
 function NoAccess({ id, title }: { id: string; title: string }) {
@@ -53,7 +56,15 @@ export function AIPage() {
   const canConnect = useHasPermission(PERMISSIONS.TOKEN_CREATE);
   const flag = useFlagGate("ai_features");
   // The settings are drawn once the switch is known to be on, and the sections move down as they are.
-  useHashSection(SECTIONS, `${canRead}:${canConnect}:${flag}`);
+  useHashSection(SECTIONS, `${canRead}:${canConnect}:${flag}`, SETTINGS_PARTS);
+  // Where AI Activity's link to the provider setup goes, and how its empty history is worded: the setup
+  // is on this page only while the switch is known to be on, and "not read" is never said as "off".
+  const setup: ProviderSetup = flag === "on" ? { state: "here", id: PROVIDER_SETUP } : flag === "off" ? { state: "off" } : { state: "unknown" };
+  // The sections under the settings that this account may see, which the top of the page links to.
+  const below = [
+    ...(canRead ? [[AI_ACTIVITY, t.nav.aiActivity] as const] : []),
+    ...(canConnect ? [[AI_CONNECTIONS, t.nav.aiConnections] as const] : [])
+  ];
 
   // Neither permission: the refusal a guarded route gives. It names no permission, so either will do.
   if (!canRead && !canConnect) return <RequirePermission permission={PERMISSIONS.SYSTEM_READ} />;
@@ -62,23 +73,22 @@ export function AIPage() {
     <div className="space-y-12">
       {canRead && (
         <div className="space-y-4">
-          {/* The way down the page, for an account that sees more than one section: the two folded
-              pages lost their entries in the list, and this is where they are found without reading
-              past the settings. It keeps what follows the `?`, which is AI Activity's own filters.
-              With the switch off it is still here. */}
-          {canConnect && (
-            <nav aria-label={t.ai.sections} className="text-sm">
-              <ul className="flex flex-wrap gap-x-4 gap-y-1">
-                {([[AI_ACTIVITY, t.nav.aiActivity], [AI_CONNECTIONS, t.nav.aiConnections]] as const).map(([id, name]) => (
-                  <li key={id}>
-                    <Link className="font-medium underline underline-offset-4" to={{ search, hash: `#${id}` }}>
-                      {name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-          )}
+          {/* The way down the page, to each section under the settings that this account may see: the
+              two folded pages lost their entries in the list, and this is where they are found
+              without reading past the settings. An account that reads the settings always has AI
+              Activity under them, so the list is never empty here. It keeps what follows the `?`,
+              which is AI Activity's own filters. With the switch off it is still here. */}
+          <nav aria-label={t.ai.sections} className="text-sm">
+            <ul className="flex flex-wrap gap-x-4 gap-y-1">
+              {below.map(([id, name]) => (
+                <li key={id}>
+                  <Link className="font-medium underline underline-offset-4" to={{ search, hash: `#${id}` }}>
+                    {name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
           {/* The settings carry the page's own heading. With the switch off, unread or unreadable, the
               guard's sentence stands where they would be, and it carries the heading. */}
           {flag === "on" ? <AISettingsPage /> : <RequireFlag flag="ai_features" />}
@@ -86,7 +96,7 @@ export function AIPage() {
       )}
       {canRead && (
         <HeadingsDown>
-          <AIActivityPage section={AI_ACTIVITY} setup={flag === "on" ? PROVIDER_SETUP : undefined} />
+          <AIActivityPage section={AI_ACTIVITY} setup={setup} />
         </HeadingsDown>
       )}
       {/* Alone on the page, the connections are the page: drawn as the page they were, under the

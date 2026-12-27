@@ -34,12 +34,22 @@ vi.mock("@/features/system/BuildVersion", () => ({ BuildVersion: () => null }));
 vi.mock("@/features/mdm/ConnectionsPage", () => ({ ConnectionsPage: () => <p>page /settings/connections</p> }));
 vi.mock("@/features/changes/ChangeTrackingPage", () => ({ ChangeTrackingPage: () => <p>page /settings/change-tracking</p> }));
 vi.mock("@/features/destinations/DestinationsPage", () => ({ DestinationsPage: () => <p>page /settings/destinations</p> }));
-vi.mock("@/features/ai/AISettingsPage", () => ({ AISettingsPage: () => <p>page /settings/ai</p> }));
+// The settings stand-in has the one part of the real page that AI Activity links to, under the id the real one gives it.
+vi.mock("@/features/ai/AISettingsPage", () => ({
+  AISettingsPage: () => <><p>page /settings/ai</p><h2 id="ai-endpoint" tabIndex={-1}>part ai-endpoint</h2></>
+}));
 // A section stand-in says how it was drawn: as one section among others, or as the page alone. Its line carries
 // the id an address can name, as the real title does, so the page can put the keyboard on it.
-vi.mock("@/features/ai/AIActivityPage", () => ({
-  AIActivityPage: ({ section, setup }: { section?: string; setup?: string }) => <p id={section} tabIndex={-1} data-setup={setup ?? "none"}>{section ? `section ${section}` : "alone activity"}</p>
-}));
+vi.mock("@/features/ai/AIActivityPage", async () => {
+  const { Link } = await import("react-router");
+  return {
+    AIActivityPage: ({ section, setup }: { section?: string; setup?: { state: string; id?: string } }) => <>
+      <p id={section} tabIndex={-1} data-setup={setup ? `${setup.state}${setup.id ? ` ${setup.id}` : ""}` : "none"}>{section ? `section ${section}` : "alone activity"}</p>
+      {/* The real section's link to the provider setup, where the page says the setup is on it. */}
+      {setup?.id && <Link to={{ hash: `#${setup.id}` }}>to the provider setup</Link>}
+    </>
+  };
+});
 vi.mock("@/features/mcp/McpSettingsPage", () => ({
   McpSettingsPage: ({ section, embedded }: { section?: string; embedded?: boolean }) => <p id={section} tabIndex={-1}>{embedded ? `section ${section}` : "alone connections"}</p>
 }));
@@ -225,11 +235,14 @@ describe("Settings › AI, three sections under three rules (#1396)", () => {
     open(["/settings/ai"], "admin", false);
     expect(hrefs()).toEqual(["/settings/ai#ai-activity", "/settings/ai#ai-connections"]);
     cleanup();
-    for (const one of [[P.SYSTEM_READ], [P.TOKEN_CREATE]]) {
-      open(["/settings/ai"], one);
-      expect(screen.queryByRole("navigation", { name: en.ai.sections })).toBeNull();
-      cleanup();
-    }
+    // An account that reads the settings has AI Activity under them, and is shown the way to it, and to
+    // nothing it may not open.
+    open(["/settings/ai?start=2026-12-01"], [P.SYSTEM_READ]);
+    expect(hrefs()).toEqual(["/settings/ai?start=2026-12-01#ai-activity"]);
+    cleanup();
+    // One section alone needs no way down.
+    open(["/settings/ai"], [P.TOKEN_CREATE]);
+    expect(screen.queryByRole("navigation", { name: en.ai.sections })).toBeNull();
   });
 
   it("following the way down puts the keyboard on the section it names", () => {
@@ -239,12 +252,28 @@ describe("Settings › AI, three sections under three rules (#1396)", () => {
     expect(document.activeElement?.textContent).toBe("section ai-connections");
   });
 
-  it("the link from AI Activity to the provider setup goes to the settings' own part while they are drawn, and nowhere while they are not", () => {
+  it("the link to the provider setup, chosen again where the address already names it, takes the keyboard back to that part of the settings", () => {
+    // The settings take a person to their own part when the address comes to name it. Choosing the link a second
+    // time changes no address, so it is this page that has to hear it.
+    open(["/settings/ai#ai-endpoint"], "admin");
+    const part = screen.getByRole("heading", { name: "part ai-endpoint" });
+    screen.getByText("section ai-activity").focus();
+    expect(document.activeElement).not.toBe(part);
+    fireEvent.click(screen.getByRole("link", { name: "to the provider setup" }));
+    expect(screen.getByRole("status").textContent).toBe("/settings/ai#ai-endpoint");
+    expect(document.activeElement).toBe(part);
+  });
+
+  it("AI Activity is told where the provider setup is: on this page, off, or not known, and never off for a switch that was not read", () => {
     open(["/settings/ai"], "admin");
-    expect(screen.getByText("section ai-activity").dataset.setup).toBe("ai-endpoint");
+    expect(screen.getByText("section ai-activity").dataset.setup).toBe("here ai-endpoint");
     cleanup();
     open(["/settings/ai"], "admin", false);
-    expect(screen.getByText("section ai-activity").dataset.setup).toBe("none");
+    expect(screen.getByText("section ai-activity").dataset.setup).toBe("off");
+    for (const read of ["loading", "failed"] as const) {
+      act(() => useFeatureFlagStore.setState({ read, enabled: new Set() }));
+      expect(screen.getByText("section ai-activity").dataset.setup).toBe("unknown");
+    }
   });
 
   it("each section keeps its own permission, and an account that may see one section finds that one", () => {

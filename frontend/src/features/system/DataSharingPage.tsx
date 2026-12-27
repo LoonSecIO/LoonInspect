@@ -54,7 +54,17 @@ export function DataSharingPage() {
   const intelligenceListed = useIntelligenceStore((state) => state.answering.has(INTELLIGENCE_ACCESS));
   const intelligenceNamed = useLocation().hash === `#${INTELLIGENCE_ACCESS_SECTION}`;
 
-  const [settings, setSettings] = useState<DataSharingSettings | null>(null);
+  const [settings, setSettingsAsRead] = useState<DataSharingSettings | null>(null);
+  // When the status the page holds was read, and how many exchanges this page has sent. Both are for the
+  // Intelligence Access section under the sharing controls (#1396): its receipt panel judges a deadline
+  // against the first, and its paid panel reads again after each of the second.
+  const [settingsReadAt, setSettingsReadAt] = useState(0);
+  const [exchanges, setExchanges] = useState(0);
+  /** Every status the page takes, from its read or from an answer to a change, with the moment it came. */
+  function setSettings(read: DataSharingSettings) {
+    setSettingsAsRead(read);
+    setSettingsReadAt(Date.now());
+  }
   const [globsDraft, setGlobsDraft] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -210,6 +220,8 @@ export function DataSharingPage() {
       setSent(result.exchange);
       setPreview(null);
       setSettings(result.settings);
+      // An exchange can acquire and select another corpus, which the paid panel below shows.
+      setExchanges((sent) => sent + 1);
     } catch (caught) {
       // A 409 is a refusal before anything was attempted, and its detail is the
       // sentence; anything else never reached the exchange at all.
@@ -226,9 +238,12 @@ export function DataSharingPage() {
   const intelligenceDrawn = intelligenceNamed || intelligenceListed || receiptShown(settings?.participation);
   // The section sits under everything the settings draw, so it is looked for again once they have.
   useHashSection(SECTIONS, `${intelligenceDrawn}:${settings !== null}`);
+  // Keyed, so it is one section across both of this page's layouts: the one before the sharing status
+  // has come and the one after. What a person typed into it, a confirmation they opened and an
+  // operation still out all stay when the cards above it arrive.
   const intelligence = intelligenceDrawn && (
-    <HeadingsDown>
-      <IntelligenceAccessPage sharing={settings} />
+    <HeadingsDown key="intelligence-access">
+      <IntelligenceAccessPage page={{ sharing: settings, readAt: settingsReadAt, exchanges }} />
     </HeadingsDown>
   );
 

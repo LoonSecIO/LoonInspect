@@ -8,6 +8,11 @@ export const SETTLE_MS = 5000;
  *  these, which is what `SETTLE_MS` and the look at where the keyboard is are for. */
 const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
+/** What a page hands the router as `state` with a move that changes the address under a person who is
+ *  working in a section: a filter that edits the query, say. The address may come to name the section
+ *  with that move, so that it can be bookmarked, and the person is left exactly where they are. */
+export const IN_PLACE = { inPlace: true } as const;
+
 /** One visit to a section: from the address coming to name it until the address changes. */
 interface Visit {
   /** The person has done something of their own since the visit began. */
@@ -29,24 +34,37 @@ interface Visit {
  *
  * What it keeps to:
  * - **One move for one visit.** A person is taken to a section when the address comes to name it, and
- *   again when they choose a link to the section the address already names. Nothing else moves them.
+ *   again when they choose a link to the section the address already names. Nothing else moves them:
+ *   not a link opened in another tab or window, and not a move the page marks `IN_PLACE`.
  * - **Once they have done anything of their own, the page leaves them where they are.** A key, a
  *   wheel, a pointer, or the keyboard's place being somewhere other than where this put it: after any
  *   of those, a part of the page that arrives late (`drawn` changing) moves nothing.
  * - **The holding ends** at their first move, and after SETTLE_MS for a person who moves without one.
  *
  * `ids` are the headings this page owns. `drawn` says the sections are on the page, for a page that
- * draws them only once it knows who is reading: the hook looks again when it changes.
+ * draws them only once it knows who is reading: the hook looks again when it changes. `again` are
+ * headings another part of the page takes a person to when the address comes to name them, and which
+ * this hook only goes back to when their link is chosen once more: one owner for the first move, and
+ * no link on the page that works once and then stops.
  */
-export function useHashSection(ids: readonly string[], drawn: unknown = true) {
-  const { hash, pathname } = useLocation();
+export function useHashSection(ids: readonly string[], drawn: unknown = true, again: readonly string[] = NONE) {
+  const { hash, pathname, state } = useLocation();
+  const inPlace = (state as { inPlace?: unknown } | null)?.inPlace === true;
   // This page's address as a link to it is written, which is what a chosen link is held against.
   const page = useHref(pathname);
   const visit = useRef<Visit>({ moved: false, placed: null, release: () => {} });
-
-  // A new visit with each address, and the person's own moves counted for as long as it lasts.
+  // Whether the move that made this address was made in place. Kept for the effect below it, which
+  // runs when the address's `#` changes and not each time a move is or is not in place.
+  const madeInPlace = useRef(false);
   useEffect(() => {
-    const mine: Visit = { moved: false, placed: null, release: () => {} };
+    madeInPlace.current = inPlace;
+  }, [inPlace]);
+
+  // A new visit with each address, and the person's own moves counted for as long as it lasts. An
+  // address the page made in place under a person at work starts as one they have already moved in:
+  // they stay where they are, for this move and for whatever part of the page arrives after it.
+  useEffect(() => {
+    const mine: Visit = { moved: madeInPlace.current, placed: null, release: () => {} };
     visit.current = mine;
     const moved = () => {
       mine.moved = true;
@@ -66,28 +84,38 @@ export function useHashSection(ids: readonly string[], drawn: unknown = true) {
     if (!heading) return;
     // A late part of the page, and the person has gone on: by a move of their own, or the keyboard is
     // no longer where this put it.
-    const held = document.activeElement;
-    const wentOn = mine.placed !== null && held !== mine.placed && held !== null && held !== document.body;
-    if (mine.moved || wentOn) return;
+    if (mine.moved || wentOn(mine)) return;
     go(heading, mine);
   }, [hash, ids, drawn]);
 
   // The same link again. The address does not change, so nothing above runs: a person who went to the
   // section, moved away and chose its link once more is taken back.
   useEffect(() => {
-    const again = (event: MouseEvent) => {
+    const chosen = (event: MouseEvent) => {
+      // Only a plain press that opens the link here. With a modifier, another button or a target of
+      // its own, the link opens somewhere else, and this page stays as it is.
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (!link) return;
+      if (!link || (link.target !== "" && link.target !== "_self") || link.hasAttribute("download")) return;
       const to = new URL(link.href, window.location.href);
       if (to.origin !== window.location.origin || to.pathname !== new URL(page, window.location.href).pathname || to.hash !== hash) return;
-      const heading = named(ids, to.hash);
+      const heading = named([...ids, ...again], to.hash);
       if (!heading) return;
       visit.current.moved = false;
       go(heading, visit.current);
     };
-    document.addEventListener("click", again);
-    return () => document.removeEventListener("click", again);
-  }, [ids, page, hash]);
+    document.addEventListener("click", chosen);
+    return () => document.removeEventListener("click", chosen);
+  }, [ids, again, page, hash]);
+}
+
+const NONE: readonly string[] = [];
+
+/** The keyboard is no longer where the hook put it, and not back at the page's start: the person has
+ *  gone on, whether or not a key or a pointer said so. */
+function wentOn(mine: Visit): boolean {
+  const held = document.activeElement;
+  return mine.placed !== null && held !== mine.placed && held !== null && held !== document.body;
 }
 
 /** The heading `hash` names, if it is one of this page's and the page has drawn it. */
@@ -110,7 +138,13 @@ function go(heading: HTMLElement, mine: Visit): void {
     mine.release = () => {};
     return;
   }
-  const settle = new ResizeObserver(show);
+  // Each time the page changes size, for as long as the person is still on the heading. Once the
+  // keyboard is somewhere else the holding is over: bringing the heading back would take what they
+  // are on out of view.
+  const settle = new ResizeObserver(() => {
+    if (wentOn(mine)) mine.release();
+    else show();
+  });
   settle.observe(document.body);
   const timer = window.setTimeout(() => settle.disconnect(), SETTLE_MS);
   mine.release = () => {

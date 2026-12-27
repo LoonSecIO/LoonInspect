@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Heading } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
-import { HASH_HEADING } from "@/hooks/useHashSection";
+import { HASH_HEADING, IN_PLACE } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
 import { handFocus } from "@/lib/handFocus";
 import { ActivitySummary } from "./ActivitySummary";
@@ -21,22 +21,30 @@ function Filter({ label, value, options, onChange }: {
   </select></label>;
 }
 
+/** Where the provider setup is, for a section that links to it and words an empty history by it: on the same
+ *  page under this id; not drawn because AI features are off; or not drawn because the switch has not been
+ *  read (still loading, or unreadable), which is not the same as off. */
+export type ProviderSetup = { state: "here"; id: string } | { state: "off" } | { state: "unknown" };
+
 /** AI Activity. With `section` it is a section of Settings › AI (#1396): its title is drawn as a section's
- *  and carries that id, which an address can name. `setup` is where its link to the provider setup goes
- *  there: the id of the settings' own part on the same page, or nothing while the settings are not drawn.
+ *  and carries that id, which an address can name. `setup` says where the provider setup is there.
  *
  *  Three things hold for it as a section that a page of its own got for free:
- *  - a filter keeps the address's `#`, so a filtered report that is bookmarked opens at the section;
+ *  - a filter makes the address name the section, so a filtered report that is bookmarked opens at it,
+ *    and the person who set the filter is left on the control they used;
  *  - coming to the section reads the history again, since the settings above it can have changed what
  *    it holds without this page being opened afresh;
  *  - with the settings not drawn, the empty history does not send a reader to a setup that is not there. */
-export function AIActivityPage({ section, setup }: { section?: string; setup?: string } = {}) {
+export function AIActivityPage({ section, setup }: { section?: string; setup?: ProviderSetup } = {}) {
   const c = useLocale().t.aiActivity, h = c.history;
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  // Every change of a filter goes through here: the search changes and nothing else of the address does.
-  const setParams = (next: URLSearchParams) => void navigate({ search: next.toString(), hash: location.hash });
+  // Every change of a filter goes through here. As a page of its own the search changes and nothing else
+  // does. As a section the address also comes to name the section, whatever it named before, and the move
+  // is marked as made in place: the page takes nobody to the heading for it.
+  const setParams = (next: URLSearchParams) => void navigate(
+    { search: next.toString(), hash: section ? `#${section}` : location.hash }, section ? { state: IN_PLACE } : undefined);
   // One visit to the section: a move to an address that names it. A filter edit is a move too, and its
   // read is the one the new search asks for anyway.
   const visit = section && location.hash === `#${section}` ? location.key : "";
@@ -80,7 +88,7 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: s
         : <Heading level={1} className="text-3xl font-bold tracking-tight">{c.title}</Heading>}
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{c.intro}</p></div>
       {!section ? <Link to="/settings/ai" className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link>
-        : setup && <Link to={{ search: location.search, hash: `#${setup}` }} className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link>}</header>
+        : setup?.state === "here" && <Link to={{ search: location.search, hash: `#${setup.id}` }} className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link>}</header>
     <LiveActivityPanel />
     <section aria-labelledby="ai-history-title" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><Heading level={2} id="ai-history-title" className="text-lg font-semibold">{h.title}</Heading>
@@ -115,7 +123,7 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: s
       </div>
       {invalid ? <p role="alert" className="text-sm text-destructive">{invalid}</p>
         : reading.key === key && reading.error ? <p role="alert" className="text-sm text-destructive">{readFailure(reading.error.reason, false, c)}</p>
-        : report ? <ActivitySummary report={report} select={select} setupOff={!!section && !setup} /> : <p role="status" className="text-sm text-muted-foreground">{h.reading}</p>}
+        : report ? <ActivitySummary report={report} select={select} setup={section ? setup?.state ?? "unknown" : "here"} /> : <p role="status" className="text-sm text-muted-foreground">{h.reading}</p>}
     </section>
   </div>;
 }
