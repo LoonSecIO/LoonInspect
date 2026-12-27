@@ -5,12 +5,14 @@ reverse proxy or load balancer reuses its connections to the app for as long as 
 idle timeout — so behind one, a keep-alive at or under that timeout is an occasional blank
 502 from a healthy app. `KEEP_ALIVE_TIMEOUT_SECONDS` is the operator's lever: these pin
 that it parses, that a value out of range is refused with the rule in the sentence, and
-that `app.serve` hands it to uvicorn and says so on the `binding` line.
+that `app.serve` hands it to uvicorn and says so on the `binding` line. And the socket
+LoonInspect.app hands to `app.serve`, which is the one served.
 """
 
 from __future__ import annotations
 
 import logging
+import socket
 
 import pytest
 from pydantic import ValidationError
@@ -45,6 +47,22 @@ def test_a_keep_alive_out_of_range_is_refused_with_the_rule(monkeypatch: pytest.
     with pytest.raises(ValidationError, match=_RULE) as refused:
         Settings(_env_file=None)
     assert "KEEP_ALIVE_TIMEOUT_SECONDS must be between 1 and 600 seconds" in str(refused.value)
+
+
+def test_the_mac_apps_socket_is_the_one_served(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LoonInspect.app keeps its port and hands the socket over; the container has uvicorn bind HOST and PORT.
+    served: list[list[socket.socket] | None] = []
+
+    def run(server: serve.Server, sockets: list[socket.socket] | None = None) -> None:
+        served.append(sockets)
+        server.started = True
+
+    monkeypatch.setattr(serve.Server, "run", run)
+    monkeypatch.setattr(serve, "configure_logging", lambda: None)
+    monkeypatch.setattr(settings, "tls_mode", "off")
+    with socket.socket() as held:
+        assert serve.main(held) == 0 and serve.main() == 0
+        assert served == [[held], None]
 
 
 def test_serve_hands_the_keep_alive_to_uvicorn_and_logs_it(

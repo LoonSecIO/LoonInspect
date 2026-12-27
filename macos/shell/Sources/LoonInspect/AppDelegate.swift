@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var stoppingServices = false
     private var servicesStopped = false
     private var restarting = false
+    private var crashRestarts = CrashRestarts()
     private var afterStop: [() -> Void] = []
     private var blanking: WKNavigation?
     private var afterBlank: [() -> Void] = []
@@ -130,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             }
         }
         supervisor.onUnexpectedExit = { message in Task { @MainActor in self.failService(message) } }
+        supervisor.onBackendCrash = { Task { @MainActor in self.serverCrashed() } }
         supervisor.observeUpdateCheckChoice { Task { @MainActor in self.applyUpdateCheckChoice() } }
         supervisor.observeManagedSettings { Task { @MainActor in self.manageUpdates() } }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -173,6 +175,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // Keeps App Nap from throttling the scheduler while the window is hidden; sleep still wins.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                          reason: "The LoonInspect server is running")
+        showWorkspace(port: port)
+    }
+
+    /// Once the server has answered, at the launch and after each restart.
+    private func showWorkspace(port: Int) {
+        guard supervisor.backendExit == nil else { return serverCrashed() }  // it has ended since
         handClaimTokenToWindow(port: port)
         reload()
         applyUpdateCheckChoice()  // one changed while it started
@@ -182,10 +190,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// so off asks nothing from then on. One made while it starts waits for `started`; after a failure, for the next launch.
     private func applyUpdateCheckChoice() {
         guard port != nil, !quitting, !serviceFailed, !restarting, supervisor.updateCheckChanged else { return }
-        restarting = true
-        show("Restarting LoonInspect", (profileManagesUpdates ? "Your organization manages LoonInspect's updates on this Mac. "
+        restartServer((profileManagesUpdates ? "Your organization manages LoonInspect's updates on this Mac. "
             : "Check for Updates Daily is \(supervisor.checksForUpdatesDaily ? "on" : "off"). ")
-            + "The local server restarts with it, then this page reloads.", spinner: true)
+            + "The local server restarts with it, then this page reloads.",
+            failed: "Check for Updates Daily or a configuration profile's UpdateAuthority changed, and the local server did not come back")
+    }
+
+    /// The server ended by itself after it had answered: it is started again, as Docker starts the container again, until
+    /// it has crashed too often (`CrashRestarts`). One that ends before it answers is a start that failed (failService).
+    /// A crash heard of before the window has a port, or during a restart, is left to showWorkspace, which looks again.
+    private func serverCrashed() {
+        guard port != nil, !quitting, !serviceFailed, !restarting, let exit = supervisor.backendExit else { return }
+        guard crashRestarts.allow() else {
+            let gaveUp = "LoonInspect had already started it again \(CrashRestarts.limit) times in the last \(CrashRestarts.minutes) "
+                + "minutes, so it stays stopped."
+            supervisor.log.error("the backend is not started again: \(gaveUp)")
+            return failService("\(exit) \(gaveUp)")
+        }
+        supervisor.log.info("starting the backend again after its crash: restart \(crashRestarts.count) of the "
+            + "\(CrashRestarts.limit) allowed in \(CrashRestarts.minutes) minutes")
+        restartServer("The local server stopped unexpectedly. It is starting again, then this page reloads.",
+                      failed: "The local server stopped unexpectedly, and did not come back")
+    }
+
+    /// Starts the server again on its port behind the status view, which says `why`, then loads the page again. `failed`
+    /// begins the failure screen's sentence when the server does not answer.
+    private func restartServer(_ why: String, failed: String) {
+        restarting = true
+        show("Restarting LoonInspect", why, spinner: true)
         let supervisor = self.supervisor
         blankWindow {
             // A quit or a failure while the page was replaced stops the server instead.
@@ -196,17 +228,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                     Task { @MainActor in
                         self.restarting = false
                         guard let port = self.port else { return }
-                        self.handClaimTokenToWindow(port: port)
-                        self.reload()
-                        self.applyUpdateCheckChoice()  // changed again meanwhile
+                        self.showWorkspace(port: port)
                     }
                 } catch {
                     guard !supervisor.isStopping else { return }
                     supervisor.log.error("\(error)")
                     Task { @MainActor in
                         self.restarting = false
-                        self.failService("Check for Updates Daily or a configuration profile's UpdateAuthority changed, and "
-                            + "the local server did not come back: \(error)")
+                        self.failService("\(failed): \(error)")
                     }
                 }
             }
@@ -215,8 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Replaces the window's page with an empty one, then calls `then`; before the backend stops, for a
     /// restart, a failure or Quit. A page keeps running behind the status view, and its own timers ask
-    /// the server for data with its sign-in; once the backend lets go of its port, any program on this
-    /// Mac can bind it, so the page goes first. A window that never loaded a page has nothing to replace.
+    /// the server for data with its sign-in; once the shell lets go of the port (Supervisor.stop), any program
+    /// on this Mac can bind it, so the page goes first. A window that never loaded a page has nothing to replace.
     /// After a restart, reload() loads the workspace again, as before. WebKit replaces a page with
     /// about:blank at once; if it has not within 2 s, `then` runs anyway and shell.log says so.
     private func blankWindow(then: @escaping () -> Void) {
@@ -229,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.blanking === navigation else { return }
             self.supervisor.log.error("the window's page was not replaced with an empty one within 2 s; stopping or "
-                + "restarting the server anyway, so the page may have reached its port while it was free")
+                + "restarting the server anyway")
             self.finishBlanking()
         }
     }
@@ -284,12 +313,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard !quitting, !serviceFailed else { return }
         let title = port == nil ? "LoonInspect could not start" : "The local service stopped"
         serviceFailed = true
+        restarting = false  // one that this cuts short does not say so itself
         port = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         // The updater started before the server and does not need it (#1087).
         let newer = updaterRuns && !updatesManaged ? ", or choose LoonInspect › Check for Updates… for a newer release" : ""
         show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect\(newer).", spinner: false)
-        stopServices {}  // replaces the page first; after a crash the port is free already
+        stopServices {}  // replaces the page first
     }
 
     /// Startup failure and Quit can arrive together; run cleanup once and answer both callers.
@@ -355,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let unasked = quitSignal.map { "this quit came from \($0), which cannot wait for an answer" }
             ?? InAppUpdate.systemQuit(NSAppleEventManager.shared().currentAppleEvent)
             ?? (port == nil || serviceFailed ? "the local server is not running"
-                : restarting ? "the local server is restarting for Check for Updates Daily or a configuration profile" : nil)
+                : restarting ? "the local server is restarting" : nil)
         if let unasked {
             log.info(InAppUpdate.goesIn(waiting, notAsked: unasked))
             return false

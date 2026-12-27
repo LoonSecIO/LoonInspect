@@ -59,12 +59,13 @@ class Server(uvicorn.Server):
         await super().shutdown(sockets=sockets)
 
 
-def run_uvicorn(target: str, **options) -> None:
+def run_uvicorn(target: str, listener: socket.socket | None = None, **options) -> None:
     """`uvicorn.run` for one worker and no reload, which is how this process serves, with the
-    server above in place of uvicorn's own."""
+    server above in place of uvicorn's own. On `listener`, where there is one, and otherwise on a
+    socket uvicorn binds to the host and port in `options`."""
     server = Server(uvicorn.Config(target, **options))
     with contextlib.suppress(KeyboardInterrupt):
-        server.run()
+        server.run(sockets=[listener] if listener else None)
     if not server.started:
         sys.exit(STARTUP_FAILURE)
 
@@ -85,7 +86,9 @@ def _believes_every_peer(forwarded_allow_ips: str) -> bool:
     return False
 
 
-def main() -> int:
+def main(listener: socket.socket | None = None) -> int:
+    """`listener` is the socket LoonInspect.app already listens on (macos/launcher/loon_backend.py); the
+    container has none."""
     configure_logging()
 
     ssl_options: dict[str, str] = {}
@@ -153,6 +156,7 @@ def main() -> int:
 
     run_uvicorn(
         "app.main:app",
+        listener=listener,
         host=settings.host,
         port=settings.port,
         # Makes the real client address available to the audit log when a proxy sits in

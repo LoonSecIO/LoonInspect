@@ -43,6 +43,7 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
                 try await exerciseWindowRecovery()
                 try await exerciseLateStartup()
                 try await exerciseUpdateCheckSwitch()
+                try await exerciseServerCrash()
                 try await exerciseInAppUpdate()
                 try await exerciseFind()
                 try await exerciseNavigation()
@@ -322,6 +323,77 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         supervisor.updateCheckSetByEnvironment = true
         try check(!delegate.validateMenuItem(item), "An UPDATE_CHECK in the app's environment should dim the item")
         print("PASS: Check for Updates Daily empties the page, restarts the server once, and reloads the page")
+    }
+
+    private func exerciseServerCrash() async throws {
+        let supervisor = Supervisor(port: port, directory: directory)
+        let (delegate, web, status) = try launch(supervisor)
+        let route = URL(string: "http://127.0.0.1:\(port)/assessment/demo")!
+        try await eventually("initial dummy page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+        web.load(URLRequest(url: route))
+        try await eventually("dummy route loads") { web.url == route && !web.isLoading && status.isHidden }
+        let before = try await requestMarker(web)
+        let atRestart = AddressAtServerStop()
+        let mayRestart = DispatchSemaphore(value: 0)
+        supervisor.onRestart = { [web] in atRestart.record(web); mayRestart.wait() }
+        let restarted = { (count: Int) in supervisor.restartCount == count && !web.isLoading && !web.isHidden && status.isHidden }
+
+        supervisor.crash()
+        try await eventually("a crash begins a restart") { atRestart.value != nil }
+        try check(web.isHidden && heading(status) == "Restarting LoonInspect", "The window does not say that the crashed server restarts")
+        try check(!delegate.validateMenuItem(menuItem("reload")), "Reload enabled while the crashed server restarts")
+        supervisor.onRestart = nil
+        mayRestart.signal()
+        try await eventually("the crashed server is back") { restarted(1) }
+        try check(atRestart.value == "about:blank", "The window still held the local page when the crashed server restarted: \(atRestart.value ?? "never")")
+        let after = try await requestMarker(web)
+        try check(web.url == route && after != before && supervisor.stopCount == 0, "A crash should load the same page again and stop nothing")
+        // The same exit, heard of again after the restart that answered it.
+        supervisor.onBackendCrash?()
+        try await Task.sleep(for: .milliseconds(150))
+        try check(restarted(1), "An exit already answered restarted the server again")
+        print("PASS: a crashed server is started again behind an empty page, and the window returns to where it was")
+
+        // While the Mac's display sleeps: the server comes back, and the page waits for the check at waking, as any page does.
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        supervisor.crash()
+        try await eventually("a server that crashed under a sleeping display is back") {
+            supervisor.restartCount == 2 && !web.isLoading && self.heading(status) == "Workspace hidden"
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        try check(web.isHidden, "A restart uncovered the page while the display slept")
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await eventually("the page is back after waking") { restarted(2) }
+
+        // The third restart's server ends before the window has heard that it is up, which is one crash too many.
+        supervisor.crash(andAfterRestarts: 1)
+        try await eventually("the server is left down") { supervisor.stopCount == 1 && self.heading(status) == "The local service stopped" }
+        try check(supervisor.restartCount == 3 && web.isHidden, "Expected three restarts, then none: \(supervisor.restartCount)")
+        let said = views(status).compactMap { ($0 as? NSTextView)?.string }.joined()
+        try check(said.contains("(status 8). Its log is") && said.contains("started it again 3 times in the last 10 minutes")
+                    && said.contains("quit and reopen"), "The failure does not say why the server stays down: \(said)")
+        print("PASS: a crash during a restart is not lost, and a fourth crash leaves the server down and says why")
+
+        // One that ends before the window has its port, and whose first restart ends before the window hears that it is up:
+        // each exit is answered once.
+        let early = Supervisor(port: port, directory: directory, delayedStart: true)
+        let (_, page, cover) = try launch(early)
+        try await eventually("delayed startup enters fake supervisor") { early.startEntered }
+        early.crash(andAfterRestarts: 1)
+        early.releaseStart.signal()
+        try await eventually("a server that crashed as it came up is started again") {
+            early.restartCount == 2 && page.url != nil && !page.isLoading && !page.isHidden && cover.isHidden
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        try check(early.restartCount == 2 && early.stopCount == 0 && !page.isHidden, "Two crashes should be two restarts, and stop nothing: \(early.restartCount)")
+        print("PASS: a server that crashed as it came up, and again as it came back, is started again once for each")
+
+        early.refusal = Supervisor.Refusal(description: "fixture reason")
+        early.crash()
+        try await eventually("a server that does not come back is a failure") { early.stopCount == 1 && self.heading(cover) == "The local service stopped" }
+        try check(views(cover).contains { ($0 as? NSTextView)?.string.contains("stopped unexpectedly, and did not come back: fixture reason") == true },
+                  "The failure does not say that the crashed server did not come back")
     }
 }
 

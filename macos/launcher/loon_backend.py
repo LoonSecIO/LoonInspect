@@ -8,12 +8,16 @@ process is re-parented to launchd; the watchdog sees that within a second, sends
 SIGTERM a normal quit would have sent, which uvicorn answers with its graceful shutdown, and
 exits outright if that has not finished within the grace period. Then it does the shell's other
 half of a quit: Postgres's fast shutdown, after the backend's, as `pg_ctl stop -m fast` would.
+
+It serves on a socket the shell opened and keeps, so that the port is never free for another
+program while the app runs, not even between one backend and the next.
 """
 
 from __future__ import annotations
 
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -55,6 +59,17 @@ def _watch(parent: int) -> None:
     os._exit(1)
 
 
+def _listener() -> socket.socket | None:
+    """The shell's listening socket, which it hands over as standard input. /dev/null takes its place
+    there, so that no program the backend starts holds the port too."""
+    if os.environ.get("LOON_SHELL_LISTENER") != "stdin":
+        return None
+    listener = socket.socket(fileno=os.dup(0))
+    with open(os.devnull, "rb") as nothing:
+        os.dup2(nothing.fileno(), 0)
+    return listener
+
+
 def main() -> int:
     signal.signal(signal.SIGTERM, _on_sigterm)
     # The shell can die before Python starts; getppid() alone would then watch launchd forever.
@@ -64,7 +79,7 @@ def main() -> int:
     ).start()
     from app.serve import main as serve
 
-    return serve()
+    return serve(_listener())
 
 
 if __name__ == "__main__":

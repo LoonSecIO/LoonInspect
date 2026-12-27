@@ -37,6 +37,9 @@ final class Supervisor: @unchecked Sendable {
 
     /// Called when Postgres or the backend exits while nobody asked it to.
     var onUnexpectedExit: (@Sendable (String) -> Void)?
+    /// Called instead of `onUnexpectedExit` for a backend that had answered as itself, which restartBackend can replace:
+    /// `backendExit` says how it ended. Only the window sets it, so `--headless` ends with its backend.
+    var onBackendCrash: (@Sendable () -> Void)?
     /// Startup milestones for the window; delivered on the thread running start().
     var onProgress: (@Sendable (String, String) -> Void)?
 
@@ -44,12 +47,17 @@ final class Supervisor: @unchecked Sendable {
     private var stopping = false
     private var postgres: Process?
     private var backend: Process?
+    /// The backend that has answered /api/health as itself: its exit is a crash, and one before that a start that failed.
+    private var answered: Process?
     /// The backend restartBackend has let go of, until it has exited: stop() waits for it too, since it still holds
     /// connections (#1335). Not kept in `backend`, where its exit would be reported as a crash.
     private var outgoing: Process?
     /// initdb or a single-user postgres while a first launch runs one, so stop() can end it.
     private var tool: Process?
     private var instanceLock: Int32 = -1
+    /// The socket every backend answers on, listening from the launch until stop() and handed to each start as its
+    /// standard input: while a page is open the port is this app's, between two backends too, and no program can take it.
+    private var listener: Int32 = -1
     private(set) var port: Int?
     private var backendLogStart: UInt64 = 0
     private let launched = Date()
@@ -400,14 +408,14 @@ final class Supervisor: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    /// Binds 127.0.0.1:`port` (0 = any) the way uvicorn will, SO_REUSEADDR included, and
-    /// returns the port bound. Released at once; the backend binds it a moment later, after its
-    /// migrations, and until then any program of any account on this Mac can bind it instead.
-    /// waitForOwnHealth is what keeps such a program from being taken for the backend.
+    /// Listens on 127.0.0.1:`port` (0 = any), keeps the socket as `listener` and returns the port. A request that comes
+    /// before a backend accepts waits for it. No child but the backend inherits the socket.
     private func bindLoopback(_ port: Int) throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ShellFailure("socket() failed: \(String(cString: strerror(errno)))") }
-        defer { close(fd) }
+        var kept = false
+        defer { if !kept { close(fd) } }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_in()
@@ -419,8 +427,23 @@ final class Supervisor: @unchecked Sendable {
         let bound = withUnsafeMutablePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, size) == 0 && getsockname(fd, $0, &size) == 0 }
         }
-        guard bound else { throw ShellFailure("No free port on 127.0.0.1: \(String(cString: strerror(errno))).") }
+        guard bound, listen(fd, SOMAXCONN) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+            throw ShellFailure("No free port on 127.0.0.1: \(String(cString: strerror(errno))).")
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        if stopping { throw ShellFailure.stopping }  // stop() is over, and nothing would close it
+        listener = fd
+        kept = true
         return Int(UInt16(bigEndian: addr.sin_port))
+    }
+
+    /// Hangs up on whoever asked while no backend was there: WebKit sends a request again by itself, and the one that
+    /// ended the last backend must not be the next one's first.
+    private func dropWaitingRequests() {
+        lock.lock(); defer { lock.unlock() }
+        guard listener >= 0 else { return }
+        while case let waiting = accept(listener, nil, nil), waiting >= 0 { close(waiting) }
     }
 
     /// The image's CMD with the container's environment, adapted for one user's Mac: loopback
@@ -494,11 +517,13 @@ final class Supervisor: @unchecked Sendable {
             + (inherited["UPDATE_CHECK_URL"] == nil ? "" : "; UPDATE_CHECK_URL is passed from the app's environment\(carried("UPDATE_CHECK_URL"))"))
         // Not settings: what the launcher's watchdog needs to stop this Postgres if the shell dies.
         lock.lock()
-        let postgresPID = postgres?.processIdentifier
+        let postgresPID = postgres?.processIdentifier, listener = self.listener
         self.secrets = secrets
         self.shellToken = nil  // waitUntilHealthy keeps this start's, once its backend has answered as itself
         backendUpdateCheck = Self.updateCheck(checksDaily: checksDaily, inherited: inherited, managed: managed)
         lock.unlock()
+        guard listener >= 0 else { throw ShellFailure.stopping }  // stop() has let go of it
+        env["LOON_SHELL_LISTENER"] = "stdin"
         env["LOON_SHELL_PGDATA"] = pgdata.path
         // Capture the shell before spawning Python, which may first run after the shell has died.
         env["LOON_SHELL_PID"] = "\(getpid())"
@@ -508,7 +533,7 @@ final class Supervisor: @unchecked Sendable {
         process.arguments = [resources.appendingPathComponent("launcher/loon_backend.py").path]
         process.currentDirectoryURL = support
         process.environment = env
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = FileHandle(fileDescriptor: listener, closeOnDealloc: false)
         process.standardOutput = handle
         process.standardError = handle
         try launch(process, name: "backend") { $0.backend = $1 }
@@ -525,11 +550,13 @@ final class Supervisor: @unchecked Sendable {
                 + "not loading the window or writing mcp.json. lsof -nP -iTCP:\(port) -sTCP:LISTEN names the listener")
             throw refused.failure
         }
-        // Not before: until its own backend has answered, the port can be another program's, and the first question
-        // about runs would hand that program the token.
+        // Not before its own backend has answered: whatever else answered would be handed the token by the first
+        // question about runs.
         lock.lock()
+        defer { lock.unlock() }
+        guard backend.process.isRunning else { throw Self.exitedWhileStarting(backend.process, logURL: logURL) }
         shellToken = backend.shellToken
-        lock.unlock()
+        answered = backend.process
     }
 
     /// What one answer from /api/health says about the backend a start launched.
@@ -564,9 +591,9 @@ final class Supervisor: @unchecked Sendable {
 
     /// Polls 127.0.0.1:`port`/api/health until `backend` answers as itself: a 200 whose
     /// `instanceId` is the identity this start gave it, read while its process still runs. Any 200
-    /// is not enough: the port is free from choosePort's bind until the backend binds it after its
-    /// migrations, and whatever answers on it meanwhile would be handed the window (its session
-    /// cookies, the setup claim token) and mcp.json. A 200 without the identity, or a redirect, stops
+    /// is not enough. No program can take the port while the shell holds it (`listener`), and one that
+    /// answered there all the same (a filter for loopback traffic, say) would be handed the window (its
+    /// session cookies, the setup claim token) and mcp.json. A 200 without the identity, or a redirect, stops
     /// the wait at once, and the operator reads which port and what to check. Anything else (no answer
     /// yet, a 503 while the database is unavailable) keeps waiting.
     static func waitForOwnHealth(port: Int, backend: BackendStart, seconds: Double, logURL: URL,
@@ -591,15 +618,17 @@ final class Supervisor: @unchecked Sendable {
             case .ours, .notYet:
                 break
             }
-            if !running {
-                throw ShellFailure("The backend exited while starting (status \(process.terminationStatus)). Its log is "
-                    + "\(logURL.path); the last lines:\n\(tail(logURL))")
-            }
+            if !running { throw exitedWhileStarting(process, logURL: logURL) }
             guard Date() < deadline else {
                 throw ShellFailure("The backend did not answer /api/health with 200 within \(Int(seconds)) s. Its log is \(logURL.path).")
             }
             usleep(200_000)
         }
+    }
+
+    private static func exitedWhileStarting(_ process: Process, logURL: URL) -> ShellFailure {
+        ShellFailure("The backend exited while starting (status \(process.terminationStatus)). Its log is "
+            + "\(logURL.path); the last lines:\n\(tail(logURL))")
     }
 
     /// Refuses every redirect. The backend sends the shell none, so whoever sends one is not followed anywhere, and a
@@ -658,8 +687,14 @@ final class Supervisor: @unchecked Sendable {
         process.terminationHandler = { [weak self] ended in
             // A backend that restartBackend let go is no longer held, and its exit was asked for.
             guard let self, !self.isStopping, self.holds(ended) else { return }
-            let message = "\(name) exited unexpectedly (status \(ended.terminationStatus)). Its log is "
-                + "\(self.logDir.path)/\(name).log. Quit and reopen LoonInspect to start it again."
+            let exit = self.exitMessage(name, ended)
+            // The start that waits for this backend's first answer says that it ended, with its log's last lines.
+            if name == "backend", !self.hadAnswered(ended) { return self.log.error(exit) }
+            if name == "backend", let onBackendCrash = self.onBackendCrash {
+                self.log.error(exit)
+                return onBackendCrash()
+            }
+            let message = exit + " Quit and reopen LoonInspect to start it again."
             self.log.error(message)
             self.onUnexpectedExit?(message)
         }
@@ -672,6 +707,18 @@ final class Supervisor: @unchecked Sendable {
     }
 
     private func holds(_ process: Process) -> Bool { lock.lock(); defer { lock.unlock() }; return process === postgres || process === backend }
+    private func hadAnswered(_ process: Process) -> Bool { lock.lock(); defer { lock.unlock() }; return process === answered }
+
+    private func exitMessage(_ name: String, _ ended: Process) -> String {
+        "\(name) exited unexpectedly (status \(ended.terminationStatus)). Its log is \(logDir.path)/\(name).log."
+    }
+
+    /// How the backend ended, if the one this shell started last is gone; nil while it runs, and while a restart is
+    /// replacing it. The window asks before it restarts, so an exit it hears of late is not answered twice.
+    var backendExit: String? {
+        lock.lock(); defer { lock.unlock() }
+        return backend.flatMap { $0.isRunning ? nil : exitMessage("backend", $0) }
+    }
 
     // MARK: - the update check (#820)
 
@@ -742,10 +789,10 @@ final class Supervisor: @unchecked Sendable {
         choiceObservation = UserDefaults.standard.observe(\.CheckForUpdatesDaily) { _, _ in changed() }
     }
 
-    /// Stops the backend and starts it again on its port, told what the choice now says. Postgres keeps
-    /// running. For a change to Check for Updates Daily while the app runs, so off asks nothing from then on.
-    /// The new backend gets a new identity, and the same wait for it: the port is free again between the
-    /// old one's exit and the new one's bind, and the old identity is one /api/health told anyone who asked.
+    /// Stops the backend, if it still runs, and starts it again on its port, told what the choice now says. Postgres
+    /// keeps running. For a change to Check for Updates Daily while the app runs, so off asks nothing from then on, and
+    /// after a crash.
+    /// The new backend gets a new identity, and the same wait for it: the old one is one /api/health told anyone who asked.
     func restartBackend() throws {
         lock.lock()
         let old = backend, secrets = self.secrets, port = self.port
@@ -767,6 +814,7 @@ final class Supervisor: @unchecked Sendable {
         lock.lock()
         if outgoing?.isRunning == false { outgoing = nil }  // one SIGKILL has not ended yet stays for stop()
         lock.unlock()
+        dropWaitingRequests()
         let backend = try startBackend(port: port, secrets: secrets)
         try waitUntilHealthy(port: port, backend: backend)
         try publishMCPRuntime(port: port, instanceID: backend.instanceID)
@@ -827,6 +875,7 @@ final class Supervisor: @unchecked Sendable {
         }
         lock.lock()
         if instanceLock >= 0 { close(instanceLock); instanceLock = -1 }
+        if listener >= 0 { close(listener); listener = -1 }
         lock.unlock()
         log.info("stopped")
     }

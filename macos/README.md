@@ -71,8 +71,8 @@ private `run/mcp.json` descriptor and checks the server's instance identity befo
 the credential. The app writes that descriptor only once its server has answered with the
 identity it was started with, a new one for every start of the server. It does not launch a
 second database or turn on network access. Reconnect the MCP client after quitting and
-reopening LoonInspect, and after changing **Check for Updates Daily**, which restarts the
-server. A timed-out sync has an unknown outcome: inspect its run status before deliberately
+reopening LoonInspect, and after changing **Check for Updates Daily** or a crash of the server, which
+restart it. A timed-out sync has an unknown outcome: inspect its run status before deliberately
 retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
@@ -418,8 +418,9 @@ first in the program it built: `macos/scripts/check-delegate-methods.sh` looks f
 address a page asks for: a clicked web link goes to the default browser, no other address goes anywhere, and the
 app's own `about:blank` load and its exports are as they were. They open nothing.
 `macos/tests/test_supervisor_stop.py`, which `test_shell_reliability.py` runs, holds what a quit waits
-for when it arrives while the backend restarts, or before the app has taken its instance lock: the
-real `Supervisor` in a temporary home, with scripts in place of the backend and `pg_ctl`.
+for when it arrives while the backend restarts, or before the app has taken its instance lock, and
+that a backend which ends by itself is one to restart only if it had answered: the real `Supervisor`
+in a temporary home, with scripts in place of the backend and `pg_ctl`.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling
@@ -429,7 +430,8 @@ For window recovery, native navigation/appearance and Find in Page, run `python3
 on a Mac with a logged-in graphical session. It compiles the actual delegate and views against
 fake services, serves a disposable loopback page, uses nonpersistent WebKit storage, and disables
 frame autosaving. It checks cancellation, reload, failed service cleanup, late startup
-callbacks, that Check for Updates Daily restarts the server once and reloads the page, and that
+callbacks, that Check for Updates Daily restarts the server once and reloads the page, that a
+crashed server is started again until it has crashed too often, and that
 the window has emptied its page by the time the server is stopped or restarted, without accessing
 an existing installation's data. A fake stands where the Sparkle-backed updater
 stands in the app, so the harness never links Sparkle; each launch checks that the updater was

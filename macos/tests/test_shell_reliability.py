@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -218,6 +219,11 @@ case "managed-answers":
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
     print(MCPCommand.validToken(CommandLine.arguments[3]))
+case "crash-restarts":
+    // Each argument is a crash, in seconds after the first.
+    var restarts = CrashRestarts()
+    let first = ContinuousClock.now
+    print(CommandLine.arguments.dropFirst(2).map { restarts.allow(at: first + .seconds(Int($0)!)) ? "restart" : "stop" }.joined(separator: " "))
 case "instance-ids":
     for _ in 0..<3 { print(Supervisor.newInstanceID()) }
 case "shell-tokens":
@@ -305,6 +311,7 @@ class ShellReliabilityTests(unittest.TestCase):
                 str(sources / "MCPCommand.swift"),
                 str(sources / "InAppUpdating.swift"),
                 str(sources / "ManagedSettings.swift"),
+                str(sources / "CrashRestarts.swift"),
                 str(harness),
                 "-o",
                 str(cls.executable),
@@ -519,7 +526,7 @@ class ShellReliabilityTests(unittest.TestCase):
     def test_start_backend_adds_only_the_watchdog_names(self):
         body = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text().split("func startBackend(")[1]
         added = [line.split('"')[1] for line in body.split("\n    }\n")[0].splitlines() if '"] = ' in line]
-        watchdog = ["LOON_SHELL_PGDATA", "LOON_SHELL_PID", "LOON_SHELL_POSTGRES_PID"]
+        watchdog = ["LOON_SHELL_LISTENER", "LOON_SHELL_PGDATA", "LOON_SHELL_PID", "LOON_SHELL_POSTGRES_PID"]
         self.assertEqual(added, watchdog, "set it in backendEnvironment, which the environment test reads")
 
     def run_json(self, *arguments):
@@ -888,7 +895,7 @@ class ShellReliabilityTests(unittest.TestCase):
         return result.stdout.splitlines(), elapsed, listener.requests, listener.port
 
     def test_health_from_another_program_is_refused_at_once(self):
-        # The port is free until the backend binds it; whatever answers there without this start's
+        # The shell holds the port, and does not rely on that: whatever answers there without this start's
         # identity is not handed the window or mcp.json, and the wait does not run on to its deadline.
         for body, said in [
             ({"status": "ok"}, "with no instanceId"),
@@ -975,6 +982,18 @@ class ShellReliabilityTests(unittest.TestCase):
             THIS_INSTANCE, "live")
         self.assertEqual(lines, ["accepted"])
         self.assertEqual(requests, 3)
+
+    def test_a_server_that_keeps_crashing_is_not_started_for_ever(self):
+        for crashes, answers in [
+            ("0 1 2 3", "restart restart restart stop"),
+            # A restart stops counting ten minutes after it was made, to the second.
+            ("0 60 120 599", "restart restart restart stop"),
+            ("0 60 120 600 601", "restart restart restart restart stop"),
+            # A crash now and then is always answered.
+            ("0 300 600 900 1200 1500", "restart restart restart restart restart restart"),
+        ]:
+            with self.subTest(crashes=crashes):
+                self.assertEqual(self.run_harness("crash-restarts", *crashes.split()), [answers])
 
     def test_each_backend_start_gets_its_own_identity(self):
         result = subprocess.run(
@@ -1149,7 +1168,7 @@ class WindowOrderTests(unittest.TestCase):
         # backend stops, with its sign-in.
         source = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text()
         for caller, call in [
-            ("private func applyUpdateCheckChoice() {", "supervisor.restartBackend()"),
+            ("private func restartServer(", "supervisor.restartBackend()"),
             ("private func stopServices(", "supervisor.stop()"),
         ]:
             with self.subTest(caller=caller):
@@ -1291,7 +1310,15 @@ class WatchdogTests(unittest.TestCase):
             self.assertEqual(LAUNCHER.main(), 0)
         self.assertEqual(thread.call_args.kwargs["args"], (4321,))
         thread.return_value.start.assert_called_once_with()
-        serve.main.assert_called_once_with()
+        serve.main.assert_called_once_with(None)
+
+    def test_the_backend_serves_on_the_shells_socket_and_hands_it_to_no_program(self):
+        ask = ("import os, sys; sys.path.insert(0, sys.argv[1]); from loon_backend import _listener; held = _listener(); "
+               "print(held.getsockname()[1], os.path.samestat(os.fstat(0), os.stat('/dev/null')), os.get_inheritable(held.fileno()))")
+        with socket.create_server(("127.0.0.1", 0)) as held:
+            said = subprocess.run([sys.executable, "-B", "-c", ask, str(MACOS / "launcher")], stdin=held, capture_output=True, text=True,
+                                  env={**os.environ, "LOON_SHELL_LISTENER": "stdin"}, check=True, timeout=30).stdout.split()
+            self.assertEqual(said, [str(held.getsockname()[1]), "True", "False"])
 
     def test_watchdog_stops_children_when_parent_was_already_lost(self):
         self.check_watchdog([1], [LAUNCHER.GRACE_SECONDS])

@@ -65,6 +65,7 @@ else:
 </dict></plist>""")
     production_names = [
         "AppDelegate.swift",
+        "CrashRestarts.swift",
         "WorkspacePrivacy.swift",
         "InAppUpdating.swift",
         "ManagedSettings.swift",
