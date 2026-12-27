@@ -17,7 +17,7 @@ import { changeResetLine, emptyTable } from "@/features/changes/changeKinds";
 import { DiffCell } from "@/features/changes/DiffCell";
 import { PromptBar } from "@/features/changes/PromptBar";
 import { rowUserName, rowUserToken, userChipLabel, userTokenRewrite } from "@/features/changes/personToken";
-import { hasSomethingToClear } from "@/features/changes/prompt";
+import { departmentConflict, hasSomethingToClear } from "@/features/changes/prompt";
 import {
   artifactValueOf,
   canMatch,
@@ -179,6 +179,13 @@ export function ChangesPage() {
     setChangeReset(null);
   }
 
+  // Applying a department with the connection a Mac supplied makes the
+  // pair an operator choice. Removing the Mac must leave both filters in place.
+  function applyHistorical(next: Partial<ChangeFilters>) {
+    const chosen = next.connectionId !== undefined && (!!next.department || next.connectionId !== filters.connectionId);
+    update(next, chosen ? { ...location.state, connectionWasSet: true, promptConnectionId: undefined } : location.state);
+  }
+
   // A list section's entries are added, removed or updated; every other section's values
   // are only ever changed (#437). A section that rules out the Change already set would
   // leave a pair no row can match, so the choice takes Change back to Any change in the
@@ -196,11 +203,22 @@ export function ChangesPage() {
   // disagree with it. Only then does the token re-run the fetch: a moved URL re-fetches on
   // its own, and the router applies it in a transition, so bumping the token as well would
   // fetch twice.
-  function applyPrompt(next: Partial<ChangeFilters>) {
+  function applyPrompt(next: Partial<ChangeFilters>): boolean {
+    // Protect a chosen connection, but allow the next question to replace a
+    // connection supplied only by a subject or a previous answer. Keep that
+    // distinction on the history entry so it survives proposals and Back.
+    const suppliedBySubject = filters.subjectId && (location.state?.connectionWasSet === false ||
+      (location.state?.connectionWasSet === undefined && !filters.department));
+    const suppliedByPrompt = location.state?.promptConnectionId === filters.connectionId;
+    const chosen = suppliedBySubject || suppliedByPrompt ? undefined : filters.connectionId;
+    if (departmentConflict({ ...filters, connectionId: chosen }, next)) return false;
     const params = nextParams(next);
     if (params.toString() === searchParams.toString()) setReloadToken((token) => token + 1);
-    else setSearchParams(params, { state: location.state });
+    else setSearchParams(params, { state: {
+      ...location.state, connectionWasSet: undefined, promptConnectionId: chosen === undefined ? next.connectionId : undefined
+    } });
     setChangeReset(null);
+    return true;
   }
 
   // Back to the unfiltered feed's first page in one press: every key the URL can carry
@@ -413,7 +431,7 @@ export function ChangesPage() {
         <details className="space-y-3" open={historyFilters.open} onToggle={historyFilters.onToggle}>
           <summary className="cursor-pointer font-medium text-primary">{c.historyFilters}</summary>
           <HistoricalFilters key={`${promptSession}:${historyVisit}`} filters={filters} policy={policy}
-            policyError={policyError} userFilter={userFilter} onApply={update} onDirtyChange={setFilterDraftDirty}
+            policyError={policyError} userFilter={userFilter} onApply={applyHistorical} onDirtyChange={setFilterDraftDirty}
             onRetry={() => setPolicyRetry(value => value + 1)} />
         </details>
         <details className="text-xs text-muted-foreground">

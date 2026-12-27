@@ -2,7 +2,7 @@
 import { ExplainMenuProvider } from "@/features/explain/ExplainMenu";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
 import { Suspense, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ import { ChangesPage } from "./ChangesPage";
 import { inventoryCopy } from "../devices/inventoryCopy";
 import { askPrompt, getChangePolicy, getPromptStatus, listChanges } from "./api";
 import { localTime } from "./filters";
-import type { ChangeFilters, ChangePolicy, DeviceChange } from "./types";
+import type { ChangeFilters, ChangePolicy, DeviceChange, PromptResult } from "./types";
 
 vi.mock("./api", () => ({ getChangePolicy: vi.fn(), getPromptStatus: vi.fn(), listChanges: vi.fn(), askPrompt: vi.fn() }));
 const policy: ChangePolicy = { version: "v0", minimumLevel: "normal", systemAppsIndividually: false, mutedGroups: [], mutedExtensionAttributes: [],
@@ -446,8 +446,7 @@ function departmentQuestion(outcome: "applied" | "proposed" = "applied") {
     { connectionId: 7, id: "5", name: "Finance" }, { connectionId: 8, id: "5", name: "Sales" }
   ] });
   vi.mocked(getPromptStatus).mockResolvedValue({ available: true, reason: null, providers: [{ provider: "apple_fm", model: "system" }] });
-  vi.mocked(askPrompt).mockResolvedValue({ outcome, unsupported: null, repairs: [], widening: [], summary: null,
-    filters: finance, provider: "apple_fm", model: "system", destination: "local", latencyMs: 412, error: null });
+  vi.mocked(askPrompt).mockResolvedValue(departmentReply(finance, outcome));
 }
 async function askFinance(words = en.changes.prompt) {
   fireEvent.change(await screen.findByLabelText(words.label), { target: { value: "which apps changed in Finance" } });
@@ -509,4 +508,86 @@ it.each(["?department=5", "?department=5&connectionId=9"])("never borrows a cata
   await screen.findByRole("option", { name: "Operating system" });
   expect(screen.getByText(en.changes.hiddenChips.department("5"))).toBeTruthy();
   expect(screen.queryByText(/Finance/)).toBeNull();
+});
+
+const sales = { ...finance, connectionId: 8, departmentName: "Sales" };
+function departmentReply(filters = finance, outcome: PromptResult["outcome"] = "applied"): PromptResult {
+  return { outcome, unsupported: null, repairs: [], widening: [], summary: null,
+    filters, provider: "apple_fm", model: "system", destination: "local", latencyMs: 412, error: null };
+}
+async function askSales(outcome: "applied" | "proposed" = "applied") {
+  vi.mocked(askPrompt).mockResolvedValueOnce(departmentReply(sales, outcome));
+  fireEvent.change(await screen.findByLabelText("Prompt"), { target: { value: "which apps changed in Sales" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+}
+
+it.each(["applied", "proposed"] as const)("replaces a previous department answer on another connection (%s)", async outcome => {
+  departmentQuestion();
+  open();
+  await askFinance();
+  await screen.findByText(en.changes.hiddenChips.departmentNamed("Finance"));
+  await askSales(outcome);
+  if (outcome === "proposed") fireEvent.click(await screen.findByRole("button", { name: en.changes.prompt.applyProposal }));
+  await screen.findByText(en.changes.hiddenChips.departmentNamed("Sales"));
+  expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 8, department: "5" });
+  expect(screen.queryByText(/department conflicts/)).toBeNull();
+});
+
+it("replaces a connection supplied only by a Mac when asking about another department", async () => {
+  departmentQuestion();
+  open("?changedTo=27.2.1");
+  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Mac" }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 7, subjectId: "42" }));
+  await askSales();
+  await screen.findByText(en.changes.hiddenChips.departmentNamed("Sales"));
+  expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 8, department: "5", subjectId: undefined });
+});
+
+it("checks the selection when applying a proposal after an in-flight connection change", async () => {
+  departmentQuestion();
+  let finish!: () => void;
+  vi.mocked(askPrompt).mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve(departmentReply(finance, "proposed"));
+  }));
+  open("?connectionId=8");
+  await askFinance();
+  fireEvent.change(screen.getByLabelText(en.changes.historical.connection), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: en.changes.historical.apply }));
+  await waitFor(() => expect(screen.getByTestId("query").textContent).toBe(""));
+  await act(async () => finish());
+  fireEvent.click(await screen.findByRole("button", { name: en.changes.prompt.applyProposal }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 7, department: "5" }));
+  expect(askPrompt).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("restores the right department scope after removing a Mac (department added on Mac: %s)", async addedOnMac => {
+  departmentQuestion();
+  open("?section=operating_system&field=version&changedTo=27.2.1" + (addedOnMac ? "" : "&department=5"));
+  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Mac" }));
+  const latest = () => vi.mocked(listChanges).mock.lastCall?.[0];
+  await waitFor(() => expect(latest()).toMatchObject({ connectionId: 7, subjectId: "42" }));
+  if (addedOnMac) {
+    fireEvent.change(screen.getByLabelText(en.changes.historical.department), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: en.changes.historical.apply }));
+    await waitFor(() => expect(latest()).toMatchObject({ connectionId: 7, department: "5" }));
+  }
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp("^" + en.changes.subjectChip("Synthetic Mac")) }));
+  await waitFor(() => expect(latest()?.subjectId).toBeUndefined());
+  expect(latest()).toMatchObject({ connectionId: addedOnMac ? 7 : undefined, department: "5" });
+});
+
+it.each(["prompt", "subject"])("keeps an operator's connection protected after a matching %s", async move => {
+  departmentQuestion();
+  open("?connectionId=7&changedTo=27.2.1");
+  if (move === "prompt") {
+    await askFinance();
+    await screen.findByText(en.changes.hiddenChips.departmentNamed("Finance"));
+  } else {
+    fireEvent.click(await screen.findByRole("button", { name: "Synthetic Mac" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0].subjectId).toBe("42"));
+  }
+  const before = screen.getByTestId("query").textContent;
+  await askSales();
+  await screen.findByText(/department conflicts/);
+  expect(screen.getByTestId("query").textContent).toBe(before);
 });

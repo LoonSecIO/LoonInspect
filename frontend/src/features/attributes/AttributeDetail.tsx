@@ -61,8 +61,8 @@ function UnitConnection({ filter }: { filter: Filter }) {
     ? readScope(scopeJson({ ...(filter.scope ?? defaultScope), connectionId: Number(id) })) : null;
   return <form className="space-y-2 text-sm" onSubmit={event => { event.preventDefault(); if (next) filter.setScope(next); }}>
     <p>{de
-      ? "Mehrere Jamf-Server können dieselbe ID vergeben. Wählen Sie eine Verbindung, bevor Sie nach einem einzelnen Wert filtern."
-      : "These counts combine IDs across servers. Choose one Jamf connection before filtering by an individual value."}</p>
+      ? "Mehrere Jamf-Server können dieselbe ID vergeben. Wählen Sie eine Verbindung, bevor Sie nach einer bestimmten ID filtern."
+      : "These counts combine IDs across servers. Choose one Jamf connection before filtering by a specific ID."}</p>
     <label>{de ? "Jamf-Verbindungs-ID" : "Jamf connection ID"}{" "}
       <input className="w-32 rounded border bg-background p-2" inputMode="numeric" maxLength={10}
         value={id} onChange={event => setId(event.target.value)} />
@@ -120,7 +120,8 @@ function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; att
     {canPie && <button className="underline" onClick={() => setPie(!pie)}>{chartPie ? w.bars : w.pie}</button>}
     {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
     <ul ref={list} className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
-      const next = rule && !needsConnection(attribute, filter) && filter.withRule(rule, true);
+      const needsServer = rule?.operator !== "unknown" && needsConnection(attribute, filter);
+      const next = rule && !needsServer && filter.withRule(rule, true);
       const content = <>
         {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
         <span>{label} ({count}){!next && " · " + w.noExact}</span>

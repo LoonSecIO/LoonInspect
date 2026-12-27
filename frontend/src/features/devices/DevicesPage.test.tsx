@@ -26,6 +26,32 @@ function open(search: string, state: unknown = null) {
 }
 const query = () => new URLSearchParams(screen.getByTestId("query").textContent!);
 
+it("retries the connection list in place without broadening the current department filter", async () => {
+  let reads = 0;
+  let finish!: () => void;
+  vi.mocked(apiRequest).mockImplementation(async path => {
+    if (!path.includes("scope-options")) return { items: [], total: 5, corpusAsOf: null };
+    if (++reads === 1) throw new Error("offline");
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { connections: [{ id: 8, name: "Berlin", provider: "jamf" }], orgUnits: [] };
+  });
+  render(<MemoryRouter initialEntries={["/devices?department=7&mdmConnectionId=8"]}>
+    <LocaleProvider><DevicesPage /><Query /></LocaleProvider>
+  </MemoryRouter>);
+  const picker = screen.getByLabelText(en.scopeBar.inventoryConnection) as HTMLSelectElement;
+  expect((await screen.findByRole("alert")).textContent).toContain(en.scopeBar.unitUnavailable);
+  expect(picker.value).toBe("8");
+  const retry = screen.getByRole("button", { name: c.retry });
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(retry);
+  expect(reads).toBe(2);
+  await act(async () => finish());
+  expect(picker.selectedOptions[0].text).toBe("Berlin · Jamf · #8");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(query().toString()).toBe("department=7&mdmConnectionId=8");
+});
+
 it("carries direct unit filters and the chosen Jamf connection through edits, paging and CSV", async () => {
   const servers = [
     { id: 3, name: "London", provider: "jamf" },

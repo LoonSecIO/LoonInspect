@@ -5,9 +5,7 @@ import { askPrompt, getPromptStatus } from "@/features/changes/api";
 import { PromptAnswer } from "@/features/changes/PromptAnswer";
 import {
   browserZone,
-  departmentConflict,
   failureReason,
-  filtersFromPrompt,
   filtersOnArrival,
   isPromptStatus,
   MAX_QUESTION_CHARS,
@@ -33,8 +31,8 @@ const pageAt = (): PageAt => ({ pathname: window.location.pathname, search: wind
 interface PromptBarProps {
   /** The page's filters now. An answer about filters the page no longer shows is hidden. */
   filters: ChangeFilters;
-  /** Replaces the page's filters: every key present, the cleared ones as undefined. */
-  onApply: (next: Partial<ChangeFilters>) => void;
+  /** Replaces the filters unless a department conflicts with the current selection. */
+  onApply: (next: Partial<ChangeFilters>) => boolean;
   /** Told whether the bar holds anything the page's Clear would empty — text in the box,
    *  a question in flight, or an answer — each time that changes. A new session is empty. */
   onUse?: (inUse: boolean) => void;
@@ -118,7 +116,7 @@ interface PromptSessionProps {
   provider: Provider;
   onProvider: (provider: Provider) => void;
   filters: ChangeFilters;
-  onApply: (next: Partial<ChangeFilters>) => void;
+  onApply: PromptBarProps["onApply"];
   onUse?: (inUse: boolean) => void;
 }
 
@@ -217,29 +215,24 @@ function PromptSession({ providers, provider, onProvider, filters, onApply, onUs
       setStale(true);
       return;
     }
-    if (response.filters?.department && departmentConflict(filters, filtersFromPrompt(response.filters))) {
-      setRefusal(conflict);
-      return;
-    }
-    // Auto-apply (ruled 2026-09-14): the controls move, and the normal fetch runs.
-    if (next !== null) {
-      setApplied(next);
-      latestApply.current(next);
-    }
+    // A proposal waits for its button. Only then check it against the
+    // current selection, which may have changed while the answer was in flight.
+    if (next !== null && !apply(next)) return;
     setResult(response);
   }
 
-  // A proposal's Apply button: the operator's own press, on the filters the proposal
-  // shows, so it replaces whatever the page shows now, as a hand-set filter would.
-  function applyProposal() {
-    const next = result === null ? null : proposedFilters(result);
-    if (next === null) return;
-    if (departmentConflict(filters, next)) {
+  function apply(next: Partial<ChangeFilters>): boolean {
+    if (!latestApply.current(next)) {
       setRefusal(conflict);
-      return;
+      return false;
     }
     setApplied(next);
-    latestApply.current(next);
+    return true;
+  }
+
+  function applyProposal() {
+    const next = result === null ? null : proposedFilters(result);
+    if (next !== null) apply(next);
   }
 
   const label = providerLabel(provider, t.ai.providerLabels);

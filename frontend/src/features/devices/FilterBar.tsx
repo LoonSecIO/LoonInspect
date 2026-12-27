@@ -1,5 +1,6 @@
 import { startTransition, useOptimistic, useState } from "react";
 import { useUnitOptions } from "./useDeviceScopeBar";
+import { Button } from "@/components/ui/button";
 import { inventoryCopy } from "./inventoryCopy";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
 import type { DeviceFilters, VersionOperator } from "@/features/devices/types";
@@ -47,7 +48,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
   const disclosure = useStickyOpen(more > 0);
   const [choosingConnection, setChoosingConnection] = useState(false);
   const hasUnit = !!(filters.building || filters.department);
-  const options = useUnitOptions(choosingConnection || hasUnit || !!filters.mdmConnectionId);
+  const { options, retry, retrying } = useUnitOptions(choosingConnection || hasUnit || !!filters.mdmConnectionId);
   const connections = options?.connections ?? [];
   const selected = connections.find(c => c.id === filters.mdmConnectionId);
   const otherProvider = !!selected?.provider && selected.provider !== "jamf";
@@ -145,7 +146,10 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
               </option>)}
             </select>
           </label>
-          {options === null && <span role="alert" className="text-sm">{t.scopeBar.unitUnavailable}</span>}
+          {options === null && <span role="alert" className="text-sm text-destructive">
+            {t.scopeBar.unitUnavailable}{" "}
+            <Button type="button" variant="outline" size="sm" aria-disabled={retrying || undefined} onClick={retry}>{inventoryCopy[locale].retry}</Button>
+          </span>}
           <input
             className={inputClasses}
             aria-label={t.devices.buildingPlaceholder}

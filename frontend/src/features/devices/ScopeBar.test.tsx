@@ -25,6 +25,26 @@ function visit(params: URLSearchParams, page = <Page />) {
 function url() { return new URLSearchParams(document.querySelector("output")!.textContent!); }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
+it("retries unreadable unit options without losing a typed building ID", async () => {
+  vi.mocked(apiRequest)
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ connections: [{ id: 8, name: "Berlin", provider: "jamf" }], orgUnits: [] });
+  visit(new URLSearchParams());
+  click("Add condition");
+  fireEvent.change(screen.getByLabelText("Condition 1 field"), { target: { value: "building" } });
+  await screen.findByRole("alert");
+  fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "19" } });
+  click("Retry");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry" }).getAttribute("aria-disabled")).toBeNull());
+  click("Retry");
+  fireEvent.change(await screen.findByLabelText("Condition 1 Connection ID"), { target: { value: "8" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  click("Apply condition");
+  expect(scopeFromSearchParams(url())?.rules).toEqual([{ ...newRule("building"), value: "19", unitConnectionId: 8 }]);
+  expect(apiRequest).toHaveBeenCalledTimes(3);
+});
+
 it("distinguishes qualified and unqualified unit chips, including after adding an exclusion", async () => {
   vi.mocked(apiRequest).mockResolvedValue({ connections: [{ id: 8, name: "Berlin", provider: "jamf" }], orgUnits: [] });
   const department = { ...newRule("department"), value: "7" };

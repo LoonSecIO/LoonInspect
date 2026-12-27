@@ -79,11 +79,13 @@ it("names overlapping, folded, missing and non-exact buckets without offering a 
   }
   expect(screen.queryByRole("button", { name: w.pie })).toBeNull();
 });
-it("drills into unreported built-in values with the unknown predicate", async () => {
-  open(() => Response.json({ ...usual, rows: [], notReported: 1 }), builtin);
+it.each([builtin, "field:user_and_location.departmentId", "field:user_and_location.buildingId"])(
+  "drills into unreported %s across all servers", async attribute => {
+  open(() => Response.json({ ...usual, rows: [], notReported: 1 }), attribute);
   fireEvent.click(await screen.findByRole("button", { name: w.notReported + " (1)" }));
   const raw = new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!;
-  expect(JSON.parse(raw).rules[0]).toMatchObject({ field: "attribute", key: builtin, operator: "unknown" });
+  expect(JSON.parse(raw).connectionId).toBeUndefined();
+  expect(JSON.parse(raw).rules[0]).toMatchObject({ field: "attribute", key: attribute, operator: "unknown" });
 });
 it.each([
   [() => Response.json({ ...usual, unique: true }), w.unique, true],

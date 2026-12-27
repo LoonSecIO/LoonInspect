@@ -1,16 +1,17 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { useUnitOptions, type useDeviceScopeBar } from "./useDeviceScopeBar";
+import { inventoryCopy } from "./inventoryCopy";
 import { Button } from "@/components/ui/button";
 import { ScopeRuleEditor } from "@/features/catalog/ScopeGroupEditor";
 import { changeScope, defaultScope, isScopeGroup, isUnitField, newRule, scopeSize, type DeviceScope, type ScopeGroup, type ScopeRule } from "@/features/catalog/deviceScope";
 import { useLocale } from "@/i18n/LocaleContext";
 
 export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDeviceScopeBar>; total: number | null }) {
-  const words = useLocale().t.scopeBar;
+  const { t: { scopeBar: words }, locale } = useLocale();
   const { scope, setScope, withRule } = filter;
   const [draft, setDraft] = useState<ScopeRule | null>(null);
   const editingUnit = isUnitField(draft?.field) && draft?.operator !== "unknown";
-  const options = useUnitOptions(editingUnit);
+  const { options, retry, retrying } = useUnitOptions(editingUnit);
   const proposed = draft && withRule(draft);
   const conditions = scopeSize(scope ?? defaultScope).conditions;
   function remove(path: number[]) {
@@ -28,7 +29,10 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
       {draft ? <>
         <ScopeRuleEditor node={draft} id={String(conditions + 1)} mode={scope?.mode} words={words} onChange={setDraft}
           options={editingUnit ? options ?? undefined : undefined} connectionId={scope?.connectionId} />
-        {editingUnit && options === null && <span role="alert">{words.unitUnavailable}</span>}
+        {editingUnit && options === null && <span role="alert" className="text-destructive">
+          {words.unitUnavailable}{" "}
+          <Button type="button" variant="outline" size="sm" aria-disabled={retrying || undefined} onClick={retry}>{inventoryCopy[locale].retry}</Button>
+        </span>}
         <Button disabled={!proposed} onClick={() => { if (proposed) { setScope(proposed); setDraft(null); } }}>{words.apply}</Button>
         <Button variant="ghost" onClick={() => setDraft(null)}>{words.cancel}</Button>
       </> : <Button variant="outline" disabled={conditions >= 20}
