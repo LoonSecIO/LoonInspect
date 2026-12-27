@@ -182,6 +182,16 @@ export function ChangesPage() {
   // The form submits every field. Only picking a connection or
   // entering a new department on it makes an inherited connection explicit.
   function applyHistorical(next: Partial<ChangeFilters>) {
+    // A resolved department brings its own connection. Removing the pair
+    // leaves that connection only as long as a selected Mac still needs it.
+    if (filters.department && !next.department && filters.connectionId !== undefined &&
+      location.state?.promptConnectionId === filters.connectionId &&
+      (next.connectionId === filters.connectionId || next.connectionId === undefined)) {
+      update({ ...next, connectionId: filters.subjectId ? filters.connectionId : undefined }, {
+        ...location.state, promptConnectionId: undefined, connectionWasSet: filters.subjectId ? false : undefined
+      });
+      return;
+    }
     const chosen = next.connectionId !== undefined &&
       (next.connectionId !== filters.connectionId || (!!next.department && next.department !== filters.department));
     update(next, chosen ? { ...location.state, connectionWasSet: true, promptConnectionId: undefined } : location.state);
@@ -228,7 +238,9 @@ export function ChangesPage() {
   // a question still in flight dropped with the old session. A URL already empty is left
   // alone, so Clear adds no history entry then.
   function clearAll() {
-    if (searchParams.toString() !== "") setSearchParams(new URLSearchParams(), { state: location.state });
+    if (searchParams.toString() !== "") setSearchParams(new URLSearchParams(), {
+      state: { ...location.state, promptConnectionId: undefined, connectionWasSet: undefined }
+    });
     setDraftQuery("");
     setDraftArtifact("");
     setFilterDraftDirty(false);
@@ -453,7 +465,9 @@ export function ChangesPage() {
                 key={chip.key}
                 type="button"
                 className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-                onClick={() => update({ [chip.key]: undefined })}
+                onClick={() => chip.key === "department"
+                  ? applyHistorical({ department: undefined, connectionId: filters.connectionId })
+                  : update({ [chip.key]: undefined })}
               >
                 {chip.label}
                 <span aria-hidden="true">×</span>
