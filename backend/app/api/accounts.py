@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,8 +8,6 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent import orders
-from app.api.agent_orders import TARGET as ORDER_TARGET
 from app.api.auth import _clear_second_step
 from app.core import mfa, passkeys
 from app.core.audit import AuditAction, audit
@@ -18,13 +15,11 @@ from app.core.auth import (
     Principal,
     current_principal,
     end_all_credentials,
-    mark_sign_ins_ended,
     require,
     require_session,
     revoke_all_sessions,
 )
 from app.core.bootstrap import create_account
-from app.core.context import NO_CLIENT, reset_client, set_client, system_actor_for
 from app.core.database import get_db
 from app.core.permissions import Permission, Role
 from app.core.security import hash_password
@@ -203,7 +198,6 @@ async def update_account(
     account = await _get_or_404(db, account_id)
     is_self = account.id == principal.account.id
     events: list[tuple[AuditAction, dict]] = []
-    ended: list[tuple[uuid.UUID, uuid.UUID]] = []
 
     if payload.display_name is not None:
         account.display_name = payload.display_name.strip()
@@ -246,14 +240,6 @@ async def update_account(
             # includes one being minted right now: it carries the generation this moves
             # past, so re-enabling the account does not bring it back either.
             await end_all_credentials(db, account.id)
-            # And every standing order the account holds ends, in every organization, in this
-            # transaction: enabled again, the account finds them stopped (docs/auth-design.md).
-            # The account row was read with no lock, and `end_all_credentials` moves it with a
-            # plain UPDATE of columns no key holds. A run that is starting holds its order's row,
-            # which the stop waits on, while its run row's reference to this account takes only
-            # FOR KEY SHARE on it, which neither of those blocks. A `lock=True` on the read above,
-            # or any FOR UPDATE of the account before this, would make those two wait on each other.
-            ended = await orders.end_for_account(db, account.id)
             events.append((AuditAction.ACCOUNT_DISABLED, {"email": account.email}))
         else:
             account.status = "active"
@@ -268,25 +254,6 @@ async def update_account(
 
     for action, metadata in events:
         audit(action, target_type="account", target_id=account.id, **metadata)
-    # One record for each order the disable ended, in the trail of the organization it lives in.
-    # The disable stands whatever happens to these: `audit` logs a write it could not make
-    # ("audit write failed", with the action) and never raises. A record in another organization's
-    # trail carries no address or browser of the administrator, who may have no place there; the
-    # request id stays, to join it to the disable.
-    for organization, order_id in ended:
-        elsewhere = set_client(NO_CLIENT) if organization != principal.tenant_id else None
-        try:
-            audit(
-                AuditAction.AGENT_ORDER_STOPPED,
-                target_type=ORDER_TARGET,
-                target_id=str(order_id),
-                actor=system_actor_for(organization),
-                reason=orders.ACCOUNT_DISABLED,
-                author_account_id=account.id,
-            )
-        finally:
-            if elsewhere is not None:
-                reset_client(elsewhere)
 
     await db.refresh(account, ["roles"])
     return _to_out(account)
@@ -389,9 +356,6 @@ async def remove_second_factor(
     if identity is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That account has no second factor to remove.")
     await revoke_all_sessions(db, account.id)
-    # The account's standing orders are held with the sessions, in every organization, until their
-    # author renews each from a new sign-in. Its API tokens are not touched.
-    await mark_sign_ins_ended(db, account)
     await db.execute(update(UserSession).where(UserSession.identity_id == identity.id).values(identity_id=None))
     await db.delete(identity)
     await db.commit()
@@ -424,9 +388,6 @@ async def remove_passkeys(
     if not found:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That account has no passkeys to remove.")
     await revoke_all_sessions(db, account.id)
-    # As the second factor's removal does: the standing orders are held with the sessions. My Account's
-    # removal of one's own passkey holds no order.
-    await mark_sign_ins_ended(db, account)
     await passkeys.remove(db, found, end_their_sessions=False)
     await db.commit()
     audit(
