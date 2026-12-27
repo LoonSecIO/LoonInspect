@@ -2596,15 +2596,14 @@ A **Save** that leaves the card without a measurement starts one. The page says 
 requirements above* or *The context window could not be measured*, with the reason under
 Requirements. **Send** stays off until all three are met.
 
-A **Save** pressed while the window is being measured waits for that measurement to end.
-If the Save changed the address, the model or the reach, the measurement was of the card
-as it was: the page shows nothing of it, and measures the card as saved if it has no
-measurement. If the Save changed none of the three, the measurement was of this card, and
-its result is what the page says, a failure included; the card is not measured a second
-time, so choose **Check requirements** to try again. If the page says *The card was saved
-with other settings while the measurement ran*, that result was for the card as it was
-and nothing was kept; choose **Check requirements** again if the page is not already
-measuring.
+While the window is being measured, **Save** and **Remove** on the Apple card wait. They
+stay where they are, marked as unavailable, and a press does nothing until the measurement
+has ended, which can take a minute; the line beside **Save** says so. In the same way,
+**Check requirements** cannot be chosen while a Save is in flight. So a result is always
+about the card as it stands on this page. If the page says *The card was saved with other
+settings while the measurement ran*, the card was changed somewhere else, in another
+window or by another administrator: that result was for the card as it was and nothing
+was kept, so choose **Check requirements** again.
 
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
