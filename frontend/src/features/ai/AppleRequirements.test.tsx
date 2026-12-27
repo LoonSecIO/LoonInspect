@@ -1315,6 +1315,8 @@ describe("the Apple card in Settings", () => {
     // Not a Mac: the Apple card is on the row only because it is saved. It is the first saved card, so the bar uses it.
     const state = page(met, undefined, { runtime: "unknown" });
     await screen.findByText(en.ai.promptBarShown(en.ai.providerLabels.apple_fm, 2));
+    // The line can be up before the card's requirements are read, and the check waits for those.
+    await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /);
     // Removed elsewhere, and this page is told nothing. A check finds no card to measure.
     theirs = null;
     state.requirements = reading([macos, chip, unmeasured]);
