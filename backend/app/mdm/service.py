@@ -251,7 +251,10 @@ async def set_sync_status(db: AsyncSession, connection: MdmConnection, status: S
     run this is written for has been reclaimed: the connection may be another run's by now.
     """
     fence_write(db)
-    result = await db.execute(select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id))
+    # Held, and read as it stands: the tick can be taking the row off `syncing` at this moment
+    # (`free_orphaned_syncing`), and `syncing` over a remembered `syncing` would write nothing.
+    mine = select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id).with_for_update()
+    result = await db.execute(mine.execution_options(populate_existing=True))
     state = result.scalar_one_or_none()
 
     if state is None:

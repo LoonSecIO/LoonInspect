@@ -366,8 +366,8 @@ sweeps nothing ([README §3](../README.md)).
       docker logs <container> 2>&1 | rg '<jobId>' | rg 'was reclaimed before its observations could be saved'
       curl -s -H "Authorization: Bearer $LOON_API_TOKEN" "$LOON_URL/api/runs/<jobId>/log" | rg 'finish refused: this run was reclaimed; a late result was discarded'
       ```
-      `was reclaimed before its observations could be saved` means the inventory write
-      was rolled back. `finish refused: this run was reclaimed; a late result was discarded`
+      `was reclaimed before its observations could be saved` means the worker's next write,
+      of inventory or of how the sweep ended, was rolled back. `finish refused: this run was reclaimed; a late result was discarded`
       means the final close was refused; the reclaim verdict remains authoritative.
    5. Correct the identified connectivity or worker problem, then Run now. If a scheduled
       collection reports contention, inspect its collection and connection ids:

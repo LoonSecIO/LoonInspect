@@ -666,11 +666,12 @@ async def free_orphaned_syncing(db: AsyncSession) -> None:
 
     A sweep whose process died never wrote how it ended, and the Connections page holds Sync now
     disabled while a connection reads `syncing`. Asked of the run table on every tick, not only
-    where a run is reclaimed, so one that was missed is put right a minute later.
+    where a run is reclaimed, so one that was missed is put right by the next.
 
     The rows are locked before the runs are read. A sweep acquires its run before it writes
     `syncing`, so the run behind each row held here is already visible, and one that starts now
-    writes after this commits. A row being written this moment is left for the next tick.
+    waits for this to commit before it writes (`app.mdm.service.set_sync_status` holds the row
+    too). A row being written this moment is left for the next tick.
     """
     reads_syncing = select(MdmSyncState.mdm_connection_id).where(MdmSyncState.status == SyncStatus.syncing.value)
     syncing = set((await db.scalars(reads_syncing.with_for_update(skip_locked=True))).all())

@@ -11,6 +11,7 @@ Gated on RUN_DB_TESTS like the other database-backed suites.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid as uuidlib
@@ -19,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 
 from app.core.runs import TRIGGER_SWEEP
 from tests.jamf_fake import HOST, FakeJamf
@@ -356,6 +357,58 @@ async def test_a_connection_left_syncing_with_no_sweep_running_is_freed(db, conn
     assert await _sync_status(db, connection) == "failed"
 
 
+async def test_a_sweep_that_starts_while_its_connection_is_being_freed_still_reads_syncing(
+    db, connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tick has read that no sweep is running, and has not yet written. The sweep's `syncing` is what the row already
+    says, so it has to wait for the tick's write rather than write nothing."""
+    from app.core import runs
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.mdm.service import set_sync_status
+    from app.models.schema import MdmConnection
+    from app.schemas.payload import SyncStatus
+
+    connection_id = connection.id
+    await set_sync_status(db, connection, SyncStatus.syncing)
+    read_runs, starting = runs.active_connection_ids, []
+
+    async def start():
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            theirs = await other.get(MdmConnection, connection_id)
+            assert (await runs.acquire(other, theirs, trigger=TRIGGER_SWEEP, lock_class=runs.LOCK_DEVICE_SWEEP)).started
+            await set_sync_status(other, theirs, SyncStatus.syncing)
+
+    async def read_then_start(session, lock_class):
+        active = await read_runs(session, lock_class)
+        starting.append(asyncio.create_task(start()))
+        await asyncio.wait(starting, timeout=0.5)
+        return active
+
+    monkeypatch.setattr(runs, "active_connection_ids", read_then_start)
+    await runs.free_orphaned_syncing(db)
+    await starting[0]
+    assert await _sync_status(db, connection) == "syncing"
+
+
+async def test_sync_now_with_no_sweep_enabled_does_not_leave_the_connection_syncing(db, connection) -> None:
+    """The request has already said `syncing`. The run closes as succeeded, so the tick must not find it orphaned."""
+    from app.mdm.collections import run_enabled_collections, tick_tenant
+    from app.mdm.service import set_sync_status
+    from app.models.schema import Collection
+    from app.schemas.payload import SyncStatus
+
+    await _due_defaults(db, connection)
+    await db.execute(update(Collection).where(Collection.mdm_connection_id == connection.id).values(enabled=False))
+    await db.commit()
+    db.expire_all()
+    await db.refresh(connection)
+    await set_sync_status(db, connection, SyncStatus.syncing)
+    assert (await run_enabled_collections(db, connection, trigger="manual")).skipped
+    await tick_tenant(db, _now())
+    assert await _sync_status(db, connection) == "idle"
+
+
 async def test_a_worker_that_starts_after_its_run_was_reclaimed_does_not_say_syncing(db, connection, sweep) -> None:
     """Run now answers before its task begins. One that begins after the stale window finds its run already ended."""
     from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, RunReclaimed, acquire
@@ -373,7 +426,65 @@ async def test_a_worker_that_starts_after_its_run_was_reclaimed_does_not_say_syn
     assert await _sync_status(db, connection) == "idle"
 
 
-@pytest.mark.parametrize("ending", ["finishes", "is told"])
+async def test_a_worker_that_starts_after_its_replacement_is_over_leaves_its_outcome(
+    db, connection, sweep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It begins later than the run that replaced it, and its own run began before."""
+    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, RunReclaimed, acquire
+    from app.mdm import collections as collections_module
+    from app.mdm.service import ConnectionSyncResult
+
+    async def sweeping(session, conn, **kwargs):
+        return ConnectionSyncResult(connection_id=conn.id, ok=True)
+
+    monkeypatch.setattr(collections_module, "sweep_jamf_connection", sweeping)
+    held = (await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)).run
+    await _kill_the_process(db, held.id)
+    assert (await collections_module.run_one_collection(db, sweep, trigger="sweep")).ok
+    await db.refresh(sweep)
+    newer = (sweep.last_run_at, sweep.last_run_summary["jobId"])
+    with pytest.raises(RunReclaimed):
+        await collections_module.run_one_collection(db, sweep, trigger=TRIGGER_MANUAL, run=held)
+    await db.refresh(sweep)
+    assert (sweep.last_run_at, sweep.last_run_summary["jobId"]) == newer and sweep.last_run_status == "ok"
+
+
+async def test_a_worker_told_while_its_replacement_sweeps_does_not_leave_it_failed(
+    db, connection, sweep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The collection read `ok` when the replacement began. The old worker writes its failure during that sweep, and the
+    `ok` that follows has to be written over it, though it is what the replacement's session remembers."""
+    from app.core.database import session_for_tenant
+    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, RunReclaimed, acquire
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.mdm import collections as collections_module
+    from app.mdm.service import ConnectionSyncResult
+    from app.models.schema import Collection, Run
+
+    sweep_id = sweep.id
+    sweep.last_run_status, sweep.last_run_at = "ok", _now() - timedelta(days=1)
+    await db.commit()
+    held = (await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)).run  # Sync now
+    held_id = held.id
+    await _kill_the_process(db, held_id)
+    seen = []
+
+    async def sweeping(session, conn, **kwargs):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            row = await other.get(Collection, sweep_id)
+            with pytest.raises(RunReclaimed):
+                await collections_module.run_one_collection(other, row, trigger=TRIGGER_MANUAL, run=await other.get(Run, held_id))
+            await other.refresh(row)
+            seen.append(row.last_run_status)
+        return ConnectionSyncResult(connection_id=conn.id, ok=True)
+
+    monkeypatch.setattr(collections_module, "sweep_jamf_connection", sweeping)
+    assert (await collections_module.run_one_collection(db, sweep, trigger="sweep")).ok
+    await db.refresh(sweep)
+    assert seen == ["failed"] and sweep.last_run_status == "ok"
+
+
+@pytest.mark.parametrize("ending", ["finishes", "is told", "finds the collection deleted"])
 async def test_a_reclaimed_worker_does_not_overwrite_its_replacement(
     db, connection, sweep, monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
@@ -400,12 +511,17 @@ async def test_a_reclaimed_worker_does_not_overwrite_its_replacement(
             assert (await collections_module.run_one_collection(other, row, trigger="sweep")).ok
             await other.refresh(row)
             outcomes[0] = (row.last_run_at, row.last_run_status, row.last_success_at, row.last_run_summary["jobId"])
-        if ending == "is told":
+            if ending == "finds the collection deleted":
+                await other.delete(row)
+                await other.commit()
+        if ending != "finishes":
             raise RunReclaimed("reclaimed mid-flight")
         return done
 
     monkeypatch.setattr(collections_module, "sweep_jamf_connection", sweeping)
     assert not (await collections_module.run_one_collection(db, sweep, trigger="sweep")).ok
+    if ending == "finds the collection deleted":
+        return
     await db.refresh(sweep)
     assert (sweep.last_run_at, sweep.last_run_status, sweep.last_success_at, sweep.last_run_summary["jobId"]) == outcomes[0]
     assert sweep.last_run_status == "ok"

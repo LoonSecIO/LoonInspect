@@ -97,7 +97,8 @@ Reclaim happens **on acquisition and on the minute tick, not at startup**. The t
 own: it leaves a connection with a run in flight alone, so where nothing else in the
 organization starts a run, a connection with only a sweep scheduled would never sweep again. The
 tick also takes a connection off *Syncing*, which keeps Sync now disabled in Settings ›
-Connections, when no device sweep is running on it. A worker whose run was reclaimed can write
+Connections, when no device sweep is running on it. Both wait for a sweep the tick is already
+running to end. A worker whose run was reclaimed can write
 neither that status nor its outcome over those of the run that replaced it.
 
 Startup was the wrong moment twice over: it never fires in a process that stays up for a month, and the blanket sweep it

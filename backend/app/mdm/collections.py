@@ -254,12 +254,14 @@ async def ensure_default_collections(db: AsyncSession, connection: MdmConnection
 LOCK_CLASS_FOR_KIND = {KIND_RECENT: LOCK_DEVICE_SWEEP, KIND_DEVICE_SWEEP: LOCK_DEVICE_SWEEP, KIND_CATALOG: LOCK_CATALOG}
 
 
-async def _overtaken(db: AsyncSession, collection_id: int, started: datetime) -> bool:
-    """Whether a run that began after `started` has already recorded its outcome here. Asked by
-    a worker whose run was reclaimed: the one that replaced it can be over before it wakes, and
-    the newer outcome stands. Holds the row until the caller's transaction ends."""
-    recorded = await db.scalar(select(Collection.last_run_at).where(Collection.id == collection_id).with_for_update())
-    return recorded is not None and recorded > started
+async def _overtaken(db: AsyncSession, collection_id: int, run_started: datetime, started: datetime) -> bool:
+    """Whether another run has recorded its outcome here since the run that began at
+    `run_started`, or the collection is gone. Asked by a worker whose run was reclaimed: the one
+    that replaced it can be over before it wakes, and the newer outcome stands. `started` is the
+    worker's own mark, which it may still correct. Holds the row until the transaction ends."""
+    held = select(Collection.last_run_at).where(Collection.id == collection_id).with_for_update()
+    row = (await db.execute(held)).one_or_none()
+    return row is None or (row.last_run_at is not None and row.last_run_at > run_started and row.last_run_at != started)
 
 
 async def run_one_collection(
@@ -339,6 +341,7 @@ async def run_one_collection(
     # touching an expired attribute under asyncio raises instead of lazily refreshing,
     # which would turn the reclaim's orderly abort into a crash.
     job_id, connection_id, collection_id = str(run.id), connection.id, collection.id
+    run_started = run.started_at
     # The success mark as it stands *before* this attempt, read here for the same reason
     # as the three above and one more: a sweep that tolerates an isolated device failure
     # rolls the session back mid-flight and returns ok, so by the time the accounting
@@ -375,13 +378,15 @@ async def run_one_collection(
                     )
             else:
                 result = await run_jamf_catalog(db, connection, trigger=trigger, collection_id=collection.id, run=run)
+            # As the row stands now, and held until the commit below: a worker this run replaced
+            # can have written its failure meanwhile, and an outcome equal to the one this session
+            # remembers would leave that standing.
+            await db.refresh(collection, with_for_update=True)
             if not result.ok:
                 # A failure result means the handler inside sweep_jamf_connection / run_jamf_catalog
                 # rolled the session back, which expired every ORM instance in it (#125).
-                # Reload the two this frame keeps using — writing the collection's
-                # accounting and finishing the run both read them — or the bookkeeping
+                # Reload the run too — finishing it reads it — or the bookkeeping
                 # below raises MissingGreenlet and the run sits 'running' until reclaim.
-                await db.refresh(collection)
                 await db.refresh(run)
             collection.last_run_at = started
             collection.last_run_status = "ok" if result.ok else "failed"
@@ -413,7 +418,7 @@ async def run_one_collection(
             # this process's. When the run was handed in, re-raise so its owner stops
             # the sweeps that would have followed under the same dead jobID.
             await db.rollback()
-            if not await _overtaken(db, collection_id, started):
+            if not await _overtaken(db, collection_id, run_started, started):
                 collection.last_run_at = started
                 collection.last_run_status = "failed"
                 collection.last_run_summary = {
@@ -425,7 +430,7 @@ async def run_one_collection(
             await db.commit()
             logger.warning(
                 "collection aborted: its run was reclaimed mid-flight",
-                extra={"collection_id": collection_id, "connection_id": connection_id, "job_id": job_id},
+                extra={"collection_id": collection_id, "connection_id": connection_id, "job_id": job_id, "error": str(exc)},
             )
             if not owned:
                 raise
@@ -433,7 +438,7 @@ async def run_one_collection(
 
         if owned:
             closed = await finish(db, run, **sync_result_kwargs(result))
-            if not closed and not await _overtaken(db, collection_id, started):
+            if not closed and not await _overtaken(db, collection_id, run_started, started):
                 # Reclaimed between the outcome above and here: the work completed,
                 # but the run's verdict is the reclaim's, and this row's cached outcome
                 # must not disagree with the history it summarizes.
@@ -470,6 +475,8 @@ async def run_enabled_collections(
     sweeps = [row for row in await list_collections(db, connection.id) if row.kind == KIND_DEVICE_SWEEP and row.enabled]
     if not sweeps:
         logger.info("connection has no enabled device sweep", extra={"connection_id": connection.id})
+        # Sync now has already said `syncing`, and no sweep follows to say how it ended.
+        await set_sync_status(db, connection, SyncStatus.idle)
         return ConnectionSyncResult(connection_id=connection.id, skipped=True)
 
     results: list[ConnectionSyncResult] = []
