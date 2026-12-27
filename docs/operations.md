@@ -578,6 +578,11 @@ migrating whenever the stamp allows, on a schema no release made; to put it back
 schema, run the downgrade below from the build that migrated it, or restore a dump taken before
 that build ran.
 
+**Standing orders in v1.10.0 (#1393).** No published release offered them. The scheduler,
+routes and cleanup for standing orders are gone. To allow rollback to v1.9.1, v1.10.0 leaves
+`agent_orders` and `agent_findings` in place, unused. Any records from development builds
+remain in the database and its backups. The table drop is planned for v1.11.0.
+
 ### Do it before you swap the image back
 
 Every migration has a real `downgrade()` — this project takes them
@@ -779,13 +784,11 @@ catalog sync, the sign-in cache renewals, the daily data-sharing exchange, the u
 at moments drawn afresh less than a day apart ([`troubleshooting.md`](troubleshooting.md)
 §10), and the daily check of Fleet's
 catalog where its flag is on ([`fleet-catalog.md`](fleet-catalog.md);
-**Check now** on that tab still works in a web-only process). It also stops the three loops
-that start beside them: inventory summaries, the Fleet catalog's version history
-(**Read history** on a title still works), and the standing orders' worker, so no kept question
-is asked again by that process (a person's own question to the agent still runs). So what a
-web-only process *queues* — a re-emit's events, a redriven dead letter — is delivered by
-the process that still has the scheduler, not by it; with no such process running, the
-queue simply grows.
+**Check now** on that tab still works in a web-only process). It also stops the inventory summaries
+worker and the Fleet catalog's version history reader. **Read history** on a title and a
+person's question on **Ask** still work. A web-only process queues events, including
+re-emits and redriven dead letters. The process with the scheduler delivers them. Without
+one, the queue simply grows.
 
 **Leaving it `true` everywhere is safe for the outbox, and only for the outbox.** Each
 tenant's outbox tick takes a per-tenant advisory lock for the length of the tick, and a
@@ -805,11 +808,9 @@ at-least-once, as it is with one process.
 The other timed loops are outside that promise. Collections claim their work with a run
 row and are safe by the same argument
 ([`ingest-scheduling.md`](ingest-scheduling.md) §5), and so is the update check, claiming
-each attempt in its row before it asks. So is the standing orders' worker for one order: it claims
-the order under the organization's lock before its run's grant is made, and the claim commits
-with the run's record, so two processes make one run of it and cannot both spend the last of the
-organization's daily budget. Each process still has its own one place for the agent, so two of
-them can run two questions at once. The rest have not been audited for a second process.
+each attempt in its row before it asks. Each process can still run one question at a time,
+so two processes can run two questions at once. The remaining loops have not been audited
+for a second process.
 One process with the scheduler on is still the supported shape.
 
 ---
