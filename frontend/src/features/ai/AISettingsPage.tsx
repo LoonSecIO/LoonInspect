@@ -82,8 +82,9 @@ const SETTLE_MS = 5000;
  * page there is no order of the two to get wrong. A card saved elsewhere while a check is out is
  * not this page's to prevent: the answer is then shown as before, and no verdict is said for it.
  * `settle` is what Save calls before it lets go of the page: it reads, and starts a measurement
- * only when the window has no measurement for the card as it now stands and `mayMeasure` holds,
- * so a Save that changed nothing about the endpoint sends fm serve nothing. A failure replaces
+ * only when the window has no measurement for the card as it now stands and `mayMeasure` held
+ * when Save was pressed and still holds, so a Save that changed nothing about the endpoint sends
+ * fm serve nothing, and neither does one whose consent came or went meanwhile. A failure replaces
  * the last verdict; nothing reads as met after one. A check's answer is the card as the server
  * held it when the check ended, so it is newer than any read that started while the check ran,
  * and such a read does not put back what it found. The press then has its answer, and the
@@ -162,11 +163,12 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
   }
 
   /** Returns once it is settled whether the saved card is measured, with that measurement begun:
-   *  not when it ends, which can be a minute later. */
-  async function settle(): Promise<void> {
+   *  not when it ends, which can be a minute later. `mayCheck` is whether the switches allowed a
+   *  measurement when Save was pressed; they must allow it now as well. */
+  async function settle(mayCheck: boolean): Promise<void> {
     const now = await read();
     const unmeasured = now?.saved && now.checks.some((entry) => entry.code === "window_not_measured");
-    if (allowed.current && unmeasured) void check();
+    if (mayCheck && allowed.current && unmeasured) void check();
   }
 
   useEffect(() => {
@@ -569,7 +571,7 @@ export function AISettingsPage() {
       // same on request. Whether it is measured is settled before the Save lets go of the page,
       // and the measurement has begun by then, so the page is never between the two: Check
       // requirements waits for the Save, and Save for the measurement, which can take a minute.
-      if (appleSavedNow) await apple.settle();
+      if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
     } finally {
       setSavingConfig(false);
     }
@@ -748,7 +750,7 @@ export function AISettingsPage() {
           ? appleCopy.nearNotMeasured
           : apple.reading.requirements.met
             ? appleCopy.nearMet
-            : null;
+            : appleCopy.nearUnmet;
   const canLoadModels = switchesOn && baseUrl.trim() !== "";
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);

@@ -22,6 +22,7 @@ export interface AppleRequirementsCopy {
   /** Beside Save and Send, what the Requirements block further up is doing or has just found. */
   nearMeasuring: string;
   nearMet: string;
+  nearUnmet: string;
   nearNotMeasured: string;
   state: Record<AppleCheck["state"], string>;
   lines: Record<AppleCheck["code"], Line>;
@@ -58,6 +59,7 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
   sendBlocked: "Sending to this card needs all three requirements above to be met.",
   nearMeasuring: "Measuring the context window for the saved card. This can take a minute. Save and Remove wait until it has ended, and Send until all three requirements above are met.",
   nearMet: "The saved card meets all three requirements above.",
+  nearUnmet: "The saved card does not meet all three requirements. Which one, and what to do about it, is under Requirements above.",
   nearNotMeasured: "The context window could not be measured. The reason is under Requirements above.",
   state: { pass: "Met", fail: "Not met", unverified: "Not verified" },
   lines: {
@@ -116,6 +118,7 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
   sendBlocked: "Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.",
   nearMeasuring: "Das Kontextfenster wird für die gespeicherte Karte gemessen. Das kann eine Minute dauern. Speichern und Entfernen warten, bis die Messung beendet ist, und Senden, bis alle drei Voraussetzungen oben erfüllt sind.",
   nearMet: "Die gespeicherte Karte erfüllt alle drei Voraussetzungen oben.",
+  nearUnmet: "Die gespeicherte Karte erfüllt nicht alle drei Voraussetzungen. Welche es ist und was zu tun ist, steht oben unter Voraussetzungen.",
   nearNotMeasured: "Das Kontextfenster konnte nicht gemessen werden. Den Grund finden Sie oben unter Voraussetzungen.",
   state: { pass: "Erfüllt", fail: "Nicht erfüllt", unverified: "Nicht geprüft" },
   lines: {

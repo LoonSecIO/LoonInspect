@@ -2590,11 +2590,21 @@ alert with the reason, every time it happens. The button stays available: fix wh
 reason names and choose **Check requirements** again. If it says the check did not
 finish and a second press says the same, reload the page.
 
-A **Save** that leaves the card without a measurement starts one. The page says so beside
-**Save** and **Send** as well, where the Requirements block may be off the screen:
-*Measuring the context window for the saved card*, then *The saved card meets all three
-requirements above* or *The context window could not be measured*, with the reason under
+A **Save** that leaves the card without a measurement starts one when a measurement is
+allowed: the flag is on, consent is granted, the account holds `system:write`, and the
+macOS and chip requirements are met. The page says so beside **Save** and **Send** as
+well, where the Requirements block may be off the screen: *Measuring the context window
+for the saved card*, then one of three lines. *The saved card meets all three
+requirements above*. *The saved card does not meet all three requirements*: the check
+ended and one is not met, and that requirement's line under Requirements says which and
+what to do. *The context window could not be measured*, with the reason under
 Requirements. **Send** stays off until all three are met.
+
+If a Save starts no measurement and no line appears beside **Save**, one of those four
+was missing when **Save** was pressed, or was gone by the time the card was saved. A
+macOS or chip requirement that is not met has its own line under Requirements, and the
+line under **Check requirements** names the flag, the consent and `system:write`. Put it
+right, then choose **Check requirements**.
 
 While the window is being measured, **Save** and **Remove** on the Apple card wait. They
 stay where they are, marked as unavailable, and a press does nothing until the measurement
