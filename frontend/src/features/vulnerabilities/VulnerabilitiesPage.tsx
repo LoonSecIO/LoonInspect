@@ -323,7 +323,9 @@ export function VulnerabilitiesPage() {
   ));
   const coverageMessage = coverage && coverage !== "failed" && "refused" in coverage
     ? coverage.refused ?? short.refused : null;
-  const reported = coverageMessage ? new Set([...refusals, coverageMessage]) : refusals;
+  // The coverage line describes only that count. It cannot stand in for a
+  // refused app list or a failed build expansion, even with the same reason.
+  const editorReported = coverageMessage ? new Set([...refusals, coverageMessage]) : refusals;
   const emptyKey = emptySays(vuln, band, jamf, search);
   const emptyMessage = emptyKey === "easilyPatchableNone" || emptyKey === "noFixPathNone" ? short[emptyKey] : copy[emptyKey];
   const rows = shown.rows && answer !== null ? answer.items : [];
@@ -450,7 +452,7 @@ export function VulnerabilitiesPage() {
             })}
           </div>
 
-          <DeviceFilter reported={reported} retry={retry} value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
+          <DeviceFilter reported={editorReported} retry={retry} value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
 
           {/* Offered where both groupings exist. A list of builds by definition has no switch. */}
           {canGroup && (
@@ -464,7 +466,7 @@ export function VulnerabilitiesPage() {
           )}
 
           {byApp && perApp !== null && (
-            <AppsWithFindings reported={reported} retry={retry} query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
+            <AppsWithFindings reported={refusals} retry={retry} query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
               buildTotal={shown.rows ? total : null} narrowed={vuln !== "findings" || band !== null}
               builds={(list) => <AppBuilds scope={scope} list={list} t={t} locale={locale} />} t={t} locale={locale} />
           )}

@@ -310,3 +310,22 @@ it("keeps By app's own 408 advice visible alongside another list's 503", async (
   expect(screen.queryByText(timeout)).toBeNull();
   expect(screen.getByText(preparing)).toBeTruthy();
 });
+
+it("shows By app's refusal in its own row even when coverage has the same 503", async () => {
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`, query => {
+    if (query.vuln === "unknown_app" && query.pageSize === 1) throw new ApiError(503, preparing);
+    return answer(query);
+  });
+  vi.mocked(listApplications).mockRejectedValue(new ApiError(503, preparing));
+  await screen.findByText(short.coverageUnavailable);
+  const refusedRow = async () => {
+    const alert = await screen.findByRole("alert");
+    expect(alert.closest("td")).toBeTruthy();
+    expect(alert.textContent).toBe(preparing);
+    expect(screen.queryByText(short.appsNone)).toBeNull();
+  };
+  await refusedRow();
+  fireEvent.click(screen.getByRole("button", { name: copy.filterCritical }));
+  await refusedRow();
+  expect(asked().filter(query => query.vuln === "unknown_app" && query.pageSize === 1)).toHaveLength(1);
+});

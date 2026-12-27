@@ -367,3 +367,17 @@ it("keeps a build row's timeout advice visible alongside a different list refusa
   expect(screen.getByText(busy)).toBeTruthy();
   expect(screen.getAllByRole("alert")).toHaveLength(2);
 });
+
+it("shows an expanded build's own 503 when the coverage count got the same answer", async () => {
+  const busy = "The database is still preparing other regex filters. Try again in a few seconds.";
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`);
+  vi.mocked(listCatalog).mockImplementation(async (query = {}) => {
+    if (query.appHash || (query.vuln === "unknown_app" && query.pageSize === 1)) throw new ApiError(503, busy);
+    return lists()(query);
+  });
+  await screen.findByText(short.coverageUnavailable);
+  fireEvent.click(await screen.findByRole("button", { name: `${short.builds(3)} Safari` }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.closest("td")).toBeTruthy();
+  expect(alert.textContent).toBe(busy);
+});
