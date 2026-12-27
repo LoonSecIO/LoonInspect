@@ -55,11 +55,9 @@ export function DataSharingPage() {
   const intelligenceNamed = useLocation().hash === `#${INTELLIGENCE_ACCESS_SECTION}`;
 
   const [settings, setSettingsAsRead] = useState<DataSharingSettings | null>(null);
-  // When the status the page holds was read, and how many exchanges this page has sent. Both are for the
-  // Intelligence Access section under the sharing controls (#1396): its receipt panel judges a deadline
-  // against the first, and its paid panel reads again after each of the second.
+  // When the status the page holds was read. It is for the Intelligence Access section under the sharing
+  // controls (#1396), whose receipt panel judges a deadline against it.
   const [settingsReadAt, setSettingsReadAt] = useState(0);
-  const [exchanges, setExchanges] = useState(0);
   /** Every status the page takes, from its read or from an answer to a change, with the moment it came. */
   function setSettings(read: DataSharingSettings) {
     setSettingsAsRead(read);
@@ -220,9 +218,6 @@ export function DataSharingPage() {
       setSent(result.exchange);
       setPreview(null);
       setSettings(result.settings);
-      // An exchange that was sent can acquire and select another corpus, which the paid panel below
-      // shows. One the server answers as failed or skipped brought none, so nothing is read again for it.
-      if (result.exchange.outcome === "sent") setExchanges((sent) => sent + 1);
     } catch (caught) {
       // A 409 is a refusal before anything was attempted, and its detail is the
       // sentence; anything else never reached the exchange at all.
@@ -244,7 +239,7 @@ export function DataSharingPage() {
   // operation still out all stay when the cards above it arrive.
   const intelligence = intelligenceDrawn && (
     <HeadingsDown key="intelligence-access">
-      <IntelligenceAccessPage page={{ sharing: settings, readAt: settingsReadAt, exchanges }} />
+      <IntelligenceAccessPage page={{ sharing: settings, readAt: settingsReadAt }} />
     </HeadingsDown>
   );
 

@@ -20,14 +20,16 @@ export const INTELLIGENCE_ACCESS_SECTION = "intelligence-access";
  *
  * The page draws it while it has something for this reader, as its own Settings entry was listed
  * (`intelligenceStore`), and under `HeadingsDown`, so its title is drawn one level under the page's.
- * `page` is what the Data sharing page knows that its panels need: the sharing status it holds and when
- * it read it, for the receipt panel, which otherwise reads for itself; and how many exchanges it has sent,
- * after each of which the paid panel reads its status again.
+ * `page` is what the Data sharing page knows that the receipt panel needs: the sharing status it holds
+ * and when it read it. Handed none, that panel reads for itself.
+ *
+ * The paid panel is told nothing by the page. It reads its status when it is drawn and after each of its
+ * own operations, as it did on a page of its own. An exchange sent from the controls above it can select
+ * another corpus, and the panel shows that one after a reload (ruled 2026-12-27, #1396).
  */
 export interface SharingPage {
   sharing: DataSharingSettings | null;
   readAt: number;
-  exchanges: number;
 }
 
 export function IntelligenceAccessPage({ page }: { page?: SharingPage } = {}) {
@@ -41,7 +43,7 @@ export function IntelligenceAccessPage({ page }: { page?: SharingPage } = {}) {
         </Heading>
         <p className="mt-1 text-sm text-muted-foreground">{t.intelligence.pageDescription}</p>
       </div>
-      <IntelligenceAccess canWrite={canWrite} stale={page?.exchanges} />
+      <IntelligenceAccess canWrite={canWrite} />
       <ContributionReceipt sharing={page?.sharing} readAt={page?.sharing ? page.readAt : undefined} />
       {/* A sibling, never a child: the panel above stops at one line while the preview is off, and
           the case list must not, so a withdrawal is never stranded (#623). Its routes need SYSTEM_WRITE. */}

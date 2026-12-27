@@ -1,5 +1,5 @@
 import { Heading } from "@/components/Heading";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -16,77 +16,39 @@ interface Access {
   error: string | null;
 }
 
-/** `stale` changes when something outside the panel may have changed what it shows (#1396). On the Data
- *  sharing page that is an exchange sent from the controls above it, which can acquire and select another
- *  corpus: the panel reads its status again, and what is typed in it stays. On a page of its own it read
- *  afresh each time the page was opened, and that was enough.
- *
- *  A read and an operation never cross. A read waits while an operation is out, and is made once it has
- *  settled: asked sooner, it could be answered from before the operation and be taken for the newer of the
- *  two. An operation started while a read is out makes that read's answer an old one, and it is dropped. */
-export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; stale?: unknown }) {
+export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
   const { t, locale } = useLocale();
   const copy = t.intelligence;
   const [access, setAccess] = useState<Access | null>(null);
   const [secret, setSecret] = useState("");
-  // Two sentences, kept apart. A read that failed is taken back by the next read that succeeds. An
-  // operation that failed stays until the next operation: a read after it says nothing about it.
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // The read in force: a read answers only while its number is still this one.
-  const asked = useRef(0);
-  // An operation is out, and whether a read was wanted while it was. `settled` counts the operations that
-  // ended owing one, and is what has the read made then.
-  const acting = useRef(false);
-  const owed = useRef(false);
-  const [settled, setSettled] = useState(0);
   useEffect(() => {
-    if (acting.current) {
-      owed.current = true;
-      return;
-    }
-    const mine = (asked.current += 1);
     let active = true;
     apiRequest<Access>("/system/intelligence").then((value) => {
-      if (!active || mine !== asked.current) return;
-      setAccess(value);
-      setLoadFailed(false);
-    }).catch(() => { if (active && mine === asked.current) setLoadFailed(true); });
+      if (active) setAccess(value);
+    }).catch(() => { if (active) setError(copy.loadFailed); });
     return () => { active = false; };
-  }, [stale, settled]);
+  }, [copy.loadFailed]);
 
   async function perform(action: "activate" | "rotate" | "refresh" | "disconnect") {
-    // A read still out was asked before this, and its answer is no longer the newest.
-    asked.current += 1;
-    acting.current = true;
     setBusy(true);
-    setActionError(null);
+    setError(null);
     const activation = secret;
     setSecret("");
     try {
-      const answer = await apiRequest<Access>(`/system/intelligence/${action}`, {
+      setAccess(await apiRequest<Access>(`/system/intelligence/${action}`, {
         method: "POST", ...(action === "activate" ? { json: { secret: activation } } : {})
-      });
-      setAccess(answer);
-      setLoadFailed(false);
+      }));
     } catch (caught) {
-      setActionError(caught instanceof ApiError ? caught.detail ?? copy.failed : copy.failed);
+      setError(caught instanceof ApiError ? caught.detail ?? copy.failed : copy.failed);
     } finally {
-      acting.current = false;
       setBusy(false);
-      if (owed.current) {
-        owed.current = false;
-        setSettled((count) => count + 1);
-      }
     }
   }
   // A failed read is visible. A disabled preview adds no product control: its page says
   // why in one sentence rather than drawing an empty panel (#622).
-  // With no status ever read, the sentence stands alone. With one, it stays on show under a sentence
-  // that says it is the last one read and may be out of date (`copy.statusNotRefreshed`).
-  if (!access) return loadFailed ? <p role="alert">{copy.loadFailed}</p> : null;
-  const said = actionError || (loadFailed ? copy.statusNotRefreshed : null) || access.error;
+  if (!access) return error ? <p role="alert">{error}</p> : null;
   if (!access.enabled) return <p className="text-sm text-muted-foreground">{copy.notEnabled}</p>;
   const displayTime = (value: string | null) => value ? new Date(value).toLocaleString(locale) : copy.none;
   const state = copy.states[access.state as keyof typeof copy.states] ?? copy.states.unknown;
@@ -104,7 +66,7 @@ export function IntelligenceAccess({ canWrite, stale }: { canWrite: boolean; sta
     </dl>
     <p className="text-sm text-muted-foreground">{copy.freshness}</p>
     <p className="text-sm text-muted-foreground">{copy.disclosure}</p>
-    {said && <p role="alert" className="text-sm text-destructive">{said}</p>}
+    {(error || access.error) && <p role="alert" className="text-sm text-destructive">{error || access.error}</p>}
     {canWrite && <>
       <label className="block text-sm" htmlFor="intelligence-activation">{copy.activation}</label>
       <input id="intelligence-activation" type="password" autoComplete="off" value={secret}

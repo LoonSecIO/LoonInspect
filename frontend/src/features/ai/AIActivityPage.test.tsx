@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HeadingsDown } from "@/components/Heading";
@@ -303,6 +303,42 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Come to the section" }));
     await waitFor(() => expect(historyReads()).toBe(3));
     expect(String(request.mock.calls.filter(call => String(call[0]).startsWith("/system/ai/activity?")).at(-1)?.[0])).toContain("purpose=changes");
+  });
+
+  it.each([
+    ["a service that is already the filter", () => "/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity", () => "Apple Foundation Models"],
+    ["the day of a report that is already that one day", () => `/settings/ai?start=${utcDay()}&end=${utcDay()}#ai-activity`,
+      () => within(screen.getByRole("group", { name: aiActivityEnglish.summary.trendGroup })).getByRole("button").getAttribute("aria-label")!]
+  ])("pressing %s reads nothing again and leaves the button under the keyboard, as on the page of its own", async (_name, at, name) => {
+    section(at());
+    await waitFor(() => expect(historyReads()).toBe(1));
+    const button = await waitFor(() => screen.getByRole("button", { name: name() }));
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    // The report was not taken away and read again, so the button is the same one and still has the keyboard.
+    expect(historyReads()).toBe(1);
+    expect(screen.getByRole("button", { name: name() })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(address()).toBe(at());
+    // A second press is no different.
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    expect(historyReads()).toBe(1);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("an edit that changes nothing reads nothing either where the address did not yet name the section, and a real edit still reads", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original");
+    await waitFor(() => expect(historyReads()).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Apple Foundation Models" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity");
+    expect(historyReads()).toBe(1);
+    // Another service is a new search, and that is read.
+    fireEvent.click(screen.getByRole("button", { name: "Local Ollama" }));
+    await waitFor(() => expect(historyReads()).toBe(2));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=ollama-original#ai-activity");
   });
 
   it("links to the provider setup on the same page, where the settings are drawn, and keeps the filters", async () => {

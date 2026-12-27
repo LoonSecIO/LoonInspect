@@ -84,7 +84,6 @@ export const en = {
     disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the paid bearer credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
     recovery: "Stopping locally keeps downloaded intelligence and does not cancel your purchase. A lost activation or rotation response may require a new activation from support.",
     loadFailed: "Intelligence access could not be loaded. Reload or contact support.", failed: "The access operation failed. Retry or contact support.",
-    statusNotRefreshed: "This status could not be read again, so what is shown is from the last read that worked and may be out of date. Reload or contact support.",
     states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", cancelled: "Cancelled; paid term remains",
       grace: "Renewal grace", extended: "Staff extension", expired: "Expired", revoked: "Revoked",
       credential_invalid: "Credential invalid or retired", disconnected: "Paid updates stopped locally", unknown: "Unknown" },

@@ -43,14 +43,17 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  // One visit to the section: a move that comes to an address naming it, which reads the history again.
+  // A filter edit is not one. It is made within the visit it found and carries that visit with it, so
+  // what it reads is decided by its search alone, as on the page of its own: an edit that leaves the
+  // search as it was, such as a drilldown that is already selected, reads nothing and redraws nothing.
+  const within = (location.state as { visit?: unknown } | null)?.visit;
+  const visit = !section || location.hash !== `#${section}` ? "" : typeof within === "string" ? within : location.key;
   // Every change of a filter goes through here. As a page of its own the search changes and nothing else
   // does. As a section the address also comes to name the section, whatever it named before, and the move
   // is marked as made in place: the page takes nobody to the heading for it.
   const setParams = (next: URLSearchParams) => void navigate(
-    { search: next.toString(), hash: section ? `#${section}` : location.hash }, section ? { state: IN_PLACE } : undefined);
-  // One visit to the section: a move to an address that names it. A filter edit is a move too, and its
-  // read is the one the new search asks for anyway.
-  const visit = section && location.hash === `#${section}` ? location.key : "";
+    { search: next.toString(), hash: section ? `#${section}` : location.hash }, section ? { state: { ...IN_PLACE, visit } } : undefined);
   const query = activityQuery(params);
   const queryString = query.toString();
   const start = query.get("start")!, end = query.get("end")!;
