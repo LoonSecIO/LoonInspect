@@ -2600,11 +2600,14 @@ ended and one is not met, and that requirement's line under Requirements says wh
 what to do. *The context window could not be measured*, with the reason under
 Requirements. **Send** stays off until all three are met.
 
-If a Save starts no measurement and no line appears beside **Save**, one of those four
-was missing when **Save** was pressed, or was gone by the time the card was saved. A
-macOS or chip requirement that is not met has its own line under Requirements, and the
-line under **Check requirements** names the flag, the consent and `system:write`. Put it
-right, then choose **Check requirements**.
+A Save that starts no measurement shows no line beside **Save**. The context window's
+line under Requirements says why. If it says the window is measured, the card already has
+its measurement and nothing is missing. If it says the window is not measured, one of
+those four was missing when **Save** was pressed, or was gone by the time the card was
+saved: a macOS or chip requirement that is not met has its own line under Requirements,
+and the line under **Check requirements** names the flag, the consent and `system:write`.
+Put it right, then choose **Check requirements**. If the block says instead that the
+requirements could not be read, reload the page.
 
 While the window is being measured, **Save** and **Remove** on the Apple card wait. They
 stay where they are, marked as unavailable, and a press does nothing until the measurement

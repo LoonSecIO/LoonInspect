@@ -876,9 +876,11 @@ describe("the Apple card in Settings", () => {
   });
 
   it.each([
-    ["at another address", { baseUrl: "http://localhost:1976/v1" }],
-    ["at the same address", {}]
+    ["at another address", { baseUrl: "http://localhost:1976/v1", updatedBy: "another" }],
+    // The same card, saved again by the same administrator: only the time it was saved moves.
+    ["at the same address", { updatedBy: "admin" }]
   ] as const)("shows a check's answer but says no verdict when the card was saved elsewhere %s while the check ran", async (_case, theirs) => {
+    const SAVED_ELSEWHERE = "2026-12-19T08:00:00Z";
     page(reading([macos, chip, unmeasured]));
     const checks = heldChecks();
     await screen.findByText(/has not been measured/);
@@ -896,7 +898,7 @@ describe("the Apple card in Settings", () => {
       const held = await rest(path, opts);
       if (path !== "/system/ai/configs" || opts?.method) return held;
       const { configs } = held as { configs: Array<{ provider: string }> };
-      return { configs: configs.map((entry) => (entry.provider === "apple_fm" ? { ...entry, ...theirs, updatedAt: "2026-12-19T08:00:00Z", updatedBy: "another" } : entry)) };
+      return { configs: configs.map((entry) => (entry.provider === "apple_fm" ? { ...entry, ...theirs, updatedAt: SAVED_ELSEWHERE } : entry)) };
     });
     fireEvent.click(button("Withdraw consent"));
     await screen.findByText("Consent withdrawn.");
@@ -904,7 +906,8 @@ describe("the Apple card in Settings", () => {
     fireEvent.click(button("Grant consent"));
     await screen.findByText("Consent granted.");
     await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
-    expect(screen.getByText(/ by another$/)).toBeTruthy();
+    // The page holds the card as it was saved elsewhere, and shows when and by whom.
+    expect(screen.getByText(`Saved ${new Date(SAVED_ELSEWHERE).toLocaleString("en")} by ${theirs.updatedBy}`)).toBeTruthy();
     expect(status.textContent).toBe("Measuring the context window…");
 
     // The check's answer arrives. It is shown, as it is without this change. But it may be of
