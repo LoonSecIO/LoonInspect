@@ -779,6 +779,38 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(1);
   });
 
+  it.each([
+    // The read on coming back fails: that is no measurement's failure, and no check to try again.
+    ["cannot be read", { unreadable: true }, appleRequirementsEnglish.loadFailed],
+    // It succeeds: what it shows is the stored verdict, which no press has just found.
+    ["is read again", met, null]
+  ] as const)("says nothing more of a check's answer once the card was left and, on coming back, %s", async (_case, onReturn, alert) => {
+    const state = page(reading([macos, chip, unmeasured]));
+    await screen.findByText(/has not been measured/);
+    fireEvent.click(button("Check requirements"));
+    expect(await screen.findByText(appleRequirementsEnglish.nearMet)).toBeTruthy();
+    expect(within(requirementsCard("Requirements")).getByRole("status").textContent).toBe("All three requirements are met for the saved card.");
+
+    // Another card and back. The page now shows what this read found, not the check's answer.
+    state.requirements = onReturn;
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    await screen.findByDisplayValue(apple.baseUrl);
+    await waitFor(() => expect(calls(REQUIREMENTS)).toHaveLength(2));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+
+    const card = requirementsCard("Requirements");
+    expect(within(card).queryByRole("alert")?.textContent ?? null).toBe(alert);
+    expect(within(card).getByRole("status").textContent).toBe("");
+    for (const line of [appleRequirementsEnglish.nearMet, appleRequirementsEnglish.nearNotMeasured, appleRequirementsEnglish.nearMeasuring]) {
+      expect(screen.queryByText(line)).toBeNull();
+    }
+    // With nothing read there is no saved card to check, as on a first read that fails.
+    expect(button("Check requirements").disabled).toBe(alert !== null);
+    expect(calls(CHECK)).toHaveLength(1);
+  });
+
   it("shows the server's sentence when the check is refused, and nothing reads as met", async () => {
     const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
     page(reading([macos, chip, unmeasured]), () => { throw new ApiError(409, refusal); });

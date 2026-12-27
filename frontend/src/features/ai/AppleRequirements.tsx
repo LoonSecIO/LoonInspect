@@ -12,8 +12,8 @@ import { BUSY } from "./pressResult";
 // met; this block is where an administrator reads which one, and what to do about it.
 
 /** The read, or the sentence for why there is none: one value, so a verdict that was true before
- *  a failed check can never sit beside the failure. `checked` says the last press of Check
- *  requirements has its answer and the saved card is still the one it was answered for: the
+ *  a failed check can never sit beside the failure. `checked` says that what is shown is the
+ *  answer to the last press of Check requirements, for the card as it is still saved: the
  *  verdict is then said beside the button (#1326), and a press that failed can be made again. */
 export type AppleReading =
   | { requirements: AppleRequirements; checked?: boolean }

@@ -87,7 +87,8 @@ const SETTLE_MS = 5000;
  * the last verdict; nothing reads as met after one. A check's answer is the card as the server
  * held it when the check ended, so it is newer than any read that started while the check ran,
  * and such a read does not put back what it found. The press then has its answer, and the
- * reading says so (`checked`) until the card is next saved.
+ * reading says so (`checked`) until the card is next saved or a later read replaces what the
+ * check found, as when the card is left and shown again.
  */
 function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => string, mayMeasure: boolean, locale: Locale) {
   const copy = appleRequirementsCopy(locale);
@@ -119,7 +120,13 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
-    const newest = () => ask === asks.current && !checkRunning.current;
+    // What a read shows is no press's answer. So the mark of the last press goes when one lands:
+    // its verdict, and a failure's retry, are said of a check's own answer and nothing else.
+    const newest = () => {
+      const shown = ask === asks.current && !checkRunning.current;
+      if (shown) setAnsweredFor(null);
+      return shown;
+    };
     return getAppleRequirements().then(
       (body) => land(newest(), body, copy.loadFailed),
       (error: unknown) => fail(newest(), error, copy.loadFailed)
