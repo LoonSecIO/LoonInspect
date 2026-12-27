@@ -773,6 +773,7 @@ async def _refused_link(url: str, **how) -> str:
         ("fd00:ec2::254", "a cloud service address"),
         ("fd20:ce::254", "a cloud service address"),
         ("fd00:c1::a9fe:a9fe", "a cloud service address"),
+        ("fd00:a9fe:a9fe::1", "a cloud service address"),
         ("100.100.100.200", "a cloud service address"),
     ],
 )

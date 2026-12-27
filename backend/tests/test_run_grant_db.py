@@ -312,9 +312,24 @@ async def test_a_run_reads_the_organization_it_was_asked_in_and_never_another(pe
             assert await read(there, "/api/devices", pageSize=1) == 401 and refusals(caplog)[-1] == ("not_live", False)
 
 
-async def test_each_listed_tool_reads_through_a_runs_grant_what_it_reads_through_a_token(made_up, people, read) -> None:  # noqa: F811
+async def test_each_listed_tool_reads_through_a_runs_grant_what_it_reads_through_a_token(
+    made_up,  # noqa: F811
+    people,
+    read,
+    monkeypatch,
+) -> None:
     """The 22 tools over the made-up fleet, by a person who switched into that organization as an
-    administrator: each answer is the one the same tool gets with the fleet's read token."""
+    administrator: each answer is the one the same tool gets with the fleet's read token. The clock
+    behind `get_delivery_status` is stopped, because it gives an age in whole seconds and a second
+    can end between the two reads."""
+    at = datetime.now(UTC)
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return at
+
+    monkeypatch.setattr("app.api.outbox.datetime", Clock)
     await change(AccountTenant.__table__.insert().values(account_id=people.asker_id, tenant_id=seed.TENANT_ID, roles=["admin"]))
     async with client() as asker:
         await sign_in(asker, people.asker)
