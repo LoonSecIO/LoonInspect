@@ -689,6 +689,55 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(2);
   });
 
+  it("measures once for two Saves when the second one's read comes in after the measurement has ended", async () => {
+    const metLine = "All three requirements are met for the saved card.";
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    fireEvent.click(button("Check requirements"));
+    for (let save = 1; save <= 2; save += 1) {
+      fireEvent.click(button("Save"));
+      await waitFor(() => expect(calls(APPLE_CARD)).toHaveLength(save));
+      await waitFor(() => expect(button("Save").getAttribute("aria-disabled")).toBeNull());
+    }
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(3));
+    await act(async () => { await Promise.resolve(); });
+
+    // Both Saves wait for the check that is out, and each reads the card once it has ended: after
+    // the read that follows the check's own answer, the first Save's and then the second's. The
+    // second one's answer is made now, while the card has no measurement, and arrives late.
+    const rest = vi.mocked(apiRequest).getMockImplementation();
+    if (!rest) throw new Error("the page's fixture is missing");
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    let reads = 0;
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path !== REQUIREMENTS || ++reads !== 3) return rest(path, opts);
+      const early = await rest(path, opts);
+      await held;
+      return early;
+    });
+    await checks.answer(0, met);
+    await waitFor(() => expect(calls(CHECK)).toHaveLength(2));
+    expect(reads).toBe(3);
+
+    // The first Save's measurement ends, and the server now holds it.
+    state.requirements = met;
+    await checks.answer(1, met);
+    expect(status.textContent).toBe(metLine);
+
+    // The late answer still says "not measured". The card was measured since it was asked for,
+    // so nothing is measured again and what was said stands.
+    await act(async () => { release(); await held; });
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(calls(CHECK)).toHaveLength(2);
+    expect(status.textContent).toBe(metLine);
+    expect(within(card).queryByRole("alert")).toBeNull();
+    expect(button("Send").disabled).toBe(false);
+  });
+
   it("keeps the check's answer when the card is left and shown again while it measures", async () => {
     let finish!: (value: AppleRequirements) => void;
     const pending = new Promise<AppleRequirements>((done) => { finish = done; });

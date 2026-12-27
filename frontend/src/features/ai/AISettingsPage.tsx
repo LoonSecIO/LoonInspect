@@ -98,6 +98,9 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
   // The measurement that is out. While it runs, a read's answer is older than the check's will
   // be, so it does not land.
   const checkRunning = useRef<Promise<boolean> | null>(null);
+  // How many measurements have ended as one of the card as it stood. A read that was out while
+  // one did may have been answered before it.
+  const measurements = useRef(0);
   // The switches as they stand, for code that runs after an await.
   const allowed = useRef(mayMeasure);
   useLayoutEffect(() => {
@@ -143,8 +146,10 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
     // An answer about a card a Save has since moved is not shown: the card as it stands is read.
     // The block stays busy until that read is in, or what it showed before the press would be
     // back on the page for that long, a failure announced a second time among it.
-    if (same) answer();
-    else await read();
+    if (same) {
+      measurements.current += 1;
+      answer();
+    } else await read();
     // Unless that read gave way to a newer press, which is busy and says when it has its own answer.
     if (!checkRunning.current) {
       setChecking(false);
@@ -163,7 +168,12 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
     // card as it now stands. Its end is waited for, so two never overlap; the second kind has
     // just measured this card, and it is not measured again.
     if (await checkRunning.current) return;
+    const before = measurements.current;
     const now = await read();
+    // Nor when one began and ended while this read was out, started by another Save that was
+    // waiting as well. This card has just been measured, and the read may be from before that:
+    // it would say "not measured" of a card that now is.
+    if (measurements.current !== before) return;
     const unmeasured = now?.saved && now.checks.some((entry) => entry.code === "window_not_measured");
     if (allowed.current && unmeasured) await check();
   }
