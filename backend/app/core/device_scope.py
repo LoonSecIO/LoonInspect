@@ -82,9 +82,14 @@ def rule_predicate(rule, now):
     }[rule.field]
     if rule.operator == "unknown":
         return or_(column.is_(None), column == "")
-    if rule.operator == "contains":
-        return column.icontains(rule.value, autoescape=True)
-    return column == rule.value if rule.operator == "is" else and_(column.is_not(None), column != "", column != rule.value)
+    match = column.icontains(rule.value, autoescape=True) if rule.operator == "contains" else column == rule.value
+    if rule.unit_connection_id is not None:
+        # Negate the pair together. A known unit with the same ID on a different
+        # server still satisfies "is not". Missing values satisfy neither comparison.
+        match = and_(Device.mdm_connection_id == rule.unit_connection_id, match)
+    if rule.operator == "is_not":
+        return and_(column.is_not(None), column != "", ~match)
+    return match
 
 
 # The conditions that compile to a subquery of their own: an extension attribute, a group membership,
@@ -147,6 +152,8 @@ def scope_description(scope: DeviceScope, attributes=None) -> list[str]:
             lines.append(f"{indent})")
             return
         key = f" [{rule.key}]" if rule.key else ""
+        if rule.field in {"department", "building"} and rule.operator != "unknown":
+            key = f" ID [Jamf connection {rule.unit_connection_id}]" if rule.unit_connection_id else " ID (any connection)"
         if rule.field == "attribute" and attributes:
             key = f" [{attributes[rule.key].label}]"
         suffix = (

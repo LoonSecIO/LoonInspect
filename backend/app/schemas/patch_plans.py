@@ -2,10 +2,11 @@
 
 import re
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
+from pydantic.json_schema import SkipJsonSchema
 
 from app.ai.providers import Provider
 from app.schemas.applications import ApplicationScope
@@ -46,6 +47,11 @@ class ScopeRule(ReportModel):
     ] = "is"
     value: str = Field(default="", max_length=255)
     key: str = Field(default="", max_length=255)
+    # Absent on legacy rules. Older readers refuse an unfamiliar property, so never
+    # emit it on rules they can still read. Explicit null cannot erase a qualification.
+    unit_connection_id: Annotated[int, Field(strict=True, ge=1, le=2147483647)] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid_rule(self):
@@ -57,6 +63,13 @@ class ScopeRule(ReportModel):
             "group": {"is", "is_not"},
             "ea": {"is", "is_not", "like", "not_like", "matches_regex", "does_not_match_regex", "unknown"},
         }.get(self.field, {"is", "is_not", "contains", "unknown"})
+        unit = self.field in {"department", "building"}
+        if unit and self.key:
+            raise ValueError("Use unitConnectionId for a department or building, leaving key empty.")
+        if "unit_connection_id" in self.model_fields_set and (
+            not unit or self.operator == "unknown" or self.unit_connection_id is None
+        ):
+            raise ValueError("Only a department or building ID comparison accepts a Jamf connection ID.")
         if self.operator not in allowed:
             raise ValueError("This comparison is not supported for the selected device field.")
         if self.operator != "unknown" and not (self.value if self.field == "attribute" else self.value.strip()):
@@ -83,7 +96,7 @@ class ScopeRule(ReportModel):
 
 
 class ScopeGroup(ReportModel):
-    """A nonempty bracket inside a device scope; the connection remains at the root."""
+    """A nonempty bracket inside a device scope. Only the root can restrict the entire population."""
 
     model_config = ConfigDict(extra="forbid")
     match: Literal["all", "any"] = "all"
