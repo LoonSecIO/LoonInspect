@@ -827,8 +827,14 @@ describe("the Apple card in Settings", () => {
     await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
   }
 
-  it("says nothing of a check's pass for a card that was saved at another address elsewhere while it ran", async () => {
-    const metLine = "All three requirements are met for the saved card.";
+  it.each([
+    // Saved there after the check had measured the card as it was: the pass is the old card's,
+    // and the card as it stands has no measurement.
+    ["after the measurement, so that it has none there", reading([macos, chip, unmeasured]), appleRequirementsEnglish.checkUnmet],
+    // Saved there before the check, on a page that had not seen it yet: the check measured the
+    // card as it stands, and the server holds that measurement.
+    ["before the check, which measured it there", met, appleRequirementsEnglish.checkMet]
+  ] as const)("says what the card as it stands is found to be when it was saved elsewhere at another address %s", async (_case, stands, verdict) => {
     const state = page(reading([macos, chip, unmeasured]));
     const checks = heldChecks();
     await screen.findByText(/has not been measured/);
@@ -838,29 +844,33 @@ describe("the Apple card in Settings", () => {
     new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
     fireEvent.click(button("Check requirements"));
 
-    // The card this page now holds is at another address, and has no measurement there. The page
-    // reads its requirements at once, as for any card that changes, while the check is still out.
+    // While the check is out this page comes to hold the card at its other address. It reads
+    // that card's requirements at once, as for any card that changes.
     const before = calls(REQUIREMENTS).length;
     await savedElsewhere({ baseUrl: "http://localhost:1976/v1" });
     expect(calls(REQUIREMENTS).length).toBeGreaterThan(before);
     expect(status.textContent).toBe("Measuring the context window…");
 
-    // The check's answer arrives late, and is of the card as it was: a pass. Nothing of it is
-    // shown or said. The card as it stands is read, and that is what the page shows, with the
-    // reason this press measured nothing.
-    state.requirements = reading([macos, chip, unmeasured]);
+    // The check answers with a pass. The page cannot tell which of the two cards it is of, so it
+    // shows nothing of it: the card as it stands is read, and what that read finds is the press's
+    // answer. Nothing is made up about why, and no failure is said that the server did not report.
+    state.requirements = stands;
     const reads = calls(REQUIREMENTS).length;
     await checks.answer(0, met);
     await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThan(reads));
-    await waitFor(() => expect(status.textContent).toBe(""));
-    expect(said).not.toContain(metLine);
-    expect(screen.getByText(/has not been measured/)).toBeTruthy();
-    expect(screen.queryByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeNull();
-    expect(within(card).getByRole("alert").textContent).toBe(appleRequirementsEnglish.measurementError(appleRequirementsEnglish.savedElsewhere));
-    expect(appleRequirementsEnglish.savedElsewhere).toBe("The card was saved with other settings while the measurement ran, so its result was not kept.");
-    expect(screen.getByText(appleRequirementsEnglish.nearNotMeasured)).toBeTruthy();
-    expect(screen.queryByText(appleRequirementsEnglish.nearMet)).toBeNull();
-    expect(button("Send").disabled).toBe(true);
+    await waitFor(() => expect(status.textContent).toBe(verdict));
+    expect(said.filter((line) => line !== "Measuring the context window…" && line !== "")).toEqual([verdict]);
+    expect(within(card).queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(appleRequirementsEnglish.nearNotMeasured)).toBeNull();
+    if (stands.met) {
+      expect(screen.getByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
+      expect(screen.getByText(appleRequirementsEnglish.nearMet)).toBeTruthy();
+    } else {
+      expect(screen.getByText(/has not been measured/)).toBeTruthy();
+      expect(screen.queryByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeNull();
+      expect(screen.queryByText(appleRequirementsEnglish.nearMet)).toBeNull();
+    }
+    expect(calls(CHECK)).toHaveLength(1);
   });
 
   it("keeps a check's failure for a card that was saved again elsewhere at the same address while it ran", async () => {

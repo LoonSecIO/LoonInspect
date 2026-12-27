@@ -83,7 +83,7 @@ const SETTLE_MS = 5000;
  * check is out, and this page can come to hold their card before the answer arrives: the answer
  * is shown only if the card's endpoint is what it was when the check began (`endpointNow`: the
  * address, the model and the reach, which is what the server keeps a measurement by). Otherwise
- * nothing of it is shown, the card as it stands is read, and the press is told why.
+ * nothing of it is shown, and the card as it stands is read: that read is then the press's answer.
  * `settle` is what Save calls before it lets go of the page: it reads, and starts a measurement
  * only when the window has no measurement for the card as it now stands and `mayMeasure` holds,
  * so a Save that changed nothing about the endpoint sends fm serve nothing. A failure replaces
@@ -130,7 +130,8 @@ function useAppleRequirements(
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
-    // What a read shows is no press's answer. So the mark of the last press goes when one lands:
+    // What a read shows is no press's answer, but for the one read a check makes in place of an
+    // answer it cannot show (`measure`). So the mark of the last press goes when a read lands:
     // its verdict, and a failure's retry, are said of a check's own answer and nothing else. And
     // the block stops being busy, which it still is after a check whose answer was not shown.
     const newest = () => {
@@ -168,16 +169,15 @@ function useAppleRequirements(
       setAnsweredFor(stampNow());
       return;
     }
-    // The card was saved elsewhere at another endpoint while the check ran, and this page holds
-    // that card now. The answer is of the card as it was: nothing of it is shown or said. The
-    // card as it stands is read, and the block stays busy until a read of it is shown. The press
-    // is then answered with the reason, in the words the server has for the same thing.
+    // The card was saved elsewhere at another endpoint, and this page came to hold that card
+    // while the check ran. Whether the answer is of that card or of the one before it, the page
+    // cannot tell: the save may have come before the check or after its measurement. So nothing
+    // of the answer is shown. The card as it stands is read, the block stays busy until a read
+    // of it is shown, and what that read finds is the press's answer. The page adds no reason of
+    // its own: a result the server did not keep is said by the server, in an answer that is shown.
     const ask = asks.current + 1;
-    const now = await read();
-    if (now && ask === asks.current) {
-      setReading({ requirements: { ...now, measurementError: copy.savedElsewhere } });
-      setAnsweredFor(stampNow());
-    }
+    await read();
+    if (ask === asks.current) setAnsweredFor(stampNow());
   }
 
   function check(): Promise<void> {
