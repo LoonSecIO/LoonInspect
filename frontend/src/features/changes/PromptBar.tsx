@@ -31,8 +31,8 @@ const pageAt = (): PageAt => ({ pathname: window.location.pathname, search: wind
 interface PromptBarProps {
   /** The page's filters now. An answer about filters the page no longer shows is hidden. */
   filters: ChangeFilters;
-  /** Replaces the page's filters: every key present, the cleared ones as undefined. */
-  onApply: (next: Partial<ChangeFilters>) => void;
+  /** Replaces the filters unless a department conflicts with the current selection. */
+  onApply: (next: Partial<ChangeFilters>) => boolean;
   /** Told whether the bar holds anything the page's Clear would empty — text in the box,
    *  a question in flight, or an answer — each time that changes. A new session is empty. */
   onUse?: (inUse: boolean) => void;
@@ -116,7 +116,7 @@ interface PromptSessionProps {
   provider: Provider;
   onProvider: (provider: Provider) => void;
   filters: ChangeFilters;
-  onApply: (next: Partial<ChangeFilters>) => void;
+  onApply: PromptBarProps["onApply"];
   onUse?: (inUse: boolean) => void;
 }
 
@@ -127,8 +127,11 @@ interface PromptSessionProps {
  * over the page the operator just cleared.
  */
 function PromptSession({ providers, provider, onProvider, filters, onApply, onUse }: PromptSessionProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const tp = t.changes.prompt;
+  const conflict = locale === "de"
+    ? "Die Abteilung passt nicht zum aktuellen Filter. Prüfen Sie die Verbindungs-ID und den Gerätefilter und stellen Sie die Frage erneut."
+    : "The department conflicts with the current selection. Check Connection ID and the device filter, then ask again.";
   const questionId = useId();
   const modelId = useId();
 
@@ -212,21 +215,24 @@ function PromptSession({ providers, provider, onProvider, filters, onApply, onUs
       setStale(true);
       return;
     }
-    // Auto-apply (ruled 2026-09-14): the controls move, and the normal fetch runs.
-    if (next !== null) {
-      setApplied(next);
-      latestApply.current(next);
-    }
+    // A proposal waits for its button. Only then check it against the
+    // current selection, which may have changed while the answer was in flight.
+    if (next !== null && !apply(next)) return;
     setResult(response);
   }
 
-  // A proposal's Apply button: the operator's own press, on the filters the proposal
-  // shows, so it replaces whatever the page shows now, as a hand-set filter would.
+  function apply(next: Partial<ChangeFilters>): boolean {
+    if (!latestApply.current(next)) {
+      setRefusal(conflict);
+      return false;
+    }
+    setApplied(next);
+    return true;
+  }
+
   function applyProposal() {
     const next = result === null ? null : proposedFilters(result);
-    if (next === null) return;
-    setApplied(next);
-    latestApply.current(next);
+    if (next !== null) apply(next);
   }
 
   const label = providerLabel(provider, t.ai.providerLabels);

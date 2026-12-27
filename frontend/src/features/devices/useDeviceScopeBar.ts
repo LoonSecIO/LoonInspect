@@ -1,5 +1,32 @@
+import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
+import { apiRequest } from "@/config/api";
 import { defaultScope, readScope, scopeJson, type DeviceScope, type ScopeRule } from "@/features/catalog/deviceScope";
+import type { ScopeOptions } from "@/features/catalog/patchPlanTypes";
+
+/** The full builder already gets these options. On compact pages read them only
+ *  when an operator opens the relevant filters. An old response has no orgUnits. */
+export function useUnitOptions(enabled: boolean) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ attempt: number; options: ScopeOptions | null }>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    function finish(options: ScopeOptions | null) {
+      if (!controller.signal.aborted) setResult({ attempt, options });
+    }
+    apiRequest<ScopeOptions>("/application-patch-plans/scope-options", { signal: controller.signal })
+      .then(data => finish(Array.isArray(data?.connections) ? data : null))
+      .catch(() => finish(null));
+    return () => controller.abort();
+  }, [enabled, attempt]);
+  // Keep the retry button mounted and focusable until the new read succeeds.
+  const retrying = result?.options === null && result.attempt !== attempt;
+  function retry() {
+    if (enabled && !retrying) setAttempt(attempt + 1);
+  }
+  return { options: result?.options, retrying, retry };
+}
 
 export function scopeFromSearchParams(params: URLSearchParams) {
   const raw = params.get("deviceScope");

@@ -93,6 +93,16 @@ async def load_names(db: AsyncSession) -> OrgUnitNames:
     return {(connection_id, kind, external_id): name for connection_id, kind, external_id, name in rows}
 
 
+async def unit_options(db: AsyncSession, jamf_ids: set[int]) -> list[dict]:
+    """Return both complete catalogs. IDs remain usable if either name lookup is unavailable."""
+    names = await load_names(db)
+    return [
+        {"kind": kind, "connectionId": source, "id": unit_id, "name": name}
+        for (source, kind, unit_id), name in sorted(names.items(), key=lambda pair: (pair[1].casefold(), pair[0]))
+        if source in jamf_ids and kind in KINDS
+    ]
+
+
 def name_for(names: OrgUnitNames, *, connection_id: int | None, kind: str, external_id: str | None) -> str | None:
     """The name for one id, or None while the catalog has not been read since the id
     first appeared — a device webhooked in between sweeps, or an API client without the

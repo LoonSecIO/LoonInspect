@@ -2276,11 +2276,22 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    section the model guessed — unless the question named that section itself ("which apps
    changed in Finance" keeps *Applications*). *Corrections to the model's answer* lists both
    moves, the chip reads *Department “Engineering : Product”*, and the answer runs on Enter.
-   Nothing moves when two Jamf connections give the same name to different departments: one
-   filter cannot hold both.
+   If the name matches more than one department, the prompt refuses the question.
+   The current filters stay in place. Check the connection and the department ID in
+   Jamf. Open **Filter by field, time or device** and set **Connection ID** and
+   **Department ID** together. Check the chips and the count before using the results.
 
-   **Department chips that show a number.** *Jamf department 5* instead of the name means
-   LoonInspect holds no name for that id. Names come from Jamf's department and building
+   **The department conflicts with the current selection.** Check both the historical
+   connection and the connection at the top of the device filter. If the other
+   connection was intentional, keep the selection and ask about a department on that
+   server. Otherwise clear the conflicting selection and ask again. A new prompt
+   replaces the previous filters. To keep the other conditions, edit the historical
+   filters directly.
+
+   **Department chips that show a number.** Without a connection, department 5
+   means that ID on any server. The chip shows the number even if one of the servers
+   has a name for it. To see the name, supply the connection too. If the name is
+   still missing, check the last sweep. Names come from Jamf's department and building
    catalogs, read every hour with the group refresh and on every sweep. If the API client's role
    lacks **Read Departments** (or **Read Buildings**), those reads are refused, the names cached
    before are cleared rather than left to go stale, and the run log says *department names
@@ -2295,7 +2306,7 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    can carry a model and no department. `model` and `user` match anywhere in the value,
    `osVersion` and `version` are prefixes, and the rest are exact — a site and a department are
    Jamf's own ids, which is what a Mac carries (a rename is not a change to any Mac), so the
-   chip shows the id and the Prompt bar's correction names the department it resolved.
+   chip uses the name only when both the connection and the department ID are known.
 5. **The filters moved somewhere you did not mean, or nothing matches.** The filters are where the
    model put them; change any of them and the page runs again, or **Clear** to start over.
    *The answer came back after the filters changed, so it was not applied* means a filter moved
@@ -6145,6 +6156,17 @@ attribute”, copy the current key from `GET /api/attributes` in the same tenant
 A quarantined definition is hidden there too.
 
 ## 34. "A CSV export is refused, empty, or shorter than the list"
+
+**Check the connection first.** Department and building IDs are local to a Jamf server.
+Use **MDM connection** in Devices to narrow the list and its CSV together. If the
+connection in a link is invalid, copy the intended filters, clear the connection and
+select the right server before exporting. If the connection list fails, check your
+access to Installed Apps and retry. A department or building condition requires a
+Jamf server. If it names a deleted connection or one from another provider, copy the
+conditions, clear the applied filter, reload and rebuild it with a current Jamf connection.
+For an older server, limit the entire filter to one connection and leave the
+condition unqualified. Check the count again. See the
+[unit filter examples](application-patch-plans.md#department-and-building-ids-on-more-than-one-server).
 
 1. If the export exceeds the row limit, narrow the Devices filter by connection, site, or department and retry. The server's `DEVICE_EXPORT_ROW_CAP` defaults to 100,000 devices.
 2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.

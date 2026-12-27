@@ -21,7 +21,7 @@ function Location() {
 function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}, history?: (url: URL) => Response | Promise<Response>) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
-    if (url.pathname === "/api/attributes") return Response.json([key, builtin, "group:7:19"].map(id => ({ key: id, label: id, departed: id !== builtin,
+    if (url.pathname === "/api/attributes") return Response.json(Array.from(new Set([key, builtin, "group:7:19", attribute])).map(id => ({ key: id, label: id, departed: id !== builtin,
       chartable, origin: id.startsWith("group:") ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (url.pathname.endsWith("/history")) return history?.(url) ?? Response.json({ since: null, reason: "no_changes_recorded", values: [], days: [] });
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
@@ -79,11 +79,13 @@ it("names overlapping, folded, missing and non-exact buckets without offering a 
   }
   expect(screen.queryByRole("button", { name: w.pie })).toBeNull();
 });
-it("drills into unreported built-in values with the unknown predicate", async () => {
-  open(() => Response.json({ ...usual, rows: [], notReported: 1 }), builtin);
+it.each([builtin, "field:user_and_location.departmentId", "field:user_and_location.buildingId"])(
+  "drills into unreported %s across all servers", async attribute => {
+  open(() => Response.json({ ...usual, rows: [], notReported: 1 }), attribute);
   fireEvent.click(await screen.findByRole("button", { name: w.notReported + " (1)" }));
   const raw = new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!;
-  expect(JSON.parse(raw).rules[0]).toMatchObject({ field: "attribute", key: builtin, operator: "unknown" });
+  expect(JSON.parse(raw).connectionId).toBeUndefined();
+  expect(JSON.parse(raw).rules[0]).toMatchObject({ field: "attribute", key: attribute, operator: "unknown" });
 });
 it.each([
   [() => Response.json({ ...usual, unique: true }), w.unique, true],
@@ -325,4 +327,93 @@ it("keeps the keyboard's place when a bucket is pressed as its chart lands, befo
   expect(seen).toEqual([false, "-1", true]);
   const again = await screen.findByRole("button", { name: "Pilot (1)" });
   await waitFor(() => expect(document.activeElement).toBe(again));
+});
+
+const berlin = { id: 23, name: "Berlin", provider: "jamf" };
+const london = { id: 8, name: "London", provider: "jamf" };
+const preview = { id: 10, name: "Preview", provider: "addigy" };
+const units = { ...usual, rows: [{ value: "7", count: 1 }], notReported: 1, total: 2 };
+const currentScope = () => JSON.parse(new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!);
+
+it.each(["departmentId", "buildingId"])("uses the only Jamf server for a %s bucket without asking", async field => {
+  const unit = "field:user_and_location." + field;
+  const rules = ["North", "South"].map(value => ({ field: "site", key: "", operator: "is", value }));
+  const original = { match: "any", rules };
+  open(url => Response.json(url.pathname.endsWith("/scope-options") ? { connections: [preview, berlin] } : units),
+    unit, "?" + new URLSearchParams({ deviceScope: JSON.stringify(original) }));
+  const bucket = await screen.findByRole("button", { name: "7 (1)" });
+  expect(screen.queryByText(/combine IDs/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use connection" })).toBeNull();
+  expect(currentScope()).toEqual(original);
+  fireEvent.click(bucket);
+  expect(currentScope()).toEqual({ connectionId: 23, match: "all", rules: [
+    original, { field: "attribute", key: unit, operator: "is", value: "7" }
+  ] });
+});
+
+it.each(["departmentId", "buildingId"])("requires a named Jamf connection to narrow the %s chart to an ID", async field => {
+  const unit = "field:user_and_location." + field;
+  const requests = open(url => Response.json(url.pathname.endsWith("/scope-options") ? { connections: [berlin, london, preview] } : units), unit);
+  const input = await screen.findByRole("combobox", { name: "Jamf connection" });
+  expect(within(input).getByText("Berlin · #23")).toBeTruthy();
+  expect(within(input).getByText("London · #8")).toBeTruthy();
+  expect(within(input).queryByText(/Preview/)).toBeNull();
+  expect(screen.getByText(/counts combine IDs across/)).toBeTruthy();
+  await screen.findByText(/7 \(1\)/);
+  expect(screen.queryByRole("button", { name: /7 \(1\)/ })).toBeNull();
+  fireEvent.change(input, { target: { value: "999" } });
+  expect((screen.getByRole("button", { name: "Use connection" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(currentScope().connectionId).toBeUndefined();
+  fireEvent.change(input, { target: { value: "23" } });
+  fireEvent.click(screen.getByRole("button", { name: "Use connection" }));
+  fireEvent.click(await screen.findByRole("button", { name: /7 \(1\)/ }));
+  await waitFor(() => {
+    const url = requests().filter(url => url.pathname === "/api/devices").at(-1);
+    const current = JSON.parse(url!.searchParams.get("deviceScope")!);
+    expect(current.connectionId).toBe(23);
+    expect(current.rules).toEqual([expect.objectContaining({ field: "attribute", key: unit, value: "7" })]);
+  });
+});
+
+it("explains the combined counts in German when multiple Jamf servers share IDs", async () => {
+  localStorage.setItem("locale", "de");
+  open(url => Response.json(url.pathname.endsWith("/scope-options") ? { connections: [berlin, london] } : units),
+    "field:user_and_location.departmentId");
+  await screen.findByRole("combobox", { name: "Jamf-Verbindung" });
+  expect(screen.getByText(/fasst gleiche IDs mehrerer Jamf-Server zusammen/)).toBeTruthy();
+});
+
+it.each([
+  ["an older server", [{ id: 23, name: "Berlin" }]],
+  ["only Addigy", [preview]],
+  ["a single Jamf server", [berlin]],
+  ["two Jamf servers", [berlin, london]]
+] as const)("leaves Not reported unqualified on %s", async (_, connections) => {
+  const unit = "field:user_and_location.buildingId";
+  open(url => Response.json(url.pathname.endsWith("/scope-options") ? { connections } : units), unit);
+  if (!connections.some(c => "provider" in c && c.provider === "jamf")) {
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "7 (1)" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Jamf connection" })).toBeNull();
+  } else if (connections.length === 1) await screen.findByRole("button", { name: "7 (1)" });
+  else await screen.findByRole("combobox", { name: "Jamf connection" });
+  fireEvent.click(await screen.findByRole("button", { name: w.notReported + " (1)" }));
+  expect(currentScope().connectionId).toBeUndefined();
+  expect(currentScope().rules).toEqual([{ field: "attribute", key: unit, operator: "unknown", value: "" }]);
+});
+
+it("retries a failed connection read without changing the chart's filter", async () => {
+  let attempts = 0;
+  open(url => {
+    if (!url.pathname.endsWith("/scope-options")) return Response.json(units);
+    return ++attempts === 1 ? Response.json({}, { status: 500 }) : Response.json({ connections: [london] });
+  }, "field:user_and_location.departmentId");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(en.scopeBar.unitUnavailable);
+  expect(screen.queryByRole("button", { name: "7 (1)" })).toBeNull();
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  const bucket = await screen.findByRole("button", { name: "7 (1)" });
+  expect(currentScope().connectionId).toBeUndefined();
+  fireEvent.click(bucket);
+  expect(currentScope().connectionId).toBe(8);
 });
