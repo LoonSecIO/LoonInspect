@@ -18,6 +18,8 @@ export interface AppleRequirementsCopy {
   checkUnavailable: string;
   loadFailed: string;
   checkFailed: string;
+  /** The reason given when the page itself sees that the card was saved elsewhere during a check: the server's sentence for the same thing. */
+  savedElsewhere: string;
   sendBlocked: string;
   /** Beside Save and Send, what the Requirements block further up is doing or has just found. */
   nearMeasuring: string;
@@ -59,6 +61,7 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
   nearMeasuring: "Measuring the context window for the saved card. This can take a minute. Save and Remove wait until it has ended, and Send until all three requirements above are met.",
   nearMet: "The saved card meets all three requirements above.",
   nearNotMeasured: "The context window could not be measured. The reason is under Requirements above.",
+  savedElsewhere: "The card was saved with other settings while the measurement ran, so its result was not kept.",
   state: { pass: "Met", fail: "Not met", unverified: "Not verified" },
   lines: {
     macos_ok: (check) =>
@@ -117,6 +120,7 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
   nearMeasuring: "Das Kontextfenster wird für die gespeicherte Karte gemessen. Das kann eine Minute dauern. Speichern und Entfernen warten, bis die Messung beendet ist, und Senden, bis alle drei Voraussetzungen oben erfüllt sind.",
   nearMet: "Die gespeicherte Karte erfüllt alle drei Voraussetzungen oben.",
   nearNotMeasured: "Das Kontextfenster konnte nicht gemessen werden. Den Grund finden Sie oben unter Voraussetzungen.",
+  savedElsewhere: "Die Karte wurde während der Messung mit anderen Einstellungen gespeichert, daher wurde das Ergebnis nicht übernommen.",
   state: { pass: "Erfüllt", fail: "Nicht erfüllt", unverified: "Nicht geprüft" },
   lines: {
     macos_ok: (check) =>

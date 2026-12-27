@@ -811,6 +811,77 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(1);
   });
 
+  /** Another administrator saves the Apple card while this page has a check out, and this page's
+   *  cards are then read again (a change of consent does that): the card it holds is theirs. */
+  async function savedElsewhere(change: { baseUrl?: string }) {
+    const rest = vi.mocked(apiRequest).getMockImplementation();
+    if (!rest) throw new Error("savedElsewhere comes after page()");
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      const held = await rest(path, opts);
+      if (path !== "/system/ai/configs" || opts?.method) return held;
+      const { configs } = held as { configs: Array<{ provider: string }> };
+      return { configs: configs.map((card) => (card.provider === "apple_fm" ? { ...card, ...change, updatedAt: "2026-12-19T08:00:00Z", updatedBy: "another" } : card)) };
+    });
+    fireEvent.click(button("Withdraw consent"));
+    await screen.findByText("Consent withdrawn.");
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  }
+
+  it("says nothing of a check's pass for a card that was saved at another address elsewhere while it ran", async () => {
+    const metLine = "All three requirements are met for the saved card.";
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    const said: string[] = [];
+    new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
+    fireEvent.click(button("Check requirements"));
+
+    // The card this page now holds is at another address, and has no measurement there. The page
+    // reads its requirements at once, as for any card that changes, while the check is still out.
+    const before = calls(REQUIREMENTS).length;
+    await savedElsewhere({ baseUrl: "http://localhost:1976/v1" });
+    expect(calls(REQUIREMENTS).length).toBeGreaterThan(before);
+    expect(status.textContent).toBe("Measuring the context window…");
+
+    // The check's answer arrives late, and is of the card as it was: a pass. Nothing of it is
+    // shown or said. The card as it stands is read, and that is what the page shows, with the
+    // reason this press measured nothing.
+    state.requirements = reading([macos, chip, unmeasured]);
+    const reads = calls(REQUIREMENTS).length;
+    await checks.answer(0, met);
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(status.textContent).toBe(""));
+    expect(said).not.toContain(metLine);
+    expect(screen.getByText(/has not been measured/)).toBeTruthy();
+    expect(screen.queryByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeNull();
+    expect(within(card).getByRole("alert").textContent).toBe(appleRequirementsEnglish.measurementError(appleRequirementsEnglish.savedElsewhere));
+    expect(appleRequirementsEnglish.savedElsewhere).toBe("The card was saved with other settings while the measurement ran, so its result was not kept.");
+    expect(screen.getByText(appleRequirementsEnglish.nearNotMeasured)).toBeTruthy();
+    expect(screen.queryByText(appleRequirementsEnglish.nearMet)).toBeNull();
+    expect(button("Send").disabled).toBe(true);
+  });
+
+  it("keeps a check's failure for a card that was saved again elsewhere at the same address while it ran", async () => {
+    const reason = "Connection refused. Check that the endpoint is running and its port is reachable.";
+    page(met);
+    const checks = heldChecks();
+    await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /);
+    const card = requirementsCard("Requirements");
+    fireEvent.click(button("Check requirements"));
+
+    // Saved elsewhere with the address, the model and the reach as they were: the server keeps
+    // the card's measurement, so the check is still of this card and its answer is this press's.
+    await savedElsewhere({});
+    await checks.answer(0, { ...met, measurementError: reason });
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(within(card).getByRole("alert").textContent).toBe(appleRequirementsEnglish.measurementError(reason));
+    expect(within(card).getByRole("status").textContent).toBe("");
+    expect(screen.getByText(appleRequirementsEnglish.nearNotMeasured)).toBeTruthy();
+    expect(calls(CHECK)).toHaveLength(1);
+  });
+
   it("shows the server's sentence when the check is refused, and nothing reads as met", async () => {
     const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
     page(reading([macos, chip, unmeasured]), () => { throw new ApiError(409, refusal); });
