@@ -56,8 +56,8 @@ extension Supervisor {
             port: port, secrets: Secrets(encryptionKey: "synthetic", appPassword: "synthetic", superuserPassword: "")))
     }
     var backendPID: Int32 { lock.lock(); defer { lock.unlock() }; return backend?.processIdentifier ?? 0 }
-    /// Starts `process` and holds it as the backend, as startBackend does.
-    func take(backend process: Process) throws { try launch(process, name: "backend") { $0.backend = $1 } }
+    /// Starts `process` and holds it as a backend that has answered.
+    func take(backend process: Process) throws { try launch(process, name: "backend") { $0.backend = $1; $0.answered = $1 } }
 }
 """
 
@@ -111,26 +111,22 @@ let crashed = DispatchSemaphore(value: 0)
 /// The running backend ends by a signal it cannot answer. Not one of a crash's own, such as SIGSEGV: macOS files a crash
 /// report for each of those.
 func crashBackend() {
-    kill(supervisor.backendPID, SIGKILL)
+    let pid = supervisor.backendPID
+    guard pid > 1 else { return said("there is no backend to end") }
+    kill(pid, SIGKILL)
     if crashed.wait(timeout: .now() + 30) == .timedOut { said("no crash was reported") }
 }
-/// A socket of another program's, and what `call` (bind or connect) answers for it on the shell's port.
-func other(_ call: (Int32, UnsafePointer<sockaddr>?, socklen_t) -> Int32) -> (fd: Int32, done: Bool) {
+/// Whether another program could listen on the port now.
+func portIsFree() -> Bool {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(fd) }
     var yes: Int32 = 1
     for option in [SO_REUSEADDR, SO_REUSEPORT] { setsockopt(fd, SOL_SOCKET, option, &yes, 4) }
     var address = sockaddr_in()
     address.sin_family = sa_family_t(AF_INET)
     address.sin_port = in_port_t(UInt16(supervisor.port!).bigEndian)
     address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    return (fd, withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { call(fd, $0, 16) } } == 0)
-}
-/// Whether another program could listen on the port now.
-func portIsFree() -> Bool { let (fd, bound) = other(bind); close(fd); return bound }
-/// Sends a request and does not wait for its answer.
-func ask(_ name: String) {
-    let (fd, connected) = other(connect), request = "GET /\(name) HTTP/1.0\r\n\r\n"
-    if !connected || write(fd, request, request.utf8.count) != request.utf8.count { said("\(name) was not sent") }
+    return withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, 16) } } == 0
 }
 let old = backend("old"), restarted = DispatchSemaphore(value: 0), stopped = DispatchSemaphore(value: 0)
 /// A running instance in the middle of a restart: `old` was asked to stop, so restartBackend has let go of it, and
@@ -199,7 +195,6 @@ case "crash":
         crashBackend()
         said("down: \(supervisor.backendExit ?? "no exit")")
         said("the port is \(portIsFree() ? "free" : "held")")
-        ask("sent-while-down")
         try supervisor.restartBackend()
         said("another process: \(supervisor.backendPID != before)")
     }
@@ -248,6 +243,8 @@ rm -f "$3/postmaster.pid"
     "python/bin/python3": f"""
 if [ -e "$root/server.py" ]; then echo $$ > "$root/$$.pid"; exec '{sys.executable}' "$root/server.py"; fi
 : > "$root/new-backend-started"
+echo "First-run claim token: synthetic"
+echo "said by the start that failed"
 exit 7
 """,
 }
@@ -259,10 +256,10 @@ def end_with(shell):  # a test program that is killed leaves no server behind
 threading.Thread(target=end_with, args=(os.getppid(),), daemon=True).start()
 class Health(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        with open(os.path.join(os.path.dirname(__file__), "asked"), "a") as asked: print(self.path, file=asked)
         body = json.dumps({"status": "ok", "instanceId": os.environ["LOONINSPECT_INSTANCE_ID"]}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 assert os.environ["LOON_SHELL_LISTENER"] == "stdin"
+print("said by the server that answered", flush=True)
 server = http.server.HTTPServer(("127.0.0.1", 0), Health, bind_and_activate=False)
 server.socket = socket.socket(fileno=os.dup(0))
 server.serve_forever()
@@ -345,17 +342,15 @@ class SupervisorStop(unittest.TestCase):
     def test_a_backend_that_crashes_is_restarted_as_often_as_it_is_asked(self):
         folder, result = self.run_order("crash", server=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r"^(up: no exit\nrestart owed\ndown: backend exited unexpectedly \(status 9\)\. Its log is "
+        self.assertRegex(result.stdout, r"^(up: no exit\nrestart owed\ndown: backend exited unexpectedly \(signal 9\)\. Its log is "
                          r"\S.*/logs/backend\.log\.\nthe port is held\nanother process: true\n){2}"
                          r"after the quit the lock is free, the port free\n$", result.stderr)
-        # What was asked while no backend was there is not the next one's to answer.
-        self.assertEqual(set((folder / "asked").read_text().split()), {"/api/health"})
         self.assertEqual((folder / "pg_ctl-said").read_text(), "pg_ctl stop, backends running: none\n", result.stderr)
 
     def test_without_a_window_a_crash_ends_the_app_as_before(self):
         _, result = self.run_order("crash-with-no-window", server=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r"^backend exited unexpectedly \(status 9\)\. .* Quit and reopen LoonInspect to start it again\.\n$")
+        self.assertRegex(result.stdout, r"^backend exited unexpectedly \(signal 9\)\. .* Quit and reopen LoonInspect to start it again\.\n$")
 
     def test_a_restart_whose_backend_never_answers_is_a_failed_start(self):
         _, result = self.run_order("crash-while-starting", server=True)
@@ -363,6 +358,9 @@ class SupervisorStop(unittest.TestCase):
         self.assertEqual(result.stdout.count("restart owed"), 1, result.stdout)
         self.assertIn("restart: The backend exited while starting (status 7).", result.stdout)
         self.assertNotIn("reported as a crash", result.stdout, "the start that waited says it, with the log's last lines")
+        # Its own lines, not the last server's, and never a claim token: the window shows them and shell.log keeps them.
+        self.assertIn("said by the start that failed", result.stdout)
+        self.assertNotRegex(result.stdout, "said by the server that answered|claim token")
 
 
 if __name__ == "__main__":

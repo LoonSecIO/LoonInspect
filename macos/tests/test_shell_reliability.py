@@ -1313,8 +1313,9 @@ class WatchdogTests(unittest.TestCase):
         serve.main.assert_called_once_with(None)
 
     def test_the_backend_serves_on_the_shells_socket_and_hands_it_to_no_program(self):
-        ask = ("import os, sys; sys.path.insert(0, sys.argv[1]); from loon_backend import _listener; held = _listener(); "
-               "print(held.getsockname()[1], os.path.samestat(os.fstat(0), os.stat('/dev/null')), os.get_inheritable(held.fileno()))")
+        ask = ("import os, sys, types; sys.path.insert(0, sys.argv[1]); import loon_backend; serve = types.ModuleType('app.serve'); "
+               "serve.main = lambda held: print(held.getsockname()[1], os.path.samestat(os.fstat(0), os.stat('/dev/null')), "
+               "os.get_inheritable(held.fileno())); sys.modules.update({'app': types.ModuleType('app'), 'app.serve': serve}); loon_backend.main()")
         with socket.create_server(("127.0.0.1", 0)) as held:
             said = subprocess.run([sys.executable, "-B", "-c", ask, str(MACOS / "launcher")], stdin=held, capture_output=True, text=True,
                                   env={**os.environ, "LOON_SHELL_LISTENER": "stdin"}, check=True, timeout=30).stdout.split()

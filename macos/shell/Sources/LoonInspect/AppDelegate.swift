@@ -29,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var servicesStopped = false
     private var restarting = false
     private var crashRestarts = CrashRestarts()
+    /// The page a restart owes a window nobody could see then (reload).
+    private var loadOnReturn = false
+    /// The workspace's page, while it loads, and how long it may take; the window harness shortens that.
+    private var opening: WKNavigation?
+    var openingLimit: TimeInterval = 30
     private var afterStop: [() -> Void] = []
     private var blanking: WKNavigation?
     private var afterBlank: [() -> Void] = []
@@ -674,6 +679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         privacy.reveal = { [weak self] in self?.presentWorkspace() }
         privacy.expired = { [weak self] in self?.reload() }
+        privacy.returned = { [weak self] in if self?.loadOnReturn == true { self?.reload() } }
         privacy.failed = { [weak self] in
             self?.show("Session check failed", "Your workspace stays hidden. Check the local service, then choose Reload Window.",
                        spinner: false, canReload: true)
@@ -806,9 +812,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func showGuide() { guide.show() }
     @objc private func reload() {
         guard let port, !quitting, !serviceFailed, !restarting else { return }
+        // A page that loads asks the server with its sign-in, which lengthens the session: not while nobody is there.
+        loadOnReturn = privacy.away
+        if loadOnReturn { return show("Workspace hidden", "Your workspace opens when you are back.", spinner: true) }
         let url = lastLocalURL ?? URL(string: "http://127.0.0.1:\(port)/")!
         show("Opening your workspace", "Connecting to LoonInspect on this Mac.", spinner: true)
-        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        let navigation = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        opening = navigation
+        DispatchQueue.main.asyncAfter(deadline: .now() + openingLimit) { [weak self] in
+            guard let self, navigation != nil, self.opening === navigation, !self.quitting, !self.serviceFailed, !self.restarting else { return }
+            self.supervisor.log.error("the window's page did not load within \(Int(self.openingLimit)) s")
+            self.show("The window could not load", "The local service is running, but its page did not open. Try Reload Window. If "
+                + "that does not help, quit and reopen LoonInspect.", spinner: false, canReload: true)
+        }
     }
     @objc private func goBack() { windowNavigation.back() }
     @objc private func goForward() { windowNavigation.forward() }
@@ -989,6 +1005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard !quitting, !serviceFailed, !restarting, port != nil,
               !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled),
               let url = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL, isOurs(url) else { return }
+        opening = nil
         supervisor.log.error("window could not load local page: \(error.localizedDescription)")
         show("The window could not load", "The local service is running, but its page could not be displayed. "
             + "Try Reload Window, or open LoonInspect in your browser.\n\n\(error.localizedDescription)", spinner: false, canReload: true)
@@ -997,6 +1014,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let blanking, navigation === blanking { return finishBlanking() }
         guard !quitting, !serviceFailed, !restarting, let url = webView.url, isOurs(url) else { return }
+        opening = nil
         privacy.pageLoaded()
         guard !reportedFirstPage else { return }
         reportedFirstPage = true

@@ -427,7 +427,7 @@ final class Supervisor: @unchecked Sendable {
         let bound = withUnsafeMutablePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, size) == 0 && getsockname(fd, $0, &size) == 0 }
         }
-        guard bound, listen(fd, SOMAXCONN) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+        guard bound, listen(fd, SOMAXCONN) == 0 else {
             throw ShellFailure("No free port on 127.0.0.1: \(String(cString: strerror(errno))).")
         }
         lock.lock()
@@ -436,14 +436,6 @@ final class Supervisor: @unchecked Sendable {
         listener = fd
         kept = true
         return Int(UInt16(bigEndian: addr.sin_port))
-    }
-
-    /// Hangs up on whoever asked while no backend was there: WebKit sends a request again by itself, and the one that
-    /// ended the last backend must not be the next one's first.
-    private func dropWaitingRequests() {
-        lock.lock(); defer { lock.unlock() }
-        guard listener >= 0 else { return }
-        while case let waiting = accept(listener, nil, nil), waiting >= 0 { close(waiting) }
     }
 
     /// The image's CMD with the container's environment, adapted for one user's Mac: loopback
@@ -484,6 +476,8 @@ final class Supervisor: @unchecked Sendable {
         let process: Process
         let instanceID: String
         let shellToken: String
+        /// Where this start's part of backend.log begins.
+        var logStart: UInt64 = 0
     }
 
     /// A fresh identity for one backend start, the first and every restart: 16 bytes from the
@@ -537,7 +531,7 @@ final class Supervisor: @unchecked Sendable {
         process.standardOutput = handle
         process.standardError = handle
         try launch(process, name: "backend") { $0.backend = $1 }
-        return BackendStart(process: process, instanceID: instanceID, shellToken: shellToken)
+        return BackendStart(process: process, instanceID: instanceID, shellToken: shellToken, logStart: backendLogStart)
     }
 
     private func waitUntilHealthy(port: Int, backend: BackendStart) throws {
@@ -554,7 +548,8 @@ final class Supervisor: @unchecked Sendable {
         // question about runs.
         lock.lock()
         defer { lock.unlock() }
-        guard backend.process.isRunning else { throw Self.exitedWhileStarting(backend.process, logURL: logURL) }
+        // One that ended just now is a crash, which the window asks about next (backendExit); without a window, a failure.
+        guard onBackendCrash != nil || backend.process.isRunning else { throw Self.exitedWhileStarting(backend, logURL: logURL) }
         shellToken = backend.shellToken
         answered = backend.process
     }
@@ -618,7 +613,7 @@ final class Supervisor: @unchecked Sendable {
             case .ours, .notYet:
                 break
             }
-            if !running { throw exitedWhileStarting(process, logURL: logURL) }
+            if !running { throw exitedWhileStarting(backend, logURL: logURL) }
             guard Date() < deadline else {
                 throw ShellFailure("The backend did not answer /api/health with 200 within \(Int(seconds)) s. Its log is \(logURL.path).")
             }
@@ -626,9 +621,14 @@ final class Supervisor: @unchecked Sendable {
         }
     }
 
-    private static func exitedWhileStarting(_ process: Process, logURL: URL) -> ShellFailure {
-        ShellFailure("The backend exited while starting (status \(process.terminationStatus)). Its log is "
-            + "\(logURL.path); the last lines:\n\(tail(logURL))")
+    private static func exitedWhileStarting(_ backend: BackendStart, logURL: URL) -> ShellFailure {
+        ShellFailure("The backend exited while starting (\(ending(backend.process))). Its log is "
+            + "\(logURL.path); the last lines:\n\(tail(logURL, from: backend.logStart))")
+    }
+
+    /// "status 1", an exit code, or "signal 9".
+    private static func ending(_ process: Process) -> String {
+        "\(process.terminationReason == .uncaughtSignal ? "signal" : "status") \(process.terminationStatus)"
     }
 
     /// Refuses every redirect. The backend sends the shell none, so whoever sends one is not followed anywhere, and a
@@ -710,7 +710,7 @@ final class Supervisor: @unchecked Sendable {
     private func hadAnswered(_ process: Process) -> Bool { lock.lock(); defer { lock.unlock() }; return process === answered }
 
     private func exitMessage(_ name: String, _ ended: Process) -> String {
-        "\(name) exited unexpectedly (status \(ended.terminationStatus)). Its log is \(logDir.path)/\(name).log."
+        "\(name) exited unexpectedly (\(Self.ending(ended))). Its log is \(logDir.path)/\(name).log."
     }
 
     /// How the backend ended, if the one this shell started last is gone; nil while it runs, and while a restart is
@@ -814,7 +814,6 @@ final class Supervisor: @unchecked Sendable {
         lock.lock()
         if outgoing?.isRunning == false { outgoing = nil }  // one SIGKILL has not ended yet stays for stop()
         lock.unlock()
-        dropWaitingRequests()
         let backend = try startBackend(port: port, secrets: secrets)
         try waitUntilHealthy(port: port, backend: backend)
         try publishMCPRuntime(port: port, instanceID: backend.instanceID)
@@ -916,9 +915,14 @@ final class Supervisor: @unchecked Sendable {
         return nil
     }
 
-    static func tail(_ url: URL, lines: Int = 12) -> String {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "(no log yet)" }
-        return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+    /// The log's last lines, after `from` where one is given, for the window and shell.log: a claim token's line is left out.
+    static func tail(_ url: URL, lines: Int = 12, from start: UInt64 = 0) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url), let end = try? handle.seekToEnd() else { return "(no log yet)" }
+        defer { try? handle.close() }
+        try? handle.seek(toOffset: max(min(start, end), end > 65_536 ? end - 65_536 : 0))
+        return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.contains("claim token") }
+            .suffix(lines).joined(separator: "\n")
     }
 }
 

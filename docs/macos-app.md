@@ -238,7 +238,8 @@ running one alone.
 the same for the backend, once it had answered. The window reads *Restarting LoonInspect* and
 empties its page, the backend starts again on the same port while PostgreSQL keeps running, and
 the page the window had loads again, signed in as before; what was typed in it and not saved is
-lost. The new backend has a new identity, checked as at launch, so a connected MCP client asks to
+lost. With the window closed or minimized, or the display asleep, the page waits until somebody is
+back, because loading it lengthens the session. The new backend has a new identity, checked as at launch, so a connected MCP client asks to
 be reconnected. A collection run in progress keeps what it had written, and its row reads
 `running` until the next run to start in the organization, five minutes later or more, closes it
 as failed ([`runs.md`](runs.md) §2). Three restarts are allowed in any ten minutes. After one more crash, or

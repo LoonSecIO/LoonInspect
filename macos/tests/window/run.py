@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -143,6 +144,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", f"loon_session=fixture; HttpOnly; Path=/; SameSite=Lax; Max-Age={int(self.path.split('=')[1])}")
             self.end_headers()
             return
+        if self.path == "/navigation/slow":
+            time.sleep(2)
         if self.path.startswith("/navigation/frame"):
             page = (
                 '<!doctype html><html data-loon-theme="light"><body>Child frame theme</body>'

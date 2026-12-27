@@ -81,7 +81,7 @@ final class Supervisor: @unchecked Sendable {
     struct Refusal: Error, CustomStringConvertible { let description: String }
     var backendExit: String? { locked { ended } }
     func crash(andAfterRestarts more: Int = 0) {
-        locked { ended = "backend exited unexpectedly (status 8). Its log is fixture/backend.log."; crashesOwed += more }
+        locked { ended = "backend exited unexpectedly (signal 8). Its log is fixture/backend.log."; crashesOwed += more }
         onBackendCrash?()
     }
 

@@ -354,7 +354,7 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try check(restarted(1), "An exit already answered restarted the server again")
         print("PASS: a crashed server is started again behind an empty page, and the window returns to where it was")
 
-        // While the Mac's display sleeps: the server comes back, and the page waits for the check at waking, as any page does.
+        // While the Mac's display sleeps the server comes back, and the page waits until somebody is there.
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         supervisor.crash()
@@ -362,7 +362,8 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
             supervisor.restartCount == 2 && !web.isLoading && self.heading(status) == "Workspace hidden"
         }
         try await Task.sleep(for: .milliseconds(200))
-        try check(web.isHidden, "A restart uncovered the page while the display slept")
+        // Loading it would lengthen the session of whoever has left.
+        try check(web.isHidden && web.url?.absoluteString == "about:blank", "A restart loaded the page while the display slept: \(web.url?.absoluteString ?? "none")")
         workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         try await eventually("the page is back after waking") { restarted(2) }
 
@@ -371,7 +372,7 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try await eventually("the server is left down") { supervisor.stopCount == 1 && self.heading(status) == "The local service stopped" }
         try check(supervisor.restartCount == 3 && web.isHidden, "Expected three restarts, then none: \(supervisor.restartCount)")
         let said = views(status).compactMap { ($0 as? NSTextView)?.string }.joined()
-        try check(said.contains("(status 8). Its log is") && said.contains("started it again 3 times in the last 10 minutes")
+        try check(said.contains("(signal 8). Its log is") && said.contains("started it again 3 times in the last 10 minutes")
                     && said.contains("quit and reopen"), "The failure does not say why the server stays down: \(said)")
         print("PASS: a crash during a restart is not lost, and a fourth crash leaves the server down and says why")
 
@@ -389,10 +390,32 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try check(early.restartCount == 2 && early.stopCount == 0 && !page.isHidden, "Two crashes should be two restarts, and stop nothing: \(early.restartCount)")
         print("PASS: a server that crashed as it came up, and again as it came back, is started again once for each")
 
-        early.refusal = Supervisor.Refusal(description: "fixture reason")
+        // macOS short of memory can end the page's own process along with the server.
+        let up = { (restarts: Int) in early.restartCount == restarts && !page.isLoading && !page.isHidden && cover.isHidden }
+        guard let content = page.value(forKey: "_webProcessIdentifier") as? Int32, content > 1 else { throw HarnessFailure.failed("The page has no process") }
+        kill(content, SIGKILL)
         early.crash()
-        try await eventually("a server that does not come back is a failure") { early.stopCount == 1 && self.heading(cover) == "The local service stopped" }
-        try check(views(cover).contains { ($0 as? NSTextView)?.string.contains("stopped unexpectedly, and did not come back: fixture reason") == true },
+        try await eventually("the page is back after both processes ended") { up(3) }
+
+        // A page that does not load is said to have failed, and is shown all the same if it comes late.
+        let (slow, late, notice) = try launch(Supervisor(port: port, directory: directory))
+        try await eventually("initial dummy page loads") { late.url != nil && !late.isLoading && !late.isHidden && notice.isHidden }
+        slow.openingLimit = 0.5
+        late.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/navigation/slow")!))
+        try await Task.sleep(for: .milliseconds(100))
+        _ = slow.perform(NSSelectorFromString("reload"))
+        try await eventually("a page that does not load is said to have failed") { late.isHidden && self.heading(notice) == "The window could not load" }
+        try await eventually("a late page is shown") { !late.isLoading && !late.isHidden && notice.isHidden }
+        print("PASS: the page is back when its process ended with the server's, and one that does not load is said to have failed")
+
+        // A server that does not come back, in a window that has not used its restarts up.
+        let gone = Supervisor(port: port, directory: directory)
+        let (_, _, ending) = try launch(gone)
+        gone.refusal = Supervisor.Refusal(description: "fixture reason")
+        try await eventually("the server is up") { ending.isHidden }
+        gone.crash()
+        try await eventually("a server that does not come back is a failure") { gone.stopCount == 1 && self.heading(ending) == "The local service stopped" }
+        try check(views(ending).contains { ($0 as? NSTextView)?.string.contains("stopped unexpectedly, and did not come back: fixture reason") == true },
                   "The failure does not say that the crashed server did not come back")
     }
 }

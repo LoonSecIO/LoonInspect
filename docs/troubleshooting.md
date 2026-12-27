@@ -4358,7 +4358,7 @@ which takes no more files: the way out is the next version, from a draft the wor
    - *Postgres did not report ready within 60 s* → a disk so slow or so full that recovery after
      a crash did not finish. `postgres.log` says *redo in progress*; wait for it to end, then
      open the app again.
-   - *The backend exited while starting (status …). Its log is …/backend.log; the last lines:* →
+   - *The backend exited while starting (status …, or signal …). Its log is …/backend.log; the last lines:* →
      `backend.log` is the container's JSON log, line for line. The last line whose `level` is
      `ERROR` names the failure as §4 names it for the container; a migration that failed says
      which revision, and §4 step 3 applies as written.
@@ -4383,14 +4383,14 @@ which takes no more files: the way out is the next version, from a draft the wor
      again, then open the app. If it repeats, report it (§8) with the sentence and what
      `getconf DARWIN_USER_TEMP_DIR` prints in Terminal. A shorter home directory path does without that
      folder.
-   - *postgres exited unexpectedly* or *backend exited unexpectedly (status …)*, after it was
+   - *postgres exited unexpectedly (…)* or *backend exited unexpectedly (…)*, after it was
      running → the named log's last lines, then quit and open the app again, which starts both.
      The app starts a crashed backend again by itself, three times in any ten minutes, and the
      page then loads again. *…had already started it again 3 times in the last 10 minutes, so it
      stays stopped* → it kept crashing. *The local server stopped unexpectedly, and did not come
      back:* → the rest of the sentence is one of this step's. `shell.log` has a line for each
-     crash and each restart. The status is the exit code, or the number of the signal that ended
-     the backend: 9 is a kill, by a person or by macOS short of memory; 15 is a request to quit;
+     crash and each restart. *status N* is an exit code, and `backend.log` says why. *signal 9*
+     is a kill, by a person or by macOS short of memory; *signal 15* is a request to quit; signal
      4, 5, 6, 8, 10 or 11 is a crash in compiled code, which `backend.log` may say nothing
      about. **Console › Crash Reports** then has a report of that minute whose name begins with
      *python3*. Report it (§8) with that and `shell.log`.
