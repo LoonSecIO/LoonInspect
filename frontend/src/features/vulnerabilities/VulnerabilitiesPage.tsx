@@ -232,6 +232,7 @@ export function VulnerabilitiesPage() {
   // The device filter, in the address as Devices › Applications spells it. Every list below and the
   // coverage line are read inside it; the nightly figures at the foot are not, and say so.
   const scope = appliedScope(params);
+  const [retry, setRetry] = useState(0);
   const canScope = useHasPermission(PERMISSIONS.DEVICE_READ);
   const byPayoff = payoffList(vuln);
   // How the first list is grouped. By app holds only where the filter has a meaning one grain up
@@ -253,9 +254,9 @@ export function VulnerabilitiesPage() {
   // the effect's whole dependency array — the frontend rule in CONTRIBUTING.md, and the
   // reason it is there (#479). From inside the effect's timer it would land a debounce late,
   // so the previous answer would paint as settled under the new term for all 300ms.
-  const [asked, setAsked] = useState({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page });
-  if (asked.term !== search || asked.vuln !== vuln || asked.band !== band || asked.byAge !== byAge || asked.byPayoff !== byPayoff || asked.jamf !== jamf || asked.scope !== scope || asked.expanded !== expanded || asked.page !== page) {
-    setAsked({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page });
+  const [asked, setAsked] = useState({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page, retry });
+  if (asked.term !== search || asked.vuln !== vuln || asked.band !== band || asked.byAge !== byAge || asked.byPayoff !== byPayoff || asked.jamf !== jamf || asked.scope !== scope || asked.expanded !== expanded || asked.page !== page || asked.retry !== retry) {
+    setAsked({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page, retry });
     setLoad("loading");
     setRefused(null);
     // The two bands below re-read with it, so their rows and their error lines go too.
@@ -302,7 +303,7 @@ export function VulnerabilitiesPage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page]);
+  }, [search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page, retry]);
 
   useEffect(() => {
     if (!plansNumbers) return;
@@ -314,12 +315,15 @@ export function VulnerabilitiesPage() {
   }, [plansNumbers]);
 
   const shown = pageView(load, answer, scope !== undefined);
-  const coverage = useCoverage(scope, shown.controls);
-  // Each read keeps its own unrelated error. A refusal common to several lists has one alert
-  // above both groupings. By app also handles a refusal unique to its own paged request.
-  const refusal = [refused, coverage, patchableFailed, oldestFailed].find(
-    (failure): failure is Refusal => !!failure && typeof failure === "object" && "refused" in failure,
-  );
+  const coverage = useCoverage(scope, shown.controls, retry);
+  // An identical refusal shared by the lists is announced once. Coverage is read
+  // independently of search, so its own refusal belongs on the coverage line.
+  const refusals = new Set([refused, patchableFailed, oldestFailed].flatMap(
+    failure => failure && failure !== "failed" ? [failure.refused ?? short.refused] : [],
+  ));
+  const coverageMessage = coverage && coverage !== "failed" && "refused" in coverage
+    ? coverage.refused ?? short.refused : null;
+  const reported = coverageMessage ? new Set([...refusals, coverageMessage]) : refusals;
   const emptyKey = emptySays(vuln, band, jamf, search);
   const emptyMessage = emptyKey === "easilyPatchableNone" || emptyKey === "noFixPathNone" ? short[emptyKey] : copy[emptyKey];
   const rows = shown.rows && answer !== null ? answer.items : [];
@@ -373,6 +377,13 @@ export function VulnerabilitiesPage() {
   }
 
   function scopeTo(next: string | undefined) {
+    // Applying the same JSON retries even a transient refusal, without clearing
+    // the connection, moving the page or pushing a duplicate history entry.
+    if (next !== undefined && next === scope) {
+      if (!shown.controls) panel.current?.focus();
+      setRetry(previous => previous + 1);
+      return;
+    }
     if (next === undefined && (!shown.controls || !canScope)) panel.current?.focus();
     const moved = new URLSearchParams(params);
     moved.delete("deviceScope");
@@ -397,12 +408,20 @@ export function VulnerabilitiesPage() {
         <p className={`text-sm ${statusClass}`}>{load === "loading" ? <LoonLoading label={status} /> : status}</p>
       )}
 
-      {refusal && <p role="alert" className="text-sm text-destructive">{refusal.refused ?? short.refused}</p>}
-      {shown.offerClear && <button type="button" className="text-sm underline underline-offset-4" onClick={() => scopeTo(undefined)}>{short.macsClear}</button>}
+      {[...refusals].map(reason => <p key={reason} role="alert" className="text-sm text-destructive">{reason}</p>)}
+      {shown.offerClear && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="text-sm underline underline-offset-4" onClick={() => scopeTo(scope)}>{short.refreshFiltered}</button>
+          <button type="button" className="text-sm underline underline-offset-4" onClick={() => scopeTo(undefined)}>{short.macsClear}</button>
+        </div>
+      )}
 
       {shown.controls && (
         <>
           {/* Before the first row: a short list is a short problem only if the corpus saw the rest. */}
+          {coverageMessage && !refusals.has(coverageMessage) && (
+            <p role="status" className="text-sm text-muted-foreground">{short.coverageUnavailable} <span>{coverageMessage}</span></p>
+          )}
           <Coverage read={coverage && coverage !== "failed" && "refused" in coverage ? null : coverage} scoped={scope !== undefined} viewing={vuln === "unknown_app"} onShow={() => filterTo("unknown_app", null)} locale={locale} />
 
           <SearchBox term={term} onTerm={(next) => { setTerm(next); setPage(1); }} onMode={onMode} onApply={onApply}
@@ -431,7 +450,7 @@ export function VulnerabilitiesPage() {
             })}
           </div>
 
-          <DeviceFilter reportedDetail={refusal?.refused} value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
+          <DeviceFilter reported={reported} retry={retry} value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
 
           {/* Offered where both groupings exist. A list of builds by definition has no switch. */}
           {canGroup && (
@@ -445,7 +464,7 @@ export function VulnerabilitiesPage() {
           )}
 
           {byApp && perApp !== null && (
-            <AppsWithFindings refusalShown={!!refusal} query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
+            <AppsWithFindings reported={reported} retry={retry} query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
               buildTotal={shown.rows ? total : null} narrowed={vuln !== "findings" || band !== null}
               builds={(list) => <AppBuilds scope={scope} list={list} t={t} locale={locale} />} t={t} locale={locale} />
           )}

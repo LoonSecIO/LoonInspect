@@ -3,17 +3,21 @@
 Open **Posture › Vulnerabilities › Current findings**. A refused device filter
 leaves the filter in the address. No unfiltered result replaces it.
 
-1. Read the reason above the lists, or in **By app** if only that list failed.
-   A shared link can fail before the search box appears. **Clear device filter**
-   remains available beside the message.
-2. If you need to keep the same Macs, use **Device filter applied** to correct
-   the conditions where the editor is available. For a broken bookmark, ask
+1. Look above the lists, in **By app** and beside the coverage count. Each
+   can fail independently. When only coverage fails, the lists still show
+   findings for the selected Macs.
+2. For a temporary failure, use **Refresh filtered results** (**Gefilterte
+   Ergebnisse aktualisieren**) to retry without losing the connection or
+   search. This works even before the first list appears. Applying the
+   unchanged device filter also retries. Reopen a build row to read it again.
+3. To correct a condition, use **Device filter applied** where the editor
+   is available. For a broken bookmark, ask
    the sender for the complete link. Reloading a broken link repeats the error.
-3. To remove just the device restriction, choose **Clear device filter**
+4. To remove just the device restriction, choose **Clear device filter**
    (**Gerätefilter entfernen**). This can include Macs from other connections.
    Check the search, severity and grouping, which stay in place. Use **All Macs**
    to select the intended connection again before sharing a list.
-4. Follow an app name or the **Macs** count for a build. The application record
+5. Follow an app name or the **Macs** count for a build. The application record
    and device list retain the applied device filter. A build count opens the
    devices carrying that app and version. **By the numbers** still covers the
    whole organization.
@@ -28,7 +32,7 @@ leaves the filter in the address. No unfiltered result replaces it.
 | The EA regular expression would take the database too much memory to prepare. | Reduce repeat counts and consecutive optional terms. |
 | The EA regular expression starts with '***' or an option that changes its syntax | Remove that prefix or option and use the default syntax. |
 | The regex device filter exceeded the database time limit. | Simplify the expression or choose a narrower connection before applying again. |
-| The database is still preparing other regex filters. | Wait a few seconds and apply again. |
+| The database is still preparing other regex filters. | Wait a few seconds and select **Refresh filtered results**. |
 
 If a list fails independently, follow that list's own instructions in
 [troubleshooting §18](troubleshooting.md#18-posture-is-not-in-my-sidebar-or-vulnerabilities-lists-nothing).

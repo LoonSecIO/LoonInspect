@@ -50,8 +50,9 @@ export function Coverage({ read, scoped, viewing, onShow, locale }: {
  *  The builder is mounted only while open, because it reads its options on mount and most visits
  *  never open it. `canEdit` is `device:read`, which the builder's own reads require; without it an
  *  applied filter can still be seen and cleared. */
-export function DeviceFilter({ value, canEdit, onChange, locale, reportedDetail }: {
-  reportedDetail?: string | null;
+export function DeviceFilter({ value, canEdit, onChange, locale, reported, retry }: {
+  reported: ReadonlySet<string>;
+  retry: number;
   value: string | undefined;
   canEdit: boolean;
   onChange: (next: string | undefined) => void;
@@ -70,10 +71,11 @@ export function DeviceFilter({ value, canEdit, onChange, locale, reportedDetail 
         {canEdit
           ? <button ref={toggle} type="button" aria-expanded={open} className={chip(applied)} onClick={() => setOpen(!open)}>{applied ? copy.macsFiltered : copy.macsAll}</button>
           : <span className="text-sm">{copy.macsFiltered}</span>}
+        {applied && <button type="button" className="text-sm underline underline-offset-4" onClick={() => onChange(value)}>{copy.refreshFiltered}</button>}
         {applied && <button type="button" className="text-sm underline underline-offset-4" onClick={() => { toggle.current?.focus(); onChange(undefined); }}>{copy.macsClear}</button>}
       </div>
       {open && canEdit && (
-        <DeviceScopeBuilder reportedDetail={reportedDetail} key={scope} value={scope} onChange={(next) => onChange(appliedScope(new URLSearchParams({ deviceScope: next })))} />
+        <DeviceScopeBuilder reported={reported} retry={retry} key={scope} value={scope} onChange={(next) => onChange(appliedScope(new URLSearchParams({ deviceScope: next })))} />
       )}
     </>
   );

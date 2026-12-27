@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
+import { ApiError, apiRequest } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { listCatalog, type CatalogQuery } from "@/features/catalog/api";
 import type { CatalogEntry } from "@/features/catalog/types";
@@ -351,4 +351,19 @@ it("ignores an old scoped build request after opening the same app on a differen
   expect(screen.queryByRole("link", { name: "Safari 17.6" })).toBeNull();
   await act(async () => second.resolve({ ...lists()({ appHash: SAFARI }), items: [BUILDS[1]] }));
   expect(screen.getByRole("link", { name: "Safari 18.2" })).toBeTruthy();
+});
+
+it("keeps a build row's timeout advice visible alongside a different list refusal", async () => {
+  const busy = "The database is still preparing other regex filters. Try again in a few seconds.";
+  const timeout = "The regex device filter exceeded the database time limit. Simplify the expression.";
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`);
+  vi.mocked(listCatalog).mockImplementation(async (query = {}) => {
+    if (query.order === "payoff") throw new ApiError(503, busy);
+    if (query.appHash) throw new ApiError(408, timeout);
+    return lists()(query);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: `${short.builds(3)} Safari` }));
+  expect((await screen.findByText(timeout)).closest("td")).toBeTruthy();
+  expect(screen.getByText(busy)).toBeTruthy();
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
 });

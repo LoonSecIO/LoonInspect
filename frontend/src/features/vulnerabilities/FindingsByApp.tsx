@@ -37,12 +37,13 @@ type Builds = CatalogListResponse | { loading: true } | ReadFailure;
 
 const without = (rows: Record<string, Builds>, key: string) => Object.fromEntries(Object.entries(rows).filter(([name]) => name !== key));
 
-export function AppsWithFindings({ query, search, scope, refusalShown, buildTotal, narrowed, heading, canReadDevices, builds, t, locale }: {
+export function AppsWithFindings({ query, search, scope, reported, retry, buildTotal, narrowed, heading, canReadDevices, builds, t, locale }: {
   query: AppQuery;
   /** The `q` the page's lists run with (`listQuery`), never the text in the box. */
   search: string;
   scope: string | undefined;
-  refusalShown: boolean;
+  reported: ReadonlySet<string>;
+  retry: number;
   /** How many builds the same filter lists under By build, or `null` while that read is out. */
   buildTotal: number | null;
   /** A band or KEV narrows the list, so an empty one cannot speak for the fleet. */
@@ -67,10 +68,14 @@ export function AppsWithFindings({ query, search, scope, refusalShown, buildTota
   // A moved filter starts at its first page with every row closed. Adjusted during the render that
   // moved it and not from an effect, so the last filter's rows never paint as this one's (#479).
   const filter = JSON.stringify([bands, hasKev, hasFindings, search, scope ?? null]);
-  const [seen, setSeen] = useState(filter);
-  if (seen !== filter) { setSeen(filter); setPage(1); setOpen({}); }
+  const [seen, setSeen] = useState({ filter, retry });
+  if (seen.filter !== filter || seen.retry !== retry) {
+    if (seen.filter !== filter) setPage(1);
+    setSeen({ filter, retry });
+    setOpen({});
+  }
   const at = expanded ? page : 1;
-  const key = `${filter}:${expanded}:${at}`;
+  const key = `${filter}:${expanded}:${at}:${retry}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -87,7 +92,7 @@ export function AppsWithFindings({ query, search, scope, refusalShown, buildTota
   const current = read !== null && read.key === key ? read.value : null;
   const result = current !== "failed" ? current : null;
   const list = result && "items" in result ? result : null;
-  const refusal = result && "refused" in result ? result : null;
+  const refusal = result && "refused" in result ? result.refused ?? short.refused : null;
   const total = list?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const empty = appsEmptySays(search.trim() !== "", narrowed, buildTotal);
@@ -130,7 +135,7 @@ export function AppsWithFindings({ query, search, scope, refusalShown, buildTota
           </thead>
           <tbody>
             {current === null && <tr><td className="px-4 py-4 text-muted-foreground" colSpan={6}>{copy.loading}</td></tr>}
-            {refusal && !refusalShown && <tr><td role="alert" className="px-4 py-4 text-destructive" colSpan={6}>{refusal.refused ?? short.refused}</td></tr>}
+            {refusal && !reported.has(refusal) && <tr><td role="alert" className="px-4 py-4 text-destructive" colSpan={6}>{refusal}</td></tr>}
             {current === "failed" && <tr><td className="px-4 py-4 text-destructive" colSpan={6}>{short.appsFailed}</td></tr>}
             {list !== null && list.items.length === 0 && (
               <tr><td className="px-4 py-4 text-muted-foreground" colSpan={6}>
@@ -161,7 +166,7 @@ export function AppsWithFindings({ query, search, scope, refusalShown, buildTota
                       <td className="bg-muted/20 px-4 py-3" colSpan={6}>
                         {state === "failed" ? <span className="text-destructive">{short.buildsFailed}</span>
                           : "loading" in state ? <span className="text-muted-foreground">{copy.loading}</span>
-                          : "refused" in state ? !refusalShown && <span role="alert" className="text-destructive">{state.refused ?? short.refused}</span>
+                          : "refused" in state ? !reported.has(state.refused ?? short.refused) && <span role="alert" className="text-destructive">{state.refused ?? short.refused}</span>
                           : builds(state)}
                       </td>
                     </tr>

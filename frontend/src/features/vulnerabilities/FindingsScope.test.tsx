@@ -226,3 +226,87 @@ it.each([
   expect(screen.getByText(copy.longestExposedFailed)).toBeTruthy();
   expect(screen.queryByText(short.appsFailed)).toBeNull();
 });
+
+const preparing = "The database is still preparing other regex filters. Try again in a few seconds.";
+const timeout = "The regex device filter exceeded the database time limit. Simplify the expression.";
+
+it.each(["en", "de"] as const)("retries a 503 before the first result without widening the bookmark (%s)", async locale => {
+  localStorage.setItem("locale", locale);
+  const words = findingsCopy[locale];
+  let busy = true;
+  open([], `${PAGE}?vuln=kev&group=build&deviceScope=${encodeURIComponent(SCOPE)}`, query => {
+    if (busy) throw new ApiError(503, preparing);
+    return answer(query);
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(preparing);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  busy = false;
+  fireEvent.click(screen.getByRole("button", { name: words.refreshFiltered }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: words.current }));
+  expect(await screen.findByText(words.coverage("8", "12", true))).toBeTruthy();
+  expect(Object.fromEntries(address())).toEqual({ vuln: "kev", group: "build", deviceScope: SCOPE });
+  expect(asked().every(query => query.deviceScope === SCOPE)).toBe(true);
+});
+
+it("reapplies unchanged JSON to retry all five reads and preserve the search and filter", async () => {
+  let busy = true;
+  open(["device:read"], PAGE, query => {
+    if (query.deviceScope && busy) throw new ApiError(503, preparing);
+    return answer(query);
+  });
+  const search = await screen.findByRole("textbox", { name: copy.searchPlaceholder });
+  fireEvent.change(search, { target: { value: "editor" } });
+  fireEvent.click(screen.getByRole("button", { name: short.macsAll }));
+  vi.mocked(listApplications).mockRejectedValueOnce(new ApiError(503, preparing));
+  fireEvent.click(screen.getByRole("button", { name: "apply" }));
+  await waitFor(() => expect(vi.mocked(listApplications).mock.lastCall?.[0]?.deviceScope).toBe(SCOPE));
+  await waitFor(() => expect(asked().filter(query => query.deviceScope)).toHaveLength(4));
+  expect(screen.getAllByText(preparing)).toHaveLength(1);
+  busy = false;
+  vi.mocked(listCatalog).mockClear();
+  vi.mocked(listApplications).mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "apply" }));
+  expect(screen.queryByText(preparing)).toBeNull();
+  expect(await screen.findByText(short.coverage("8", "12", true))).toBeTruthy();
+  expect(await screen.findByText(short.appsNoMatch)).toBeTruthy();
+  await waitFor(() => expect(asked()).toHaveLength(4));
+  expect(asked().every(query => query.deviceScope === SCOPE)).toBe(true);
+  expect(vi.mocked(listApplications).mock.lastCall?.[0]).toMatchObject({ deviceScope: SCOPE, q: "editor" });
+  expect(address().get("deviceScope")).toBe(SCOPE);
+  expect(screen.getByRole("textbox", { name: copy.searchPlaceholder })).toBe(search);
+});
+
+it("keeps a coverage-only 503 on the count while lists succeed, then refreshes it in scope", async () => {
+  let busy = true;
+  open([], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`, query => {
+    if (busy && query.vuln === "unknown_app" && query.pageSize === 1) throw new ApiError(503, preparing);
+    return answer(query);
+  });
+  await screen.findByText(short.appsNone);
+  expect(screen.getByText(preparing).closest('[role="status"]')?.textContent).toContain(short.coverageUnavailable);
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: copy.filterCritical }));
+  await screen.findByText(short.appsNoRows);
+  expect(screen.queryByRole("alert")).toBeNull();
+  busy = false;
+  fireEvent.click(screen.getByRole("button", { name: short.refreshFiltered }));
+  expect(await screen.findByText(short.coverage("8", "12", true))).toBeTruthy();
+  expect(screen.queryByText(preparing)).toBeNull();
+  expect(address().get("band")).toBe("critical");
+  expect(asked().every(query => query.deviceScope === SCOPE)).toBe(true);
+});
+
+it("keeps By app's own 408 advice visible alongside another list's 503", async () => {
+  open([], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`, query => {
+    if (query.order === "age") throw new ApiError(503, preparing);
+    return answer(query);
+  });
+  vi.mocked(listApplications).mockRejectedValueOnce(new ApiError(408, timeout));
+  expect((await screen.findByText(timeout)).closest("td")?.getAttribute("role")).toBe("alert");
+  expect(screen.getByText(preparing).getAttribute("role")).toBe("alert");
+  fireEvent.click(screen.getByRole("button", { name: short.refreshFiltered }));
+  expect(await screen.findByText(short.appsNone)).toBeTruthy();
+  expect(screen.queryByText(timeout)).toBeNull();
+  expect(screen.getByText(preparing)).toBeTruthy();
+});
