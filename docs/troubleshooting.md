@@ -4358,7 +4358,7 @@ which takes no more files: the way out is the next version, from a draft the wor
    - *Postgres did not report ready within 60 s* → a disk so slow or so full that recovery after
      a crash did not finish. `postgres.log` says *redo in progress*; wait for it to end, then
      open the app again.
-   - *The backend exited while starting (status …). Its log is …/backend.log; the last lines:* →
+   - *The backend exited while starting (status …, or signal …). Its log is …/backend.log; the last lines:* →
      `backend.log` is the container's JSON log, line for line. The last line whose `level` is
      `ERROR` names the failure as §4 names it for the container; a migration that failed says
      which revision, and §4 step 3 applies as written.
@@ -4383,8 +4383,17 @@ which takes no more files: the way out is the next version, from a draft the wor
      again, then open the app. If it repeats, report it (§8) with the sentence and what
      `getconf DARWIN_USER_TEMP_DIR` prints in Terminal. A shorter home directory path does without that
      folder.
-   - *postgres exited unexpectedly* or *backend exited unexpectedly (status …)*, after it was
+   - *postgres exited unexpectedly (…)* or *backend exited unexpectedly (…)*, after it was
      running → the named log's last lines, then quit and open the app again, which starts both.
+     The app starts a crashed backend again by itself, three times in any ten minutes, and the
+     page then loads again. *…had already started it again 3 times in the last 10 minutes, so it
+     stays stopped* → it kept crashing. *The local server stopped unexpectedly, and did not come
+     back:* → the rest of the sentence is one of this step's. `shell.log` has a line for each
+     crash and each restart. *status N* is an exit code, and `backend.log` says why. *signal 9*
+     is a kill, by a person or by macOS short of memory; *signal 15* is a request to quit; signal
+     4, 5, 6, 8, 10 or 11 is a crash in compiled code, which `backend.log` may say nothing
+     about. **Console › Crash Reports** then has a report of that minute whose name begins with
+     *python3*. Report it (§8) with that and `shell.log`.
 3. **The window stays on the startup screen or is blank.** If startup is still running, check
    its phase and the log it names; first launch includes database preparation and migrations.
    Once the local server is ready, **View › Reload Window** (⌘R) loads its local app address again,
@@ -6514,10 +6523,11 @@ step below is one of them; outside the minute of a change to the account, none o
 ## 47. "LoonInspect.app says another program answered on its port"
 
 The window reads **LoonInspect could not start** (or **The local service stopped**, after **Check for
-Updates Daily** changed), and the sentence under it begins *Another program on this Mac answered on
-127.0.0.1:N, the port LoonInspect started its server on*. The app starts its server on a loopback port it
-checked was free a moment before, and the server opens that port only after its database updates, a second
-or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
+Updates Daily** changed or the server crashed), and the sentence under it names *Another program on this Mac
+answered on 127.0.0.1:N, the port LoonInspect started its server on*. Up to 1.9.1 that port was free for a
+second or two at each start, and any program on this Mac, run by any account, could open it first: update the
+app. A later one opens the port itself and keeps it until it quits, so something on this Mac answered for a
+port it does not hold, such as a filter for loopback traffic: report it (§8). Either way the app
 opens the workspace only when `/api/health` answers with the random identity this start gave its own
 server, while that server is still running. An answer without it, or a redirect, stops the start before the
 window loads the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP
@@ -6799,9 +6809,9 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    - *After This Run was chosen; waiting from …* → the app stayed open and asked every 15 seconds.
      *still waiting … another collection run started meanwhile* names a run it then waited for too.
      *the wait that began at … ended at …: no collection run is in progress. Now, as After This Run
-     said: …* → the runs ended on their own (their rows read `succeeded` or `failed`), and the app
-     did what the sheet promised. *…ended at …: LoonInspect was quit* → a quit came first: the
-     update went in at it, and a run still in progress reads `interrupted`, as above. *still
+     said: …* → the runs ended on their own (their rows read `succeeded` or `failed`), or with a
+     crash of the server, which `shell.log` names, and the app did what the sheet promised.
+     *…ended at …: LoonInspect was quit* → a quit came first: the update went in at it, and a run still in progress reads `interrupted`, as above. *still
      waiting … no answer (…)* → the backend missed an ask, and the wait went on. *…without an
      answer 3 times in a row (…)* → it missed three, 15 seconds apart; the update went in, as at a
      quit it does not answer. *…the update is no longer waiting to be installed* → Sparkle ended
@@ -6810,10 +6820,10 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      with the sheet up: the update went in, and the run reads `interrupted`, as above.
    - *… goes in at this quit without asking whether a collection run is in progress: …* → nothing
      was asked, and the line says why: the quit came from a logout, a restart, a shutdown or a
-     signal, or the backend was not running, was restarting for Check for Updates Daily or a
-     configuration profile, or did not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
-     server answered …* with a status → backend.log says why; a 403 there, or *…is not the list of
-     runs this version of the shell reads*, means the app and its backend disagree: report it (§8).
+     signal, or the backend was not running, was restarting, or did not answer within 2 seconds. A run
+     in progress reads `interrupted`, as above. *the local server answered …* with a status →
+     backend.log says why; a 403 there, or *…is not the list of runs this version of the shell
+     reads*, means the app and its backend disagree: report it (§8).
    - *no collection run is in progress, so nothing was asked* → nothing was stopped.
    - No `in-app update:` line at the quit, a run reads `interrupted`, and the next launch says
      *this is …, the version the update of … asked for* → the quit came in the moments before
