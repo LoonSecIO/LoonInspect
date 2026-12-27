@@ -31,7 +31,8 @@ export function AccountsPage() {
 
   // The draft lives only as long as the form. Only a refused create keeps it (#1358).
   const [draft, setDraft] = useState<CreateAccountInput | null>(null);
-  const [createError, setCreateError] = useState<string | null>(null);
+  // Render the fallback in the language on screen, even if it changed during the request.
+  const [createError, setCreateError] = useState<{ detail: string | null } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   /** The open reset form: its account, and the password typed for it. One value, so that the text
@@ -78,6 +79,7 @@ export function AccountsPage() {
     setAsked({ load });
     setLoading(true);
     setError(null);
+    if (createError?.detail) setCreateError(null);
   }
 
   useEffect(() => {
@@ -91,8 +93,12 @@ export function AccountsPage() {
   /** The server is the authority on every guard here — it refuses self-disable, self
    *  demotion, and removing the last admin regardless of what the UI allows. Surfacing
    *  its message rather than a generic one is what makes those refusals learnable. */
-  function reportError(caught: unknown, fallback: string, report = setError) {
-    report(caught instanceof ApiError && caught.status === 409 && caught.detail ? caught.detail : fallback);
+  function conflictDetail(caught: unknown): string | null {
+    return caught instanceof ApiError && caught.status === 409 && caught.detail ? caught.detail : null;
+  }
+
+  function reportError(caught: unknown, fallback: string) {
+    setError(conflictDetail(caught) ?? fallback);
   }
 
   async function handleCreate(event: FormEvent) {
@@ -103,9 +109,10 @@ export function AccountsPage() {
     try {
       await createAccount(draft);
       setDraft(null);
+      setError(null);
       await refresh();
     } catch (caught) {
-      reportError(caught, t.accounts.errorCreating, setCreateError);
+      setCreateError({ detail: conflictDetail(caught) });
     } finally {
       setSubmitting(false);
     }
@@ -282,7 +289,7 @@ export function AccountsPage() {
             <p className="text-xs text-muted-foreground">{t.accounts.passwordHint}</p>
           </div>
 
-          {createError && <p role="alert" className="text-sm text-destructive">{createError}</p>}
+          {createError && <p role="alert" className="text-sm text-destructive">{createError.detail ?? t.accounts.errorCreating}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={submitting}>
               {submitting ? t.accounts.creating : t.accounts.create}

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { LanguageSwitcher } from "@/components/layout/LanguageSwitcher";
 import { ApiError } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { PERMISSIONS, type AuthUser } from "@/features/auth/types";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { AccountsPage } from "./AccountsPage";
@@ -33,7 +35,7 @@ async function twoAccounts() {
   vi.mocked(listAccounts).mockResolvedValue(
     ["Ada", "Bob"].map((displayName) => ({ id: displayName, displayName, email: `${displayName}@example.com`, status: "active", roles: [], passkeys: 2 }) as unknown as Account)
   );
-  render(<LocaleProvider><AccountsPage /></LocaleProvider>);
+  render(<LocaleProvider><LanguageSwitcher /><AccountsPage /></LocaleProvider>);
   await screen.findByText("Ada");
   const row = (name: string) => within(screen.getByText(name).closest("tr") as HTMLElement);
   return {
@@ -165,4 +167,43 @@ it("holds the draft during submission and discards a refused create's message on
   expect(screen.queryByRole("alert")).toBeNull();
   expect(values()).toEqual(["", "", ""]);
   expect(within(field(copy.initialPassword).closest("form")!).getByRole("button", { name: "viewer", pressed: true })).toBeTruthy();
+});
+
+it("removes an initial list failure after creating an account and reading the list successfully", async () => {
+  localStorage.setItem("locale", "en");
+  useAuthStore.setState({ user: { id: "me", permissions: [PERMISSIONS.ACCOUNT_WRITE] } as unknown as AuthUser });
+  vi.mocked(listAccounts).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([
+    { id: "new", displayName: "Casey", email: "Casey@example.test", status: "active", roles: ["viewer"] } as Account
+  ]);
+  render(<LocaleProvider><AccountsPage /></LocaleProvider>);
+  expect((await screen.findByRole("alert")).textContent).toBe(copy.errorLoading);
+  fireEvent.click(button(copy.addAccount));
+  fill("Casey");
+  fireEvent.click(button(copy.create));
+  expect(await screen.findByText("Casey")).toBeTruthy();
+  expect(listAccounts).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each(["before", "after"])("uses the current language when creation fails %s a language switch and keeps the draft", async when => {
+  await startAccount();
+  let refuse = () => {};
+  vi.mocked(createAccount).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    refuse = () => reject(new ApiError(500, null));
+  }));
+  fireEvent.click(button(copy.create));
+  if (when === "before") {
+    await act(async () => refuse());
+    expect(screen.getByRole("alert").textContent).toBe(copy.errorCreating);
+  }
+  fireEvent.click(button(en.common.language));
+  fireEvent.click(screen.getByText("Deutsch"));
+  if (when === "after") await act(async () => refuse());
+  await waitFor(() => expect(screen.queryByText(de.accounts.loading)).toBeNull());
+  expect(screen.getByRole("alert").textContent).toBe(de.accounts.errorCreating);
+  expect(screen.queryByText(copy.errorCreating)).toBeNull();
+  expect(field(de.accounts.initialPassword).value).toBe("typed-for-Casey");
+  expect(field(de.accounts.displayName).value).toBe("Casey");
+  expect(field(de.accounts.email).value).toBe("Casey@example.test");
+  expect(within(field(de.accounts.initialPassword).closest("form")!).getByRole("button", { name: "analyst", pressed: true })).toBeTruthy();
 });
