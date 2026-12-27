@@ -341,7 +341,76 @@ async def test_the_tick_ends_a_dead_run_with_nothing_due(db, connection, jamf: F
     await db.refresh(sweep)
     assert (dead.status, sweep.last_run_status) == ("failed", "failed")
     assert await _sync_status(db, connection) == "failed"
-    assert jamf.requests == []
+    assert await _runs_on(db, connection.id) == 1
+
+
+async def test_a_connection_left_syncing_with_no_sweep_running_is_freed(db, connection) -> None:
+    """Its run was ended by a version that left the status alone, or the write after the reclaim failed. Nothing is
+    scheduled here, so no later sweep would put it right."""
+    from app.mdm.collections import tick_tenant
+    from app.mdm.service import set_sync_status
+    from app.schemas.payload import SyncStatus
+
+    await set_sync_status(db, connection, SyncStatus.syncing)
+    await tick_tenant(db, _now())
+    assert await _sync_status(db, connection) == "failed"
+
+
+async def test_a_worker_that_starts_after_its_run_was_reclaimed_does_not_say_syncing(db, connection, sweep) -> None:
+    """Run now answers before its task begins. One that begins after the stale window finds its run already ended."""
+    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, RunReclaimed, acquire
+    from app.mdm.collections import run_one_collection, tick_tenant
+    from app.mdm.service import set_sync_status
+    from app.schemas.payload import SyncStatus
+
+    await set_sync_status(db, connection, SyncStatus.idle)
+    held = (await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP, collection_id=sweep.id)).run
+    await _kill_the_process(db, held.id)
+    await tick_tenant(db, _now())
+    with pytest.raises(RunReclaimed):
+        await run_one_collection(db, sweep, trigger=TRIGGER_MANUAL, run=held)
+    await db.refresh(connection)
+    assert await _sync_status(db, connection) == "idle"
+
+
+@pytest.mark.parametrize("ending", ["finishes", "is told"])
+async def test_a_reclaimed_worker_does_not_overwrite_its_replacement(
+    db, connection, sweep, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """A worker that stalls past the stale window loses its run, and the next one can be over before it wakes. Whether it
+    then finishes its own sweep or its heartbeat tells it, the outcome that stands is the newer one."""
+    from app.core.database import session_for_tenant
+    from app.core.runs import RunReclaimed
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.mdm import collections as collections_module
+    from app.mdm.service import ConnectionSyncResult
+    from app.models.schema import Collection, Run
+
+    sweep_id, connection_id = sweep.id, connection.id
+    outcomes: list = []
+
+    async def sweeping(session, conn, *, run, **kwargs):
+        done = ConnectionSyncResult(connection_id=connection_id, ok=True, collection_id=sweep_id)
+        if outcomes:
+            return done  # the replacement
+        outcomes.append(None)
+        await _kill_the_process(session, run.id)
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            row = await other.get(Collection, sweep_id)
+            assert (await collections_module.run_one_collection(other, row, trigger="sweep")).ok
+            await other.refresh(row)
+            outcomes[0] = (row.last_run_at, row.last_run_status, row.last_success_at, row.last_run_summary["jobId"])
+        if ending == "is told":
+            raise RunReclaimed("reclaimed mid-flight")
+        return done
+
+    monkeypatch.setattr(collections_module, "sweep_jamf_connection", sweeping)
+    assert not (await collections_module.run_one_collection(db, sweep, trigger="sweep")).ok
+    await db.refresh(sweep)
+    assert (sweep.last_run_at, sweep.last_run_status, sweep.last_success_at, sweep.last_run_summary["jobId"]) == outcomes[0]
+    assert sweep.last_run_status == "ok"
+    verdicts = await db.execute(select(Run.status).where(Run.mdm_connection_id == connection_id).order_by(Run.started_at))
+    assert list(verdicts.scalars()) == ["failed", "succeeded"]
 
 
 async def test_tick_skips_a_collection_inside_its_rate_floor(db, connection, jamf: FakeJamf) -> None:

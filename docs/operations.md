@@ -444,7 +444,8 @@ mid-sweep restores a row with `status = 'running'` that no process is performing
 the partial unique index `uq_run_active_lock` blocks that connection's next sweep. It
 clears itself: `_reclaim_stale` runs on every acquisition and at the start of every minute
 tick, and fails any running row whose heartbeat is older than `run_stale_after_seconds`
-(300s), which a restored row always is.
+(300s). For a dump taken longer ago than that, it is the first tick after the restore; for a
+newer one, the first after the heartbeat has aged that far.
 The reclaim writes a final run-log line and a `run.failed` event, so you will see one
 failed run per interrupted connection after a restore. That is correct, not a fault.
 **Do not** `DELETE FROM runs` to clear it — the row is the history of that sweep, and the

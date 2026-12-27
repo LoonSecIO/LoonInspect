@@ -617,7 +617,6 @@ async def _reclaim_stale(db: AsyncSession) -> int:
         .returning(
             Run.id,
             Run.mdm_connection_id,
-            Run.lock_class,
             Run.collection_id,
             Run.trigger,
             Run.started_at,
@@ -633,20 +632,6 @@ async def _reclaim_stale(db: AsyncSession) -> int:
             # cannot be written unwinds alone, and the commit below still happens.
             async with db.begin_nested():
                 await _mark_collections_reclaimed(db, reclaimed, error=error)
-                # And the connection's own status, which the dead sweep left at `syncing`: the
-                # Connections page holds Sync now disabled while it reads that. With the verdict,
-                # so it cannot land on top of the next sweep's own `syncing`.
-                await db.execute(
-                    update(MdmSyncState)
-                    .execution_options(synchronize_session=False)
-                    .where(
-                        MdmSyncState.mdm_connection_id.in_(
-                            [row.mdm_connection_id for row in reclaimed if row.lock_class == LOCK_DEVICE_SWEEP]
-                        ),
-                        MdmSyncState.status == SyncStatus.syncing.value,
-                    )
-                    .values(status=SyncStatus.failed.value)
-                )
         except Exception:
             # The collection keeps whatever it last read, so this is #106's blind panel
             # again — for these collections only, and only when the UPDATE itself failed.
@@ -674,6 +659,30 @@ async def _reclaim_stale(db: AsyncSession) -> int:
         for row in reclaimed:
             await _record_reclaim(db, row, at=now, error=error)
     return len(reclaimed)
+
+
+async def free_orphaned_syncing(db: AsyncSession) -> None:
+    """Take each connection off `syncing` when no device sweep is running on it.
+
+    A sweep whose process died never wrote how it ended, and the Connections page holds Sync now
+    disabled while a connection reads `syncing`. Asked of the run table on every tick, not only
+    where a run is reclaimed, so one that was missed is put right a minute later.
+
+    The rows are locked before the runs are read. A sweep acquires its run before it writes
+    `syncing`, so the run behind each row held here is already visible, and one that starts now
+    writes after this commits. A row being written this moment is left for the next tick.
+    """
+    reads_syncing = select(MdmSyncState.mdm_connection_id).where(MdmSyncState.status == SyncStatus.syncing.value)
+    syncing = set((await db.scalars(reads_syncing.with_for_update(skip_locked=True))).all())
+    if syncing and (orphaned := syncing - await active_connection_ids(db, LOCK_DEVICE_SWEEP)):
+        await db.execute(
+            update(MdmSyncState).where(MdmSyncState.mdm_connection_id.in_(orphaned)).values(status=SyncStatus.failed.value)
+        )
+        logger.warning(
+            "connections read as syncing with no sweep running; marked failed, so Sync now is available again",
+            extra={"connection_ids": sorted(orphaned)},
+        )
+    await db.commit()
 
 
 async def _mark_collections_reclaimed(db: AsyncSession, reclaimed, *, error: str) -> None:
