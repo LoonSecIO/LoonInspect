@@ -81,6 +81,8 @@ class Preset:
 # and NCSC's resources page still links v3.3 as current.
 # Re-read 2026-12-23 for v1.9.0. Control 3 still matches the 14-day rule and its English and German guidance,
 # and NCSC's resources page still links v3.3 as current.
+# Re-read 2026-12-25 for v1.9.1. Control 3 still matches the 14-day rule and its English and German guidance,
+# and NCSC's resources page still names v3.3 as the current version.
 # Re-read 2026-12-27 for v1.10.0. Control 3 still matches the 14-day rule and its English and German guidance,
 # and NCSC's resources page still names v3.3 as the current version.
 CYBER_ESSENTIALS_3_3 = Preset(
