@@ -27,18 +27,63 @@ is a product export. All findings and Known Exploited Vulnerabilities (KEV) flag
 
 ## Presenter script and readiness checks
 
-Start by saying that this is a simulated run of the opt-in preview. Use the numbered replay pages in order.
-The control names below also identify where to check each result in a separate authorized test deployment.
+Use **Next** in the offline replay. Open by saying that this is a simulated run of the opt-in preview.
+The times below are presentation time. The replay condenses four sweeps over five hours.
 
-| Time | Show | Say and verify |
+| Time | Replay page | Say and verify |
 | --- | --- | --- |
-| 0:00–1:00 | 1 · Settings › Connections › Test connection, then Sync now | “First we check whose Macs these are.” Confirm the organization ID. The Studio Macs policy contains three managed Macs. A successful token check alone only identifies the organization. |
-| 1:00–2:00 | 2 · Devices, filtered to Addigy preview test (synthetic) | “Inventory gives us a starting point.” Point to Edit-Pro, Lobby-Mini and Studio-Air. The next sweep sees the same three IDs and records no changes. |
-| 2:00–3:30 | 3 · Changes and Studio-Air’s History | “The OS advanced while Harbor Capture went backwards.” Show macOS 27.2 → 27.2.1, Capture 4.8.0 → 4.7.0 and findings 1 → 2. The timestamp tells us when Addigy observed the state. |
-| 3:30–5:00 | 4 · Explain this on the OS change | “The model saw two OS versions and a related application change.” Explain that the reply is scripted. The hostname, serial, agent ID and app name stayed out of this request. Nothing proves the OS update caused the rollback. |
-| 5:00–6:30 | 5 · Vulnerabilities › Current findings › By build | “Who else has this build?” Keep the Addigy filter, choose KEV and follow the 4.7.0 device count. Check the connection on Devices. Reapply the Addigy filter if the link dropped it. Expect only Studio-Air and Edit-Pro. |
-| 6:30–8:00 | 6 · By app, all findings | “Dock Notes affects three installs, but Harbor Capture’s two carry the simulated known-exploitation flag.” Clear the KEV restriction, keep the device filter, and show the order. One finding on two Macs counts twice. Prioritize Capture. |
-| 8:00–10:00 | 7 · Devices › Export CSV | “Give the help desk the two-Mac list for Capture 4.7.0.” On Devices, recheck the Addigy connection and the selected 4.7.0 build before exporting. Stop if more than two Macs appear. Open the CSV and verify both rows, connection and blank Jamf IDs. After a simulated update outside LoonInspect, the next sweep leaves only Edit-Pro on 4.7.0. Assign that follow-up. |
+| 0:00–1:00 | 1 · Connection | “Whose Macs are these?” The token identifies North Pier Studio. Only the first sweep confirms the reads work. The Studio Macs policy has three managed Macs. |
+| 1:00–2:00 | 2 · Baseline | “Can we repeat that inventory?” Point to Edit-Pro, Lobby-Mini and Studio-Air. The second sweep sees the same three device IDs and records no changes. |
+| 2:00–3:30 | 3 · Studio-Air | “The OS advanced while Harbor Capture went backwards.” Show macOS 27.2 → 27.2.1, Capture 4.8.0 → 4.7.0 and findings 1 → 2. The simulated observation was December 25 at 01:00 UTC. |
+| 3:30–5:00 | 4 · Explain | “The model saw two OS versions and a related app change.” The reply is scripted. The hostname, serial, agent ID and app name stayed out of this request. Nothing proves the OS update caused the rollback. |
+| 5:00–6:30 | 5 · Affected Macs | “Who else has this build?” Check Harbor Capture.app 4.7.0 and the fictional finding. Only Studio-Air and Edit-Pro are in scope. The Jamf Mac has the same build. |
+| 6:30–8:00 | 6 · Priority | “Dock Notes affects three installs, but Harbor Capture’s two carry the simulated known-exploitation flag.” One finding on two Macs counts twice. Prioritize Capture. |
+| 8:00–10:00 | 7 · Export and follow-up | “Give the help desk the two-Mac list for Capture 4.7.0.” Open the original CSV. Verify both names, the Addigy connection and blank Jamf IDs. After a simulated external update the fourth sweep leaves only Edit-Pro on 4.7.0. Assign that follow-up. |
+
+## Check the same seven steps in the product
+
+The test does not populate a running installation. For a separate, authorized check, use an active
+[saved Addigy preview connection](addigy-preview.md#1-turn-it-on-and-off) and an administrator account
+with connection editing, sync, device, application and vulnerability access. Check that OS and application
+changes are tracked, **Current findings** is available and a corpus has assessed the builds. For a model
+answer, use an approved provider with AI features, inference consent and Explain enabled. Allow time for
+each sweep to finish. Substitute the test site's own connection, apps, changes, dates and expected Macs
+for the examples below. Use the offline replay for any evidence the site lacks.
+
+1. **Connect.** In **Settings › Connections**, choose **Edit** on the saved Addigy row, then
+   **Test connection**. Compare the organization ID with Addigy. Choose **Cancel** to leave the
+   credentials unchanged, then **Sync now** on that row. Check policy membership in **Devices › Groups**.
+2. **Baseline.** Go to **Devices › Applications › Installed Apps**. Open **Edit device filter**,
+   select **Addigy preview test (synthetic)** under **Connection** and press **Apply device filter**.
+   Note the number shown as **connection N** under **Device scope**. This is a local identifier,
+   separate from Addigy's organization ID. Click the **Devices** count next to **Dock Notes.app**,
+   an app on all three Macs. Clear the **Running Dock Notes.app** chip to see the whole connection.
+   Confirm **connection N** and the three names. Keep this list open. In another tab, repeat
+   **Sync now** with unchanged inventory, then refresh the list. Check **Recent changes** on
+   the Macs for unexpected entries.
+3. **Detect.** After a known inventory change and another **Sync now**, refresh the filtered list
+   and open **Studio-Air**. In **History**, compare **Observed** times, OS versions and open findings.
+   Find the app version change in **Recent changes**. Its **Collected** time is when LoonInspect
+   recorded it. Hover over that time for the Mac's report time.
+4. **Explain.** On the OS version row in **Recent changes**, use the **Explain this** question
+   mark beside the time. Compare **Model summary** with **Verified facts**. If the control says
+   **What is this?** or the model returns no summary, show facts alone.
+5. **Identify.** In **Posture › Vulnerabilities › Current findings**, open **All Macs** (or
+   **Device filter applied**), select the same **Connection** and press **Apply device filter**.
+   Choose **By build** and **On CISA KEV**. Read the 4.7.0 count without following its link.
+   Leave this tab open. In another tab, repeat step 2 through **Apply device filter** on
+   **Installed Apps**.
+   Open the **Harbor Capture.app** name and choose **→ Devices** on its **4.7.0** row.
+   Verify **connection N**, **Running Harbor Capture.app 4.7.0**, Studio-Air and Edit-Pro.
+   This route carries both the connection and the selected build to Devices.
+6. **Prioritize.** Return to the findings tab. Press **On CISA KEV** again to clear it, keeping
+   **Device filter applied**. Switch to **By app**. Compare the two exposed Capture installs
+   with Dock Notes' three and confirm the order.
+7. **Export.** Return to the **→ Devices** list from step 5, or repeat its **Installed Apps** route.
+   Before pressing **Export CSV (2 devices)**, verify the same connection number, 4.7.0 chip and
+   exactly the two expected names. Stop on any mismatch. Check the downloaded **Hostname**,
+   **Connection** and **Jamf ID** columns. After an approved external update and the next
+   **Sync now**, reload the same filtered list to identify who still needs the update.
 
 **Share safely.** The CSV is an inventory list with per-Mac counts. Include the selected app, build,
 connection and observation time in the accompanying ticket. Real exports contain serial numbers and
