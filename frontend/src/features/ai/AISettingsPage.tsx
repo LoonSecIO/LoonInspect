@@ -82,12 +82,21 @@ const SETTLE_MS = 5000;
  * so a Save that changed nothing about the endpoint sends fm serve nothing. A failure replaces
  * the last verdict; nothing reads as met after one. A check's answer is the card as the server
  * held it when the check ended, so it is newer than any read that started while the check ran,
- * and such a read does not put back what it found. The answer lands unless the card was saved
- * again while the check ran: it can then be about the card as it was, so nothing of it is shown
- * and the card is read as it stands. Either way the press has its answer, and the reading says
- * so (`checked`) for as long as the saved card is the one that answer is about.
+ * and such a read does not put back what it found. The answer lands unless a Save moved the
+ * card's endpoint while the check ran (`endpointNow`: the address, the model and the reach, which
+ * is what the server keeps a measurement by): it can then be about the card as it was, so nothing
+ * of it is shown and the card is read as it stands. A Save that left all three as they were is
+ * still the card that was measured, and the answer, a failure too, is that press's answer. Either
+ * way the press has its answer, and the reading says so (`checked`) until the card is next saved.
  */
-function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => string, mayMeasure: boolean, locale: Locale) {
+function useAppleRequirements(
+  shown: boolean,
+  stamp: string,
+  stampNow: () => string,
+  endpointNow: () => string,
+  mayMeasure: boolean,
+  locale: Locale
+) {
   const copy = appleRequirementsCopy(locale);
   const [reading, setReading] = useState<AppleReading>(null);
   const [checking, setChecking] = useState(false);
@@ -120,7 +129,13 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
-    const newest = () => ask === asks.current && !checkRunning.current;
+    // One that is shown also ends the block's being busy: it can still be busy for the read
+    // after a check, which gave way to this one.
+    const newest = () => {
+      const shown = ask === asks.current && !checkRunning.current;
+      if (shown) setChecking(false);
+      return shown;
+    };
     return getAppleRequirements().then(
       (body) => land(newest(), body, copy.loadFailed),
       (error: unknown) => fail(newest(), error, copy.loadFailed)
@@ -129,7 +144,7 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
 
   /** One measurement. True when it was of the card as it stands at the end, so its answer landed. */
   async function measure(): Promise<boolean> {
-    const asked = stampNow();
+    const asked = endpointNow();
     setChecking(true);
     setAnsweredFor(null);
     let answer: () => void;
@@ -142,16 +157,24 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
     checkRunning.current = null;
     // A read still in flight was asked before this answer was made, so it is the older one.
     asks.current += 1;
-    const same = asked === stampNow();
+    const same = asked === endpointNow();
     // An answer about a card a Save has since moved is not shown: the card as it stands is read.
-    // The block stays busy until that read is in, or what it showed before the press would be
-    // back on the page for that long, a failure announced a second time among it.
+    // The block stays busy until a read of it is shown, or what it showed before the press would
+    // be back on the page for that long: a failure announced a second time, or the verdict of the
+    // card as it was said as this one's.
+    let shown = same;
     if (same) {
       measurements.current += 1;
       answer();
-    } else await read();
-    // Unless that read gave way to a newer press, which is busy and says when it has its own answer.
-    if (!checkRunning.current) {
+    } else {
+      const ask = asks.current + 1;
+      await read();
+      shown = ask === asks.current;
+    }
+    // Unless that read gave way to a newer one, sent by a Save or by the page. A measurement
+    // that follows such a read is busy and says when it has its own answer; without one, the
+    // newer read ends the busy state when it is shown, and nothing is said.
+    if (shown) {
       setChecking(false);
       setAnsweredFor(stampNow());
     }
@@ -352,11 +375,17 @@ export function AISettingsPage() {
   // three; Save, Remove and Load models do not, and no other card reads this.
   const appleSaved = saved.apple_fm;
   const appleStamp = (card: SavedConfig | undefined) => (card ? [card.baseUrl, card.model, card.hostReach, card.updatedAt].join(" ") : "");
+  // What a measurement is of, as the server compares it when the card is saved: the address, the
+  // model and the reach, with the provider's own reach where the row has none. A Save that
+  // changes none of the three keeps the card's measurement, so a check then out is still of it.
+  const appleReach = providers?.entries.find((e) => e.provider === "apple_fm")?.usesHostReach ? "docker_desktop" : "custom";
+  const appleEndpoint = (card: SavedConfig | undefined) => (card ? [card.baseUrl, card.model, card.hostReach ?? appleReach].join(" ") : "");
   const appleShown = providers !== null && provider === "apple_fm" && offeredProviders(detection, saved).includes("apple_fm");
   const apple = useAppleRequirements(
     appleShown,
     appleStamp(appleSaved),
     () => appleStamp(savedLatest.current.apple_fm),
+    () => appleEndpoint(savedLatest.current.apple_fm),
     canWrite && flagOn && consent === true,
     locale
   );

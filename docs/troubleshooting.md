@@ -2596,11 +2596,15 @@ A **Save** that leaves the card without a measurement starts one. The page says 
 requirements above* or *The context window could not be measured*, with the reason under
 Requirements. **Send** stays off until all three are met.
 
-A **Save** pressed while the window is being measured waits for that measurement to end,
-then measures the card as it was saved if it has no measurement. If the page says *The
-card was saved with other settings while the measurement ran*, that result was for the
-card as it was and nothing was kept; choose **Check requirements** again if the page is
-not already measuring.
+A **Save** pressed while the window is being measured waits for that measurement to end.
+If the Save changed the address, the model or the reach, the measurement was of the card
+as it was: the page shows nothing of it, and measures the card as saved if it has no
+measurement. If the Save changed none of the three, the measurement was of this card, and
+its result is what the page says, a failure included; the card is not measured a second
+time, so choose **Check requirements** to try again. If the page says *The card was saved
+with other settings while the measurement ran*, that result was for the card as it was
+and nothing was kept; choose **Check requirements** again if the page is not already
+measuring.
 
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.

@@ -658,6 +658,7 @@ describe("the Apple card in Settings", () => {
     const checks = heldChecks();
     await screen.findByText(/has not been measured/);
     fireEvent.click(button("Check requirements"));
+    fireEvent.change(screen.getByDisplayValue(apple.baseUrl), { target: { value: "http://localhost:1976/v1" } });
     fireEvent.click(button("Save"));
     await screen.findByText("Saved on this server.");
     fireEvent.click(button("Withdraw consent"));
@@ -672,11 +673,119 @@ describe("the Apple card in Settings", () => {
     expect(button("Check requirements").disabled).toBe(true);
   });
 
+  it.each([
+    // The card as it stands is then measured, once, and that answer is said.
+    ["has no measurement there", reading([macos, chip, unmeasured]), 2],
+    // Nothing is measured, and no read is anyone's answer to a press: the block is just not busy.
+    ["is already measured there", met, 1]
+  ] as const)("stays busy, and says nothing of the card as it was, when a newer read overtakes the one after a check of a card that moved and %s", async (_case, there, measuredTimes) => {
+    const metLine = "All three requirements are met for the saved card.";
+    // The card was measured where it was first saved, and reads as met there.
+    const state = page(met);
+    const checks = heldChecks();
+    await screen.findByText("Apple M2: M2 or newer. Read from this Mac.");
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    const said: string[] = [];
+    new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
+
+    fireEvent.click(button("Check requirements"));
+    fireEvent.change(screen.getByDisplayValue(apple.baseUrl), { target: { value: "http://localhost:1976/v1" } });
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(calls(APPLE_CARD)).toHaveLength(1));
+    await waitFor(() => expect(button("Save").getAttribute("aria-disabled")).toBeNull());
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await Promise.resolve(); });
+    state.requirements = there;
+
+    // From here each read waits to be let through, in the order it was sent.
+    const rest = vi.mocked(apiRequest).getMockImplementation();
+    if (!rest) throw new Error("the page's fixture is missing");
+    const gates: Array<() => void> = [];
+    let through = 0;
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path === REQUIREMENTS) await new Promise<void>((open) => { gates.push(open); });
+      return rest(path, opts);
+    });
+    const letThrough = (upTo: () => number) => act(async () => {
+      while (through < upTo()) gates[through++]();
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    // The check's answer is about the card as it was, so the card is read. Before that read is
+    // in, the card is saved a second time, which sends reads of its own.
+    await checks.answer(0, met);
+    expect(gates).toHaveLength(1);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(calls(APPLE_CARD)).toHaveLength(2));
+    await waitFor(() => expect(gates.length).toBeGreaterThanOrEqual(2));
+
+    // The first read comes in, overtaken, and is not shown. What is on the page is still the card
+    // as it was: the block stays busy, and that card's verdict is not said as this one's.
+    await letThrough(() => 1);
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(status.textContent).toBe("Measuring the context window…");
+    expect(said).not.toContain(metLine);
+    expect(within(card).queryByRole("alert")).toBeNull();
+
+    // The newer reads come in, and one of them is shown.
+    await waitFor(async () => {
+      await letThrough(() => gates.length);
+      expect(calls(CHECK)).toHaveLength(measuredTimes);
+      expect(status.textContent).toBe(measuredTimes === 2 ? "Measuring the context window…" : "");
+    });
+    expect(said).not.toContain(metLine);
+    if (measuredTimes === 2) {
+      state.requirements = met;
+      await checks.answer(1, met);
+      await letThrough(() => gates.length);
+      expect(status.textContent).toBe(metLine);
+    } else {
+      expect(button("Check requirements").getAttribute("aria-disabled")).toBeNull();
+    }
+    expect(calls(CHECK)).toHaveLength(measuredTimes);
+  });
+
+  it("keeps a check's failure when a Save that left the endpoint as it was is made while it runs", async () => {
+    const reason = "Connection refused. Check that the endpoint is running and its port is reachable.";
+    const metLine = "All three requirements are met for the saved card.";
+    // The card was measured before, and that verdict is what a read still answers with.
+    page(met);
+    const checks = heldChecks();
+    await screen.findByText("Apple M2: M2 or newer. Read from this Mac.");
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    const said: string[] = [];
+    new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
+
+    // Saved with the same address, model and reach: the server keeps the card's measurement, so
+    // the check that is out is still about this card, and its answer is this press's answer.
+    fireEvent.click(button("Check requirements"));
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved on this server.");
+    expect(calls(APPLE_CARD)[0][1]).toMatchObject({ method: "PUT", json: { baseUrl: apple.baseUrl, model: apple.model } });
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await Promise.resolve(); });
+
+    // It could not finish. That is said, and the verdict from before is not said as this press's.
+    await checks.answer(0, { ...met, measurementError: reason });
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(within(card).getByRole("alert").textContent).toBe(appleRequirementsEnglish.measurementError(reason));
+    expect(status.textContent).toBe("");
+    expect(said).not.toContain(metLine);
+    expect(screen.getByText(appleRequirementsEnglish.nearNotMeasured)).toBeTruthy();
+    expect(screen.queryByText(appleRequirementsEnglish.nearMet)).toBeNull();
+    // The Save measures nothing more: this card was tried a moment ago.
+    expect(calls(CHECK)).toHaveLength(1);
+  });
+
   it("asks for one measurement when Save is chosen twice while a check is out", async () => {
     page(reading([macos, chip, unmeasured]));
     const checks = heldChecks();
     await screen.findByText(/has not been measured/);
     fireEvent.click(button("Check requirements"));
+    // The first Save moves the card to another address; the second saves it there again.
+    fireEvent.change(screen.getByDisplayValue(apple.baseUrl), { target: { value: "http://localhost:1976/v1" } });
     for (let save = 1; save <= 2; save += 1) {
       fireEvent.click(button("Save"));
       await waitFor(() => expect(calls(APPLE_CARD)).toHaveLength(save));
@@ -697,6 +806,7 @@ describe("the Apple card in Settings", () => {
     const card = requirementsCard("Requirements");
     const status = within(card).getByRole("status");
     fireEvent.click(button("Check requirements"));
+    fireEvent.change(screen.getByDisplayValue(apple.baseUrl), { target: { value: "http://localhost:1976/v1" } });
     for (let save = 1; save <= 2; save += 1) {
       fireEvent.click(button("Save"));
       await waitFor(() => expect(calls(APPLE_CARD)).toHaveLength(save));
