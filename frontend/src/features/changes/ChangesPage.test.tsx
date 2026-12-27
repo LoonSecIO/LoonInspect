@@ -436,3 +436,77 @@ it("shows the device filter once, and its × takes it off", async () => {
   expect(screen.queryByText(en.scopeBar.title)).toBeNull();
   expect(vi.mocked(listChanges).mock.calls.at(-1)![0].changedTo).toBe("27.2.1");
 });
+
+const finance = {
+  q: null, artifact: null, level: null, section: null, change: null, model: null, osVersion: null,
+  department: "5", connectionId: 7, managed: null, departmentName: "Finance", since: null
+};
+function departmentQuestion(outcome: "applied" | "proposed" = "applied") {
+  vi.mocked(getChangePolicy).mockResolvedValue({ ...policy, knownDepartments: [
+    { connectionId: 7, id: "5", name: "Finance" }, { connectionId: 8, id: "5", name: "Sales" }
+  ] });
+  vi.mocked(getPromptStatus).mockResolvedValue({ available: true, reason: null, providers: [{ provider: "apple_fm", model: "system" }] });
+  vi.mocked(askPrompt).mockResolvedValue({ outcome, unsupported: null, repairs: [], widening: [], summary: null,
+    filters: finance, provider: "apple_fm", model: "system", destination: "local", latencyMs: 412, error: null });
+}
+async function askFinance(words = en.changes.prompt) {
+  fireEvent.change(await screen.findByLabelText(words.label), { target: { value: "which apps changed in Finance" } });
+  fireEvent.click(screen.getByRole("button", { name: words.ask }));
+}
+it.each(["en", "de"] as const)("applies the department pair and labels it on the right server in %s", async locale => {
+  localStorage.setItem("locale", locale);
+  const tc = (locale === "de" ? de : en).changes;
+  departmentQuestion();
+  open();
+  await askFinance(tc.prompt);
+  await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 7, department: "5" }));
+  expect(screen.getByTestId("query").textContent).toContain("connectionId=7");
+  expect(screen.getByTestId("query").textContent).toContain("department=5");
+  expect(screen.getByText(tc.hiddenChips.departmentNamed("Finance"))).toBeTruthy();
+  expect(screen.getByText(tc.prompt.readbackDepartmentNamed("Finance") + ", " + tc.historical.connection + " 7", { exact: false })).toBeTruthy();
+  expect(screen.queryByText(/Sales/)).toBeNull();
+  fireEvent.change(screen.getByLabelText(tc.historical.connection), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: tc.historical.apply }));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 7, department: "5" });
+});
+
+it("leaves an existing connection intact when the department belongs elsewhere", async () => {
+  departmentQuestion();
+  open("?connectionId=8&department=5");
+  expect(await screen.findByText(en.changes.hiddenChips.departmentNamed("Sales"))).toBeTruthy();
+  await askFinance();
+  await screen.findByText(/department conflicts/);
+  expect(screen.getByTestId("query").textContent).toBe("?connectionId=8&department=5");
+  expect(listChanges).toHaveBeenCalledTimes(1);
+});
+
+it("checks the connection again when applying a pending department proposal", async () => {
+  departmentQuestion("proposed");
+  open();
+  await askFinance();
+  const apply = await screen.findByRole("button", { name: en.changes.prompt.applyProposal });
+  fireEvent.change(screen.getByLabelText(en.changes.historical.connection), { target: { value: "8" } });
+  fireEvent.click(screen.getByRole("button", { name: en.changes.historical.apply }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0].connectionId).toBe(8));
+  fireEvent.click(apply);
+  await screen.findByText(/department conflicts/);
+  expect(screen.getByTestId("query").textContent).toBe("?connectionId=8");
+});
+
+it("keeps the paired department when removing a subject from a copied URL", async () => {
+  departmentQuestion();
+  open("?changedTo=27.2.1&department=5&connectionId=7&subjectKind=computer&subjectId=42");
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp("^" + en.changes.subjectChip("Synthetic Mac")) }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ subjectId: undefined, department: "5", connectionId: 7 }));
+});
+
+it.each(["?department=5", "?department=5&connectionId=9"])("never borrows a catalog name for %s", async search => {
+  vi.mocked(getChangePolicy).mockResolvedValue({ ...policy, knownDepartments: [
+    { connectionId: 7, id: "5", name: "Finance" }, { id: "5", name: "Finance" }
+  ] });
+  open(search);
+  await screen.findByRole("option", { name: "Operating system" });
+  expect(screen.getByText(en.changes.hiddenChips.department("5"))).toBeTruthy();
+  expect(screen.queryByText(/Finance/)).toBeNull();
+});

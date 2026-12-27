@@ -1,7 +1,7 @@
 import { en } from "@/i18n/en";
 import { useLocale } from "@/i18n/LocaleContext";
 import { Button } from "@/components/ui/button";
-import { changeComparison, isDateOperator, isScopeGroup, newRule, operators, scopeFields, type ScopeMode, type ScopeField, type ScopeGroup, type ScopeNode, type ScopeOperator, type ScopeRule } from "./deviceScope";
+import { changeComparison, isDateOperator, isScopeGroup, isUnitField, newRule, operators, scopeFields, type ScopeMode, type ScopeField, type ScopeGroup, type ScopeNode, type ScopeOperator, type ScopeRule } from "./deviceScope";
 import type { ScopeOptions } from "./patchPlanTypes";
 import { scopeEditorCopy } from "./scopeEditorCopy";
 
@@ -52,9 +52,11 @@ export function ScopeRuleEditor({ id, node, mode, connectionId, options, words =
       {scopeFields.filter(([key]) => key !== "attribute" && (mode !== "smart_group" || key !== "managed" || node.field === "managed")).map(([key]) => <option key={key} value={key}>{words.fields[key]}</option>)}
     </select>
     {node.field === "ea" && <input aria-label={words.condition(id, words.attribute)} className={scopeInput} list="patch-scope-attributes" placeholder={words.eaKey} value={node.key} onChange={e => update({ key: e.target.value })} />}
-    <select aria-label={words.condition(id, words.comparison)} className={scopeInput} value={node.operator} onChange={e => { const operator = e.target.value as ScopeOperator; update(changeComparison(node, operator)); }}>
+    <select aria-label={words.condition(id, words.comparison)} className={scopeInput} value={node.operator} onChange={e => onChange(changeComparison(node, e.target.value as ScopeOperator))}>
       {operators(node.field).map(op => <option key={op} value={op}>{words.ops[op]}</option>)}
     </select>
+    {isUnitField(node.field) && node.operator !== "unknown" &&
+      <UnitPicker node={node} id={id} words={words} options={options} connectionId={connectionId} onChange={onChange} />}
     {node.operator !== "unknown" && (node.field === "group" ? <>
       {options && <select aria-label={words.condition(id, words.group)} className={scopeInput} value={node.key && node.value ? `${node.key}:${node.value}` : ""}
         onChange={e => { const [key, value] = e.target.value.split(":"); update({ key: key ?? "", value: value ?? "" }); }}>
@@ -70,4 +72,49 @@ export function ScopeRuleEditor({ id, node, mode, connectionId, options, words =
     {isDateOperator(node.operator) && <span className="w-full text-xs text-muted-foreground">{words.dateHelp}</span>}
     {node.field === "ea" && ["like", "not_like", "matches_regex", "does_not_match_regex"].includes(node.operator) && <span className="w-full text-xs text-muted-foreground">{node.operator.includes("regex") ? words.regexHelp : words.likeHelp}</span>}
   </div>;
+}
+
+/** The unit id remains editable even when Jamf has not supplied names. Only a
+ *  server advertising orgUnits can distinguish two servers' copies of one id. */
+function UnitPicker({ node, id, words, options, connectionId, onChange }: {
+  node: ScopeRule; id: string; words: typeof en.scopeBar; options?: ScopeOptions; connectionId?: number | null;
+  onChange: (rule: ScopeRule) => void;
+}) {
+  if (!options || !Array.isArray(options.orgUnits)) return <>
+    {node.unitConnectionId && <span>{words.connection(node.unitConnectionId)}</span>}
+    {options && <span role="status" className="text-xs">{words.unitLegacy}</span>}
+  </>;
+  const servers = new Map(options.connections.filter(c => c.provider === "jamf").map(c => [c.id, c.name]));
+  const units = options.orgUnits.filter(unit => unit.kind === node.field && servers.has(unit.connectionId)
+    && (!connectionId || unit.connectionId === connectionId));
+  const selected = units.findIndex(unit => unit.id === node.value && unit.connectionId === node.unitConnectionId);
+  const missing = node.unitConnectionId !== undefined && !servers.has(node.unitConnectionId);
+  return <>
+    {units.length > 0 && <select className={scopeInput} aria-label={words.condition(id, words.selectUnit)}
+      value={selected} onChange={event => {
+        const unit = units[Number(event.target.value)];
+        if (unit) onChange({ ...node, unitConnectionId: unit.connectionId, value: unit.id });
+      }}>
+      <option value={-1} disabled>{words.selectUnit}</option>
+      {units.map((unit, index) => <option key={`${unit.connectionId}:${unit.id}`} value={index}>
+        {unit.name} · {servers.get(unit.connectionId)} · #{unit.id}
+      </option>)}
+    </select>}
+    <select className={scopeInput} aria-label={words.condition(id, words.connectionId)}
+      value={node.unitConnectionId ?? ""} onChange={event => {
+        const next = { ...node };
+        if (event.target.value) next.unitConnectionId = Number(event.target.value);
+        else delete next.unitConnectionId;
+        onChange(next);
+      }}>
+      <option value="">{words.anyConnection}</option>
+      {missing && node.unitConnectionId && <option disabled value={node.unitConnectionId}>{words.connection(node.unitConnectionId)}</option>}
+      {[...servers].map(([key, name]) => <option key={key} value={key}>{name} · #{key}</option>)}
+    </select>
+    {missing && <span role="alert" className="w-full text-xs">{words.unitMissing}</span>}
+    {options.orgUnitsTruncated && <span role="status" className="w-full text-xs">{words.unitTruncated}</span>}
+    {!node.unitConnectionId && !connectionId && <span className="text-xs text-muted-foreground">{words.unitHelp}</span>}
+    {node.operator === "is_not" && node.unitConnectionId && !connectionId &&
+      <span className="text-xs text-muted-foreground">{words.unitExclusion}</span>}
+  </>;
 }

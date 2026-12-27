@@ -25,7 +25,7 @@ import {
   detailText,
   diffLines,
   kindsRecordedBy,
-  departmentNamesFromPolicy,
+  departmentNameFromPolicy,
   labelsFromPolicy,
   SECTION_ORDER,
   changeLabel,
@@ -63,9 +63,6 @@ export function ChangesPage() {
   const [draftQuery, setDraftQuery] = useState(filters.q ?? "");
   const [draftArtifact, setDraftArtifact] = useState(filters.artifact ?? "");
   const [labels, setLabels] = useState<LabelMap>({});
-  // Department id to name, for the chip a `department` filter shows (#450). Empty until the
-  // policy document loads, and for any id whose name is not unambiguous: then the id shows.
-  const [departmentNames, setDepartmentNames] = useState<Record<string, string>>({});
   // Re-runs the fetch when the filters did not move — see `applyPrompt`.
   const [reloadToken, setReloadToken] = useState(0);
   // The Prompt bar's session, which Clear replaces, and whether it has been used since.
@@ -113,7 +110,6 @@ export function ChangesPage() {
         setPolicy(policy);
         setPolicyError(false);
         setLabels(labelsFromPolicy(policy));
-        setDepartmentNames(departmentNamesFromPolicy(policy));
       })
       .catch(() => {
         if (!cancelled) setPolicyError(true);
@@ -228,7 +224,9 @@ export function ChangesPage() {
   // device page's "all changes on this Mac" link, a pasted URL — it goes with the subject.
   function clearSubject() {
     const { connectionWasSet, ...state } = location.state ?? {};
-    update({ subjectId: undefined, subjectKind: undefined, connectionId: connectionWasSet === true ? filters.connectionId : undefined }, state);
+    // A pasted link also needs its connection while it still names a department.
+    const keepConnection = connectionWasSet === true || (connectionWasSet === undefined && !!filters.department);
+    update({ subjectId: undefined, subjectKind: undefined, connectionId: keepConnection ? filters.connectionId : undefined }, state);
   }
 
   const canClear = filterDraftDirty || hasSomethingToClear(filters, { q: draftQuery, artifact: draftArtifact }, promptUsed);
@@ -259,7 +257,10 @@ export function ChangesPage() {
       osVersion: words.osVersion,
       fileVault: (value) => words.fileVault(tc.fileVaultStates[value] ?? value),
       site: words.site,
-      department: (value) => (departmentNames[value] ? words.departmentNamed(departmentNames[value]) : words.department(value)),
+      department: (value) => {
+        const name = departmentNameFromPolicy(policy, filters.connectionId, value);
+        return name ? words.departmentNamed(name) : words.department(value);
+      },
       managed: (value) => (value === "false" ? words.unmanaged : words.managed),
       // Never the token itself, which names nobody a reader can recognise.
       user: (value) => userChipLabel(value, userFilter, words.person)
@@ -273,7 +274,7 @@ export function ChangesPage() {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, t, locale, departmentNames, userFilter, scopeInPanel]);
+  }, [filters, tc, t, locale, policy, userFilter, scopeInPanel]);
 
   const sectionLabels = useMemo(
     () => ({

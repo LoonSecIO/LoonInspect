@@ -5,7 +5,9 @@ import { askPrompt, getPromptStatus } from "@/features/changes/api";
 import { PromptAnswer } from "@/features/changes/PromptAnswer";
 import {
   browserZone,
+  departmentConflict,
   failureReason,
+  filtersFromPrompt,
   filtersOnArrival,
   isPromptStatus,
   MAX_QUESTION_CHARS,
@@ -127,8 +129,11 @@ interface PromptSessionProps {
  * over the page the operator just cleared.
  */
 function PromptSession({ providers, provider, onProvider, filters, onApply, onUse }: PromptSessionProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const tp = t.changes.prompt;
+  const conflict = locale === "de"
+    ? "Die Abteilung passt nicht zum aktuellen Filter. Prüfen Sie die Verbindungs-ID und den Gerätefilter und stellen Sie die Frage erneut."
+    : "The department conflicts with the current selection. Check Connection ID and the device filter, then ask again.";
   const questionId = useId();
   const modelId = useId();
 
@@ -212,6 +217,10 @@ function PromptSession({ providers, provider, onProvider, filters, onApply, onUs
       setStale(true);
       return;
     }
+    if (response.filters?.department && departmentConflict(filters, filtersFromPrompt(response.filters))) {
+      setRefusal(conflict);
+      return;
+    }
     // Auto-apply (ruled 2026-09-14): the controls move, and the normal fetch runs.
     if (next !== null) {
       setApplied(next);
@@ -225,6 +234,10 @@ function PromptSession({ providers, provider, onProvider, filters, onApply, onUs
   function applyProposal() {
     const next = result === null ? null : proposedFilters(result);
     if (next === null) return;
+    if (departmentConflict(filters, next)) {
+      setRefusal(conflict);
+      return;
+    }
     setApplied(next);
     latestApply.current(next);
   }

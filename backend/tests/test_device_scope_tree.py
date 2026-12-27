@@ -65,3 +65,50 @@ def test_smart_group_rules_cannot_hide_managed_inside_brackets():
     scope = DeviceScope(mode="smart_group", rules=[{"field": "inventory", "operator": "after", "value": "2024-02-29"}])
     assert "Smart group style: managed devices only." in scope_description(scope)
     assert scope_description(scope)[-1] == "inventory after 2024-02-29 (UTC; selected day excluded)"
+
+
+@pytest.mark.parametrize("field", ["department", "building"])
+def test_unit_scope_keeps_legacy_json_and_marks_the_difference_in_plan_text(field):
+    rules = [
+        {"field": field, "value": "17"},
+        {"field": field, "value": "17", "operator": "is_not", "unitConnectionId": 9},
+        {"field": field, "value": "7", "operator": "contains", "unitConnectionId": 2147483647},
+        {"field": field, "operator": "unknown"},
+    ]
+    scope = DeviceScope(rules=[{"match": "any", "rules": rules}])
+    stored = scope.model_dump(by_alias=True)["rules"][0]["rules"]
+    assert "unitConnectionId" not in stored[0] and "unitConnectionId" not in stored[3]
+    assert stored[1]["unitConnectionId"] == 9 and stored[2]["unitConnectionId"] == 2147483647
+    assert DeviceScope.model_validate_json(scope.model_dump_json(by_alias=True)) == scope
+    assert scope_description(scope)[-6:] == [
+        "OR (",
+        f"  {field} ID (any connection) is 17",
+        f"  {field} ID [Jamf connection 9] is not 17",
+        f"  {field} ID [Jamf connection 2147483647] contains 7",
+        f"  {field} unknown",
+        ")",
+    ]
+
+
+@pytest.mark.parametrize("connection", [False, True, "1", 1.0, 3.2, 0, -1, 2147483648, None])
+def test_unit_connection_id_is_an_optional_positive_integer(connection):
+    with pytest.raises(ValidationError):
+        DeviceScope(rules=[{"field": "department", "value": "7", "unitConnectionId": connection}])
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"field": "department", "operator": "unknown", "unitConnectionId": 1},
+        {"field": "building", "operator": "unknown", "key": "1"},
+        {"field": "department", "value": "7", "key": "1"},
+        {"field": "building", "value": "7", "unitConnectionId": 1, "key": "1"},
+        {"field": "site", "value": "North", "unitConnectionId": 1},
+        {"field": "group", "value": "7", "key": "1", "unitConnectionId": 1},
+        {"field": "ea", "value": "yes", "key": "ring", "unitConnectionId": 1},
+        {"field": "department", "value": "7", "unitConnectionId": 1, "unit_connection_id": 2},
+    ],
+)
+def test_unit_qualification_cannot_be_ignored_or_repurposed(rule):
+    with pytest.raises(ValidationError):
+        DeviceScope(rules=[{"match": "any", "rules": [rule]}])

@@ -2,7 +2,9 @@ import type { ApplicationRisk, ApplicationScope } from "@/features/devices/appli
 import type { DeviceScope } from "./deviceScope";
 export { defaultScope, readScope } from "./deviceScope";
 export type { DeviceScope, ScopeRule, ScopeGroup, ScopeNode, ScopeField, ScopeOperator } from "./deviceScope";
-export type ScopeOptions = { devices: number; connections: { id: number; name: string }[];
+export type ScopeOptions = { devices: number; connections: { id: number; name: string; provider?: string }[];
+  orgUnits?: { kind: "department" | "building"; connectionId: number; id: string; name: string }[];
+  orgUnitsTruncated?: boolean;
   groups: { connectionId: number; id: string; name: string }[]; attributes: { id: string; name: string }[] };
 export type PlanOption = { source: string; status: string; title: string; reference: string; targetVersion: string;
   url: string; observedAt: string | null; sourceRevision: string; detail: string };

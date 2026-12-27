@@ -1,5 +1,25 @@
+import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
+import { apiRequest } from "@/config/api";
 import { defaultScope, readScope, scopeJson, type DeviceScope, type ScopeRule } from "@/features/catalog/deviceScope";
+import type { ScopeOptions } from "@/features/catalog/patchPlanTypes";
+
+/** The full builder already gets these options. On compact pages read them only
+ *  when an operator opens the relevant filters. An old response has no orgUnits. */
+export function useUnitOptions(enabled: boolean) {
+  const [options, setOptions] = useState<ScopeOptions | null>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    apiRequest<ScopeOptions>("/application-patch-plans/scope-options", { signal: controller.signal })
+      .then(data => {
+        if (!controller.signal.aborted) setOptions(Array.isArray(data?.connections) ? data : null);
+      })
+      .catch(() => { if (!controller.signal.aborted) setOptions(null); });
+    return () => controller.abort();
+  }, [enabled]);
+  return options;
+}
 
 export function scopeFromSearchParams(params: URLSearchParams) {
   const raw = params.get("deviceScope");

@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { changeScope, defaultScope, newRule, readScope, scopeSize, type ScopeNode } from "./deviceScope";
+import { changeComparison, changeScope, defaultScope, newRule, readScope, scopeJson, scopeSize, type ScopeNode } from "./deviceScope";
+
+describe("connection-qualified Jamf unit conditions", () => {
+  const unit = { ...newRule("department"), value: "7" };
+  const read = (rule: object) => readScope(JSON.stringify({ rules: [rule] }));
+  it.each(["department", "building"] as const)("keeps a %s ID separate from the root connection and the generic key", field => {
+    const rule = { ...unit, field };
+    expect(read(rule)?.rules[0]).toEqual(rule);
+    for (const operator of ["is", "is_not", "contains"] as const) {
+      const qualified = { ...rule, operator, unitConnectionId: 2147483647 };
+      const scope = { ...defaultScope, connectionId: 3, rules: [{ match: "any" as const, rules: [qualified, rule] }] };
+      expect(readScope(scopeJson(scope))).toEqual(scope);
+      expect(read({ ...rule, operator, unit_connection_id: 2147483647 })?.rules).toEqual([qualified]);
+      const unknown = changeComparison(qualified, "unknown");
+      expect(unknown).toEqual({ ...rule, operator: "unknown", value: "" });
+      expect(read(unknown)?.rules).toEqual([unknown]);
+    }
+  });
+  it("refuses ambiguous keys, invalid connections and qualifiers on unsupported comparisons", () => {
+    for (const id of [null, false, true, "7", -1, 0, 3.5, 2147483648, {}, []]) {
+      expect(read({ ...unit, unitConnectionId: id })).toBeNull();
+    }
+    for (const other of [
+      { key: "7" }, { unitConnectionId: 1, unit_connection_id: 1 }, { field: "site", unitConnectionId: 1 },
+      { field: "group", key: "7", unitConnectionId: 1 }, { operator: "unknown", unitConnectionId: 1 }
+    ]) expect(read({ ...unit, ...other })).toBeNull();
+  });
+});
 
 describe("nested device scope JSON", () => {
   it("retains a registry key and rejects missing keys and range comparisons", () => {

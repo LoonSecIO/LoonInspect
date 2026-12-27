@@ -8,6 +8,7 @@ import {
   answerLines,
   askFailureText,
   browserZone,
+  departmentConflict,
   bannerKind,
   failureReason,
   filtersFromPrompt,
@@ -124,13 +125,14 @@ describe("filtersFromPrompt replaces the page's filters, never merges into them"
 
   // #447: the four a repair can set, and the six it cannot.
   it("carries the dimensions a repair moved a Search into", () => {
-    const answer = { ...WIRESHARK, model: "MacBook Air", osVersion: "26", department: "5", managed: "false" };
+    const answer = { ...WIRESHARK, model: "MacBook Air", osVersion: "26", department: "5", connectionId: 81, managed: "false" };
     expect(filtersFromPrompt(answer)).toMatchObject({
       q: undefined,
       artifact: "Wireshark",
       model: "MacBook Air",
       osVersion: "26",
       department: "5",
+      connectionId: 81,
       managed: "false"
     });
   });
@@ -234,8 +236,11 @@ describe("readback — the handoff's describe(), in the page's labels", () => {
     );
     expect(readback({ managed: "false" }, en.changes)).toBe("Showing changes on Macs not managed by MDM");
     // #450: the name the server resolved, when it resolved one; the id otherwise.
-    expect(readback({ department: "5", departmentName: "Engineering : Product" }, en.changes)).toBe(
-      "Showing changes on Macs in department “Engineering : Product”"
+    expect(readback({ department: "5", connectionId: 7, departmentName: "Engineering : Product" }, en.changes)).toBe(
+      "Showing changes on Macs in department “Engineering : Product”, Connection ID 7"
+    );
+    expect(readback({ department: "5", departmentName: "Finance" }, en.changes)).toBe(
+      "Showing changes on Macs in Jamf department 5"
     );
     expect(readback({ managed: "true" }, en.changes)).toBe("Showing changes on Macs managed by MDM");
     expect(readback({ model: "Mac mini" }, de.changes)).toBe("Angezeigt werden Änderungen auf Macs mit Modell „Mac mini“");
@@ -909,6 +914,36 @@ describe("isPromptResult — a 200's body is checked before anything reads it", 
         deviceTimeMoved: true
       }
     })
+  });
+
+  it("binds an applied or proposed department to one connection and checks the summary", () => {
+    const filters = { ...WIRESHARK, department: "5", departmentName: "Finance", connectionId: 1 };
+    const reply = { ...withDevices, filters };
+    expect(isPromptResult(reply)).toBe(true);
+    expect(filtersOnArrival(reply)).toMatchObject({ connectionId: 1, department: "5" });
+    expect(proposedFilters({ ...reply, outcome: "proposed" })).toMatchObject({ connectionId: 1, department: "5" });
+    expect(isPromptResult({ ...reply, filters: { ...filters, connectionId: 2 } })).toBe(false);
+    for (const connectionId of [undefined, null, 0, -1, 1.2, 2147483648, "1", true]) {
+      expect(isPromptResult({ ...reply, filters: { ...filters, connectionId } })).toBe(false);
+    }
+    for (const department of [undefined, null, "", " 5 ", "0", "5.0"]) {
+      expect(isPromptResult({ ...reply, filters: { ...filters, department } })).toBe(false);
+    }
+    const legacy = result({ filters: { ...WIRESHARK, department: "5", departmentName: "Finance" } });
+    expect(filtersOnArrival(legacy)).toBeNull();
+    expect(proposedFilters({ ...legacy, outcome: "proposed" })).toBeNull();
+    expect(isPromptResult(result())).toBe(true);
+  });
+
+  it("preserves conflicting connection and current-device filters", () => {
+    const next = { department: "5", connectionId: 7 };
+    expect(departmentConflict({}, next)).toBe(false);
+    expect(departmentConflict({ connectionId: 7 }, next)).toBe(false);
+    expect(departmentConflict({ connectionId: 8 }, next)).toBe(true);
+    expect(departmentConflict({ deviceScope: '{"rules":[],"connectionId":7}' }, next)).toBe(false);
+    expect(departmentConflict({ deviceScope: '{"rules":[],"connectionId":8}' }, next)).toBe(true);
+    expect(departmentConflict({ deviceScope: '{"rules":[{"field":"managed","value":"true"}]}' }, next)).toBe(true);
+    expect(departmentConflict({ deviceScope: '{"rules":[' }, next)).toBe(true);
   });
 
   it("every shape the wire contract names", () => {

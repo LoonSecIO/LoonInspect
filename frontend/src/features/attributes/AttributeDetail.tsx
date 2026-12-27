@@ -5,7 +5,7 @@ import { attributeText } from "./attributeText";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
-import { defaultScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
+import { defaultScope, readScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
 import { DeviceTable } from "@/features/devices/DevicesPage";
 import { DeviceExport } from "@/features/devices/DeviceExport";
 import { deviceFilterParams } from "@/features/devices/api";
@@ -45,6 +45,32 @@ function park(from: Element, narrowing: Narrowing, label: string) {
     box.removeEventListener("blur", release);
   };
   box.addEventListener("blur", release);
+}
+
+// These inventory attributes contain Jamf IDs, which can repeat on another server.
+// An attribute condition itself has no connection, so keep it inside a single server's scope.
+function needsConnection(attribute: string, filter: Filter) {
+  return (attribute === "field:user_and_location.departmentId" || attribute === "field:user_and_location.buildingId")
+    && filter.scope !== null && !filter.scope?.connectionId;
+}
+
+function UnitConnection({ filter }: { filter: Filter }) {
+  const de = useLocale().locale === "de";
+  const [id, setId] = useState("");
+  const next = /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2147483647
+    ? readScope(scopeJson({ ...(filter.scope ?? defaultScope), connectionId: Number(id) })) : null;
+  return <form className="space-y-2 text-sm" onSubmit={event => { event.preventDefault(); if (next) filter.setScope(next); }}>
+    <p>{de
+      ? "Mehrere Jamf-Server können dieselbe ID vergeben. Wählen Sie eine Verbindung, bevor Sie nach einem einzelnen Wert filtern."
+      : "These counts combine IDs across servers. Choose one Jamf connection before filtering by an individual value."}</p>
+    <label>{de ? "Jamf-Verbindungs-ID" : "Jamf connection ID"}{" "}
+      <input className="w-32 rounded border bg-background p-2" inputMode="numeric" maxLength={10}
+        value={id} onChange={event => setId(event.target.value)} />
+    </label>
+    <button type="submit" className="ml-2 underline disabled:opacity-50" disabled={!next}>
+      {de ? "Verbindung verwenden" : "Use connection"}
+    </button>
+  </form>;
 }
 
 function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; attribute: string; filter: Filter; narrowingRef: Narrowing }) {
@@ -94,7 +120,7 @@ function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; att
     {canPie && <button className="underline" onClick={() => setPie(!pie)}>{chartPie ? w.bars : w.pie}</button>}
     {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
     <ul ref={list} className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
-      const next = rule && filter.withRule(rule, true);
+      const next = rule && !needsConnection(attribute, filter) && filter.withRule(rule, true);
       const content = <>
         {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
         <span>{label} ({count}){!next && " · " + w.noExact}</span>
@@ -133,6 +159,7 @@ export function AttributeDetail() {
       actions={<Link className="underline" to={back.to} state={back.state}>
         {back.restores ? inventoryCopy[locale].results : inventoryCopy[locale].allAttributes}</Link>}>
       <ScopeBar key={raw} filter={filter} total={null} />
+      {needsConnection(key, filter) && <UnitConnection key={"unit:" + raw} filter={filter} />}
     </InventoryPanel>
     {filter.scope !== null && <div ref={box => { narrowing.current.box = box; }}>
       <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} narrowingRef={narrowing} />

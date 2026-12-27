@@ -25,6 +25,24 @@ function visit(params: URLSearchParams, page = <Page />) {
 function url() { return new URLSearchParams(document.querySelector("output")!.textContent!); }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
+it("distinguishes qualified and unqualified unit chips, including after adding an exclusion", async () => {
+  vi.mocked(apiRequest).mockResolvedValue({ connections: [{ id: 8, name: "Berlin", provider: "jamf" }], orgUnits: [] });
+  const department = { ...newRule("department"), value: "7" };
+  visit(searchParamsFromScope(new URLSearchParams("mdmConnectionId=5"), { ...defaultScope, rules: [department] }));
+  expect(screen.getByRole("button", { name: "Remove condition Department ID is 7 (Any connection)" })).toBeTruthy();
+  click("Add condition");
+  fireEvent.change(screen.getByLabelText("Condition 2 field"), { target: { value: "department" } });
+  fireEvent.change(await screen.findByLabelText("Condition 2 Connection ID"), { target: { value: "8" } });
+  fireEvent.change(screen.getByLabelText("Condition 2 comparison"), { target: { value: "is_not" } });
+  fireEvent.change(screen.getByLabelText("Condition 2 value"), { target: { value: "7" } });
+  click("Apply condition");
+  expect(scopeFromSearchParams(url())?.rules).toEqual([department, { ...department, operator: "is_not", unitConnectionId: 8 }]);
+  click("Remove condition Department ID is 7 (Any connection)");
+  expect(url().get("mdmConnectionId")).toBe("5");
+  click("Remove condition Department ID is not 7 (connection 8)");
+  expect(url().toString()).toBe("mdmConnectionId=5");
+});
+
 it("round trips nested chips, clears them and applies editor and chart rules", () => {
   const scope = { match: "any" as const, connectionId: 9, rules: [newRule(), { match: "any" as const, rules: [site] }] };
   const params = searchParamsFromScope(new URLSearchParams("q=mac&page=3"), scope);

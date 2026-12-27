@@ -21,7 +21,7 @@ function Location() {
 function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}, history?: (url: URL) => Response | Promise<Response>) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
-    if (url.pathname === "/api/attributes") return Response.json([key, builtin, "group:7:19"].map(id => ({ key: id, label: id, departed: id !== builtin,
+    if (url.pathname === "/api/attributes") return Response.json(Array.from(new Set([key, builtin, "group:7:19", attribute])).map(id => ({ key: id, label: id, departed: id !== builtin,
       chartable, origin: id.startsWith("group:") ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (url.pathname.endsWith("/history")) return history?.(url) ?? Response.json({ since: null, reason: "no_changes_recorded", values: [], days: [] });
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
@@ -325,4 +325,21 @@ it("keeps the keyboard's place when a bucket is pressed as its chart lands, befo
   expect(seen).toEqual([false, "-1", true]);
   const again = await screen.findByRole("button", { name: "Pilot (1)" });
   await waitFor(() => expect(document.activeElement).toBe(again));
+});
+
+it.each(["departmentId", "buildingId"])("requires a connection to narrow the %s chart to an ID", async field => {
+  const unit = "field:user_and_location." + field;
+  const requests = open(() => Response.json({ ...usual, rows: [{ value: "7", count: 1 }] }), unit);
+  const input = await screen.findByLabelText("Jamf connection ID");
+  await screen.findByText(/7 \(1\)/);
+  expect(screen.queryByRole("button", { name: /7 \(1\)/ })).toBeNull();
+  fireEvent.change(input, { target: { value: "23" } });
+  fireEvent.click(screen.getByRole("button", { name: "Use connection" }));
+  fireEvent.click(await screen.findByRole("button", { name: /7 \(1\)/ }));
+  await waitFor(() => {
+    const url = requests().filter(url => url.pathname === "/api/devices").at(-1);
+    const current = JSON.parse(url!.searchParams.get("deviceScope")!);
+    expect(current.connectionId).toBe(23);
+    expect(current.rules).toEqual([expect.objectContaining({ field: "attribute", key: unit, value: "7" })]);
+  });
 });

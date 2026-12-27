@@ -1,14 +1,16 @@
 import { Fragment, useState, type ReactNode } from "react";
-import type { useDeviceScopeBar } from "./useDeviceScopeBar";
+import { useUnitOptions, type useDeviceScopeBar } from "./useDeviceScopeBar";
 import { Button } from "@/components/ui/button";
 import { ScopeRuleEditor } from "@/features/catalog/ScopeGroupEditor";
-import { changeScope, defaultScope, isScopeGroup, newRule, scopeSize, type DeviceScope, type ScopeGroup, type ScopeRule } from "@/features/catalog/deviceScope";
+import { changeScope, defaultScope, isScopeGroup, isUnitField, newRule, scopeSize, type DeviceScope, type ScopeGroup, type ScopeRule } from "@/features/catalog/deviceScope";
 import { useLocale } from "@/i18n/LocaleContext";
 
 export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDeviceScopeBar>; total: number | null }) {
   const words = useLocale().t.scopeBar;
   const { scope, setScope, withRule } = filter;
   const [draft, setDraft] = useState<ScopeRule | null>(null);
+  const editingUnit = isUnitField(draft?.field) && draft?.operator !== "unknown";
+  const options = useUnitOptions(editingUnit);
   const proposed = draft && withRule(draft);
   const conditions = scopeSize(scope ?? defaultScope).conditions;
   function remove(path: number[]) {
@@ -24,7 +26,9 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
     {scope === null ? <span role="alert">{words.invalid}</span> : <>
       {scope && <ScopeConditions scope={scope} remove={remove} />}
       {draft ? <>
-        <ScopeRuleEditor node={draft} id={String(conditions + 1)} mode={scope?.mode} words={words} onChange={setDraft} />
+        <ScopeRuleEditor node={draft} id={String(conditions + 1)} mode={scope?.mode} words={words} onChange={setDraft}
+          options={editingUnit ? options ?? undefined : undefined} connectionId={scope?.connectionId} />
+        {editingUnit && options === null && <span role="alert">{words.unitUnavailable}</span>}
         <Button disabled={!proposed} onClick={() => { if (proposed) { setScope(proposed); setDraft(null); } }}>{words.apply}</Button>
         <Button variant="ghost" onClick={() => setDraft(null)}>{words.cancel}</Button>
       </> : <Button variant="outline" disabled={conditions >= 20}
@@ -49,7 +53,9 @@ export function ScopeConditions({ scope, remove }: { scope: DeviceScope; remove?
         const comparison = node.operator === "within" || node.operator === "older"
           ? words.dayComparison(node.operator, Number(value))
           : [words.ops[node.operator], node.operator !== "unknown" && value].filter(Boolean).join(" ");
-        const label = [words.fields[node.field], key, comparison].filter(Boolean).join(" ");
+        const unit = isUnitField(node.field) && node.operator !== "unknown"
+          ? `(${node.unitConnectionId ? words.connection(node.unitConnectionId) : words.anyConnection})` : "";
+        const label = [words.fields[node.field], key, comparison, unit].filter(Boolean).join(" ");
         chip = remove ? <button type="button" className="rounded-full border px-2 py-1" aria-label={words.removeCondition(label)} onClick={() => remove(child)}>
           {label} <span aria-hidden="true">×</span></button> : <span>{label}</span>;
       }
