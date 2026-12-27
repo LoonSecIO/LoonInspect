@@ -9,7 +9,12 @@ import { ScopeGroupEditor, scopeInput as input } from "./ScopeGroupEditor";
 import { scopeEditorCopy, type ScopeEditorCopy } from "./scopeEditorCopy";
 import { ScopeProposal } from "./ScopeProposal";
 
-export function DeviceScopeBuilder({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function DeviceScopeBuilder({ value, onChange, reportedDetail }: {
+  value: string;
+  onChange: (value: string) => void;
+  /** A parent may already be announcing this same server refusal for the active filter. */
+  reportedDetail?: string | null;
+}) {
   const user = useAuthStore(s => s.user);
   const { t, locale } = useLocale();
   const c = scopeEditorCopy[locale];
@@ -101,6 +106,6 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
     </details>
     <p className="text-xs text-muted-foreground">{c.brackets}</p>
     {notice && <p role="status" className="text-sm">{c.notices[notice]}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{typeof error === "string" ? c.errors[error] : error.detail}</p>}
+    {error && (typeof error === "string" || error.detail !== reportedDetail) && <p role="alert" className="text-sm text-destructive">{typeof error === "string" ? c.errors[error] : error.detail}</p>}
   </section>;
 }

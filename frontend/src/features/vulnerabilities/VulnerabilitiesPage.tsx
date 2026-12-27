@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { LoonLoading } from "@/components/icons/LoonLoading";
 import { ApiError, apiRequest } from "@/config/api";
@@ -14,6 +14,7 @@ import { SearchBox } from "@/features/vulnerabilities/SearchBox";
 import type { AppChip, NumbersRead, PostureRow } from "@/features/vulnerabilities/pageBands";
 import { NUMBER_KEYS, VULN_KEYS, agedList, emptySays, exploreByApp, listQuery, payoffList, planNumbers, readNumbers } from "@/features/vulnerabilities/pageBands";
 import { findingsCopy } from "./findingsCopy";
+import { carrierHref, readFailure, recordHref, type ReadFailure, type Refusal } from "./scope";
 import { appQuery, groupingOf, type Grouping } from "./byApp";
 import { appliedScope, useCoverage } from "./coverage";
 import { AppsWithFindings } from "./FindingsByApp";
@@ -80,7 +81,6 @@ function inScope(next: URLSearchParams, scope: string | undefined, group: Groupi
   if (group === "build") next.set("group", "build");
   return next;
 }
-const recordHref = (entry: CatalogEntry) => `/devices/applications/${encodeURIComponent(entry.appHash)}`;
 const exposedDays = (entry: CatalogEntry, t: Translations) =>
   entry.vuln.assessment === "covered" && entry.vuln.daysOldestPublished.total !== null ? t.vulnerabilities.days(entry.vuln.daysOldestPublished.total) : "—";
 /** *Seen here* (#591) — the other clock: days since this pod's oldest OPEN ledger row on the build, counted on the
@@ -107,16 +107,16 @@ function Bands({ entry, t }: { entry: CatalogEntry; t: Translations }) {
 
 /** A row's submission actions (#623): SYSTEM_WRITE, the v2 preview with INTELLIGENCE_SUBMISSIONS (#692) as `enabled`,
  *  and the release its list's answers were judged under. */
-type Acts = { canWrite: boolean; enabled: boolean; release: string | null };
+type Acts = { scope?: string; canWrite: boolean; enabled: boolean; release: string | null };
 
 /** One row of *Most exposed* and *Longest exposed*: the count, the Macs, the age and the fix path.
  *  Lifted out of the table body unchanged so the ranked list can put its own row in the same
  *  `<tbody>` — both are six columns, and which one is drawn is `payoffList`'s single decision. */
-function ExposedRow({ entry, t, locale, canWrite, enabled, release }: { entry: CatalogEntry; t: Translations; locale: Locale } & Acts) {
+function ExposedRow({ entry, t, locale, canWrite, enabled, release, scope }: { entry: CatalogEntry; t: Translations; locale: Locale } & Acts) {
   return (
     <tr className="border-b align-top last:border-0">
       <td className="px-4 py-2">
-        <Link to={recordHref(entry)} className="font-medium hover:underline">{entry.name} {entry.version}</Link>
+        <Link to={recordHref(entry.appHash, scope)} className="font-medium hover:underline">{entry.name} {entry.version}</Link>
         <span className="block font-mono text-xs text-muted-foreground">{entry.bundleId}</span></td>
       <td className="px-4 py-2">
         {/* The ONE rendering of the three states here, handed the row so #482's update line
@@ -127,7 +127,7 @@ function ExposedRow({ entry, t, locale, canWrite, enabled, release }: { entry: C
         <ReportMatch entry={entry} canWrite={canWrite} enabled={enabled} release={release} t={t} /></td>
       <td className="px-4 py-2 tabular-nums">{entry.vuln.assessment === "covered" && entry.vuln.counts.kev > 0 ? entry.vuln.counts.kev : "—"}</td>
       <td className="px-4 py-2 tabular-nums">
-        <Link to={`/devices?versionHash=${entry.versionHash}`} className="hover:underline">{entry.deviceCount}</Link></td>
+        <Link to={carrierHref(entry.appHash, scope, entry.versionHash)} className="hover:underline">{entry.deviceCount}</Link></td>
       <td className="px-4 py-2 tabular-nums">{exposedDays(entry, t)}</td>
       <td className="px-4 py-2 tabular-nums">{seenHere(entry, t)}</td>
       <td className="px-4 py-2">
@@ -143,20 +143,20 @@ function ExposedRow({ entry, t, locale, canWrite, enabled, release }: { entry: C
  *
  *  Nothing here sums anything (§4g): the section prints each row's own difference, and the
  *  fleet's closure figure is a posture key to rule rather than an aggregate to compute. */
-function PatchableRow({ entry, t, canWrite, enabled, release }: { entry: CatalogEntry; t: Translations } & Acts) {
+function PatchableRow({ entry, t, canWrite, enabled, release, scope }: { entry: CatalogEntry; t: Translations } & Acts) {
   const [line] = describeUpdate(entry.vuln, entry.vulnUpdate, entry);
   const closes = closesCell(line, t.vulnerabilities);
   return (
     <tr className="border-b align-top last:border-0">
       <td className="px-4 py-2">
-        <Link to={recordHref(entry)} className="font-medium hover:underline">{entry.name} {entry.version}</Link>
+        <Link to={recordHref(entry.appHash, scope)} className="font-medium hover:underline">{entry.name} {entry.version}</Link>
         <span className="block font-mono text-xs text-muted-foreground">{entry.bundleId}</span></td>
       {/* Reachable inside the `covered` narrowing alone: the filter serves no other state, and
           the type still refuses to let one print a count (§4a). */}
       <td className="px-4 py-2 tabular-nums">{entry.vuln.assessment === "covered" ? entry.vuln.counts.total : "—"}
         <ReportMatch entry={entry} canWrite={canWrite} enabled={enabled} release={release} t={t} /></td>
       <td className="px-4 py-2 tabular-nums">
-        <Link to={`/devices?versionHash=${entry.versionHash}`} className="hover:underline">{entry.deviceCount}</Link></td>
+        <Link to={carrierHref(entry.appHash, scope, entry.versionHash)} className="hover:underline">{entry.deviceCount}</Link></td>
       <td className="px-4 py-2">{line ? line.version : "—"}
         <Subject title={line?.subject ?? null} hint={t.catalog.latestSubjectHint} t={t} /></td>
       <td className="px-4 py-2 tabular-nums" title={closes?.hint ?? undefined}>{closes ? closes.text : "—"}</td>
@@ -170,10 +170,10 @@ function PatchableRow({ entry, t, canWrite, enabled, release }: { entry: Catalog
  *  routes require and the v2 preview (#623) with its own submissions switch (#692), and the release THIS list's
  *  answers were judged under: a list can hand on no `corpusRelease` but its own. Exported so the node lane renders
  *  the gates with the rows (#686). */
-export function ListRows({ list, ranked, t, locale }: { list: CatalogListResponse; ranked: boolean; t: Translations; locale: Locale }) {
+export function ListRows({ list, ranked, t, locale, scope }: { scope?: string; list: CatalogListResponse; ranked: boolean; t: Translations; locale: Locale }) {
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const enabled = useIntelligenceStore((state) => state.enabled && state.submissions);
-  const acts: Acts = { canWrite, enabled, release: list.corpusRelease ?? null };
+  const acts: Acts = { scope, canWrite, enabled, release: list.corpusRelease ?? null };
   return list.items.map((entry) =>
     ranked ? <PatchableRow key={entry.id} entry={entry} t={t} {...acts} /> : <ExposedRow key={entry.id} entry={entry} t={t} locale={locale} {...acts} />);
 }
@@ -184,13 +184,13 @@ const exposedColumns = (copy: Translations["vulnerabilities"]) =>
 
 /** One app's installed builds, under its row in the by-app list: the build list's own columns and
  *  rows, so a build reads the same wherever it is drawn. */
-function AppBuilds({ list, t, locale }: { list: CatalogListResponse; t: Translations; locale: Locale }) {
+function AppBuilds({ list, t, locale, scope }: { scope?: string; list: CatalogListResponse; t: Translations; locale: Locale }) {
   return (
     <table className="w-full text-sm">
       <thead className="text-left text-muted-foreground">
         <tr>{exposedColumns(t.vulnerabilities).map((label) => <th key={label} className="px-4 py-2 font-medium">{label}</th>)}</tr>
       </thead>
-      <tbody><ListRows list={list} ranked={false} t={t} locale={locale} /></tbody>
+      <tbody><ListRows scope={scope} list={list} ranked={false} t={t} locale={locale} /></tbody>
     </table>
   );
 }
@@ -214,10 +214,12 @@ export function VulnerabilitiesPage() {
   const [page, setPage] = useState(1);
   const [answer, setAnswer] = useState<CatalogListResponse | null>(null);
   const [load, setLoad] = useState<Load>("loading");
+  const panel = useRef<HTMLElement>(null);
+  const [refused, setRefused] = useState<Refusal | null>(null);
   const [oldest, setOldest] = useState<CatalogListResponse | null>(null);
-  const [oldestFailed, setOldestFailed] = useState(false);
+  const [oldestFailed, setOldestFailed] = useState<ReadFailure | null>(null);
   const [patchable, setPatchable] = useState<CatalogListResponse | null>(null);
-  const [patchableFailed, setPatchableFailed] = useState(false);
+  const [patchableFailed, setPatchableFailed] = useState<ReadFailure | null>(null);
   const [chips, setChips] = useState<AppChip[]>([]);
   const [params, setParams] = useSearchParams();
   const vuln = FILTERS.find((value) => value === params.get("vuln")) ?? "findings";
@@ -255,9 +257,10 @@ export function VulnerabilitiesPage() {
   if (asked.term !== search || asked.vuln !== vuln || asked.band !== band || asked.byAge !== byAge || asked.byPayoff !== byPayoff || asked.jamf !== jamf || asked.scope !== scope || asked.expanded !== expanded || asked.page !== page) {
     setAsked({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page });
     setLoad("loading");
+    setRefused(null);
     // The two bands below re-read with it, so their rows and their error lines go too.
-    setOldest(null); setOldestFailed(false);
-    setPatchable(null); setPatchableFailed(false);
+    setOldest(null); setOldestFailed(null);
+    setPatchable(null); setPatchableFailed(null);
   }
 
   useEffect(() => {
@@ -278,19 +281,22 @@ export function VulnerabilitiesPage() {
         .catch((error: unknown) => {
           // The 409 is a STATE, never an error message: nothing is answering for this
           // organization, which the banner below says in words and names both causes for.
-          if (!cancelled) setLoad(error instanceof ApiError && error.status === 409 ? "silent" : "failed");
+          if (cancelled) return;
+          const failure = readFailure(error, scope);
+          setRefused(failure === "failed" ? null : failure);
+          setLoad(error instanceof ApiError && error.status === 409 ? "silent" : "failed");
         });
       // Always `findings`: a build with no finding has no publication date to be oldest of.
       if (expanded) return;
       listCatalog({ vuln: "findings", order: "age", q, deviceScope: scope, pageSize: TOP })
-        .then((response) => { if (!cancelled) { setOldest(response); setOldestFailed(false); } })
+        .then((response) => { if (!cancelled) { setOldest(response); setOldestFailed(null); } })
         // Its own request, so its own failure — in words, because a blank box is three answers.
-        .catch(() => { if (!cancelled) { setOldest(null); setOldestFailed(true); } });
+        .catch(error => { if (!cancelled) { setOldest(null); setOldestFailed(readFailure(error, scope)); } });
       // And the ranked fix path (#532), always under its own order: the filter and the order
       // are one answer, since *easily patchable* in exposure order is a list nobody asked for.
       listCatalog({ vuln: "patchable", order: "payoff", q, deviceScope: scope, pageSize: TOP })
-        .then((response) => { if (!cancelled) { setPatchable(response); setPatchableFailed(false); } })
-        .catch(() => { if (!cancelled) { setPatchable(null); setPatchableFailed(true); } });
+        .then((response) => { if (!cancelled) { setPatchable(response); setPatchableFailed(null); } })
+        .catch(error => { if (!cancelled) { setPatchable(null); setPatchableFailed(readFailure(error, scope)); } });
     }, TYPING_MS);
     return () => {
       cancelled = true;
@@ -307,8 +313,13 @@ export function VulnerabilitiesPage() {
     return () => { cancelled = true; };
   }, [plansNumbers]);
 
-  const shown = pageView(load, answer);
+  const shown = pageView(load, answer, scope !== undefined);
   const coverage = useCoverage(scope, shown.controls);
+  // Each read keeps its own unrelated error. A refusal common to several lists has one alert
+  // above both groupings. By app also handles a refusal unique to its own paged request.
+  const refusal = [refused, coverage, patchableFailed, oldestFailed].find(
+    (failure): failure is Refusal => !!failure && typeof failure === "object" && "refused" in failure,
+  );
   const emptyKey = emptySays(vuln, band, jamf, search);
   const emptyMessage = emptyKey === "easilyPatchableNone" || emptyKey === "noFixPathNone" ? short[emptyKey] : copy[emptyKey];
   const rows = shown.rows && answer !== null ? answer.items : [];
@@ -316,16 +327,16 @@ export function VulnerabilitiesPage() {
   const pages = Math.max(1, Math.ceil(total / PAGE));
   // One line for what is happening, written once and placed where the reader is looking: in
   // the table's body while the table is up, on its own while there is no table yet.
-  const status = load === "loading" ? copy.loading : load === "failed" ? copy.errorLoading : null;
+  const status = load === "loading" ? copy.loading : load === "failed" && !refused ? copy.errorLoading : null;
   const statusClass = load === "failed" ? "text-destructive" : "text-muted-foreground";
   const oldestTotal = oldest?.total ?? 0;
   // The band's three answers told apart — its own read failed, it has not come back, it came back
   // with nothing — because one blank box standing for all three is three different things.
-  const oldestSays = load === "loading" ? copy.loading : oldestFailed ? copy.longestExposedFailed : oldest === null ? copy.loading : oldestTotal === 0 ? copy.longestExposedNone : null;
+  const oldestSays = load === "loading" ? copy.loading : oldestFailed === "failed" ? copy.longestExposedFailed : oldestFailed ? null : oldest === null ? copy.loading : oldestTotal === 0 ? copy.longestExposedNone : null;
   const patchableTotal = patchable?.total ?? 0;
   // The same three answers told apart for the ranked band, and the empty one is a statement:
   // nothing here has an update that closes more than it opens (§18 says what to check).
-  const patchableSays = load === "loading" ? copy.loading : patchableFailed ? copy.easilyPatchableFailed : patchable === null ? copy.loading : patchableTotal === 0 ? short.easilyPatchableNone : null;
+  const patchableSays = load === "loading" ? copy.loading : patchableFailed === "failed" ? copy.easilyPatchableFailed : patchableFailed ? null : patchable === null ? copy.loading : patchableTotal === 0 ? short.easilyPatchableNone : null;
   // Parallel to `NUMBER_KEYS`, a fixed tuple in the order the foot prints.
   const labels = [copy.numAppsAffected, copy.numAppsKev, copy.numAppsUnknown, copy.numDevicesAffected, copy.numFindingsOpen, copy.numFindingsNew, copy.numFindingsResolved];
 
@@ -362,13 +373,14 @@ export function VulnerabilitiesPage() {
   }
 
   function scopeTo(next: string | undefined) {
+    if (next === undefined && (!shown.controls || !canScope)) panel.current?.focus();
     const moved = new URLSearchParams(params);
     moved.delete("deviceScope");
     setParams(inScope(moved, next, "app")); setPage(1);
   }
 
   return (
-    <section className="space-y-3">
+    <section ref={panel} tabIndex={-1} aria-label={short.current} className="space-y-3">
 
       {/* One date governs the page; `silent` has none to give, and until a read comes back
           there is none to claim either — a banner drawn on `null` says *nothing is answering
@@ -385,10 +397,13 @@ export function VulnerabilitiesPage() {
         <p className={`text-sm ${statusClass}`}>{load === "loading" ? <LoonLoading label={status} /> : status}</p>
       )}
 
+      {refusal && <p role="alert" className="text-sm text-destructive">{refusal.refused ?? short.refused}</p>}
+      {shown.offerClear && <button type="button" className="text-sm underline underline-offset-4" onClick={() => scopeTo(undefined)}>{short.macsClear}</button>}
+
       {shown.controls && (
         <>
           {/* Before the first row: a short list is a short problem only if the corpus saw the rest. */}
-          <Coverage read={coverage} scoped={scope !== undefined} viewing={vuln === "unknown_app"} onShow={() => filterTo("unknown_app", null)} locale={locale} />
+          <Coverage read={coverage && coverage !== "failed" && "refused" in coverage ? null : coverage} scoped={scope !== undefined} viewing={vuln === "unknown_app"} onShow={() => filterTo("unknown_app", null)} locale={locale} />
 
           <SearchBox term={term} onTerm={(next) => { setTerm(next); setPage(1); }} onMode={onMode} onApply={onApply}
             shown={{ vuln, band, jamf, order: byPayoff ? "payoff" : byAge ? "age" : "exposure" }} />
@@ -416,7 +431,7 @@ export function VulnerabilitiesPage() {
             })}
           </div>
 
-          <DeviceFilter value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
+          <DeviceFilter reportedDetail={refusal?.refused} value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
 
           {/* Offered where both groupings exist. A list of builds by definition has no switch. */}
           {canGroup && (
@@ -430,9 +445,9 @@ export function VulnerabilitiesPage() {
           )}
 
           {byApp && perApp !== null && (
-            <AppsWithFindings query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
+            <AppsWithFindings refusalShown={!!refusal} query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
               buildTotal={shown.rows ? total : null} narrowed={vuln !== "findings" || band !== null}
-              builds={(list) => <AppBuilds list={list} t={t} locale={locale} />} t={t} locale={locale} />
+              builds={(list) => <AppBuilds scope={scope} list={list} t={t} locale={locale} />} t={t} locale={locale} />
           )}
 
           {!byApp && (<>
@@ -488,7 +503,7 @@ export function VulnerabilitiesPage() {
                     </td>
                   </tr>
                 )}
-                {shown.rows && answer !== null && <ListRows list={answer} ranked={byPayoff} t={t} locale={locale} />}
+                {shown.rows && answer !== null && <ListRows scope={scope} list={answer} ranked={byPayoff} t={t} locale={locale} />}
               </tbody>
             </table>
           </div>
@@ -533,7 +548,7 @@ export function VulnerabilitiesPage() {
                   </tr></thead>
                   <tbody>
                     {patchableSays !== null && <tr><td className="px-4 py-4 text-muted-foreground" colSpan={7}>{patchableSays}</td></tr>}
-                    {patchableSays === null && patchable !== null && <ListRows list={patchable} ranked t={t} locale={locale} />}
+                    {patchableSays === null && patchable !== null && <ListRows scope={scope} list={patchable} ranked t={t} locale={locale} />}
                   </tbody>
                 </table>
               </div></>)}
@@ -546,7 +561,7 @@ export function VulnerabilitiesPage() {
                 {oldestSays !== null && <li className="px-4 py-4 text-muted-foreground">{oldestSays}</li>}
                 {(oldestSays === null ? (oldest?.items ?? []) : []).map((entry) => (
                   <li key={entry.id} className="flex items-baseline justify-between gap-4 px-4 py-2">
-                    <Link to={recordHref(entry)} className="font-medium hover:underline">{entry.name} {entry.version}</Link>
+                    <Link to={recordHref(entry.appHash, scope)} className="font-medium hover:underline">{entry.name} {entry.version}</Link>
                     <span className="shrink-0 tabular-nums text-muted-foreground">{exposedDays(entry, t)}</span></li>))}
               </ul>
             </>

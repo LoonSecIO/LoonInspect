@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { readFailure, type ReadFailure } from "./scope";
 import { listCatalog } from "@/features/catalog/api";
 import { readScope } from "@/features/catalog/deviceScope";
 
@@ -27,8 +28,8 @@ export interface CoverageRead {
  *  list of builds outside the corpus carries its own total, and the summary beside it counts every
  *  installed build. One read per device filter and none per search, because the line speaks for the
  *  whole filter. `null` while it is out or where the response has no summary; `"failed"` in words. */
-export function useCoverage(scope: string | undefined, enabled: boolean): CoverageRead | "failed" | null {
-  const [read, setRead] = useState<{ scope: string | undefined; value: CoverageRead | "failed" | null } | null>(null);
+export function useCoverage(scope: string | undefined, enabled: boolean): CoverageRead | ReadFailure | null {
+  const [read, setRead] = useState<{ scope: string | undefined; value: CoverageRead | ReadFailure | null } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -37,7 +38,7 @@ export function useCoverage(scope: string | undefined, enabled: boolean): Covera
         if (cancelled) return;
         setRead({ scope, value: response.summary ? { installed: response.summary.installed, outside: response.total } : null });
       })
-      .catch(() => { if (!cancelled) setRead({ scope, value: "failed" }); });
+      .catch(error => { if (!cancelled) setRead({ scope, value: readFailure(error, scope) }); });
     return () => { cancelled = true; };
   }, [scope, enabled]);
   // A figure read under another filter is not this filter's figure.

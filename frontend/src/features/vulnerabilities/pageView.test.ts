@@ -17,6 +17,12 @@ describe("pageView", () => {
     expect(pageView("ready", judged)).toMatchObject({ controls: true, rows: true, notJudged: false });
   });
 
+  it("offers only the clear control on a failed first read with a device filter", () => {
+    expect(pageView("failed", null, true)).toMatchObject({ offerClear: true, controls: false });
+    expect(pageView("failed", judged, true)).toMatchObject({ offerClear: false, controls: true });
+    expect(pageView("failed", null).offerClear).toBe(false);
+  });
+
   it("claims nothing about the corpus until a read has come back", () => {
     expect(pageView("loading", null).banner).toBe(false);
     expect(pageView("failed", null).banner).toBe(false);

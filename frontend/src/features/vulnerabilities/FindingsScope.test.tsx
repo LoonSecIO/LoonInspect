@@ -2,12 +2,14 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
+import { ApiError, apiRequest } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { listCatalog, type CatalogQuery } from "@/features/catalog/api";
 import { listApplications } from "@/features/devices/applicationsApi";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { en } from "@/i18n/en";
+import { de } from "@/i18n/de";
+import { readFailure } from "./scope";
 import { appliedScope } from "./coverage";
 import { findingsCopy } from "./findingsCopy";
 import { VulnerabilitiesPage } from "./VulnerabilitiesPage";
@@ -153,4 +155,74 @@ it("offers no builder without device:read, and still shows and clears a filter t
   fireEvent.click(screen.getByRole("button", { name: short.macsClear }));
   expect(await screen.findByText(short.coverage("30", "301", false))).toBeTruthy();
   expect(screen.queryByRole("heading", { name: short.macs })).toBeNull();
+});
+
+const invalid = "The device filter is invalid. Check each condition or clear the filter and try again.";
+const refused = (query: CatalogQuery) => {
+  if (query.deviceScope !== undefined) throw new ApiError(422, invalid);
+  return answer(query);
+};
+
+it.each(["en", "de"] as const)("recovers from a refused bookmark without losing the other filters (%s)", async locale => {
+  localStorage.setItem("locale", locale);
+  const words = findingsCopy[locale];
+  open(["device:read"], `${PAGE}?vuln=kev&group=build&deviceScope=%7B%22match`, refused);
+  expect((await screen.findByRole("alert")).textContent).toBe(invalid);
+  expect(screen.getAllByText(invalid)).toHaveLength(1);
+  expect(asked().every(query => query.deviceScope === '{"match')).toBe(true);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: words.macsClear }));
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: words.current }));
+  expect(Object.fromEntries(address())).toEqual({ vuln: "kev", group: "build" });
+  expect(await screen.findByText(words.coverage("30", "301", false))).toBeTruthy();
+  expect(screen.queryByText(invalid)).toBeNull();
+});
+
+it.each(["en", "de"] as const)("shows one refusal for five reads and keeps the search and focus on recovery (%s)", async locale => {
+  localStorage.setItem("locale", locale);
+  const words = findingsCopy[locale];
+  const labels = (locale === "de" ? de : en).vulnerabilities;
+  open(["device:read"], `${PAGE}?vuln=kev`, refused);
+  const box = await screen.findByRole("textbox", { name: labels.searchPlaceholder });
+  vi.mocked(listApplications).mockImplementation(async (query) => {
+    if (query?.deviceScope) throw new ApiError(422, invalid);
+    return { items: [], total: 0, page: 1, pageSize: 10, corpusAsOf: "2026-12-01", corpusRelease: null };
+  });
+  fireEvent.click(screen.getByRole("button", { name: words.macsAll }));
+  fireEvent.click(screen.getByRole("button", { name: "apply" }));
+  await waitFor(() => expect(asked().filter(q => q.deviceScope === SCOPE)).toHaveLength(4));
+  await waitFor(() => expect(vi.mocked(listApplications).mock.lastCall?.[0]?.deviceScope).toBe(SCOPE));
+  expect(screen.getAllByText(invalid)).toHaveLength(1);
+  expect(document.body.textContent).not.toMatch(/reload|seite neu/i);
+  expect(screen.getByRole("textbox", { name: labels.searchPlaceholder })).toBe(box);
+  fireEvent.click(screen.getByRole("button", { name: words.macsClear }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: words.macsAll }));
+  expect(Object.fromEntries(address())).toEqual({ vuln: "kev" });
+  expect(await screen.findByText(words.appsNoRows)).toBeTruthy();
+  expect(screen.queryByText(invalid)).toBeNull();
+});
+
+it("names a refused deviceScope field even where the server sends no sentence", async () => {
+  const validation = (field: string) => new ApiError(422, "String should have at most 12000 characters", { detail: [{ loc: ["query", field] }] });
+  expect(readFailure(validation("q"), SCOPE)).toBe("failed");
+  expect(readFailure(new ApiError(422, null), SCOPE)).toEqual({ refused: null });
+  expect(readFailure(new ApiError(422, invalid), undefined)).toBe("failed");
+  expect(readFailure(new ApiError(503, "Maintenance"), SCOPE)).toBe("failed");
+  open(["device:read"], `${PAGE}?deviceScope=${"a".repeat(12001)}`, () => { throw validation("deviceScope"); });
+  expect((await screen.findByRole("alert")).textContent).toBe(short.refused);
+  expect(screen.getByRole("button", { name: short.macsClear })).toBeTruthy();
+});
+
+it.each([
+  [408, "The regex device filter exceeded the database time limit. Simplify the expression or select a narrower Jamf connection and retry."],
+  [503, "The database is still preparing other regex filters. Try again in a few seconds."],
+] as const)("shows a %s refused only on By app without hiding another band's error", async (status, reason) => {
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`, query => {
+    if (query.order === "age") throw new Error("unrelated");
+    return answer(query);
+  });
+  vi.mocked(listApplications).mockRejectedValue(new ApiError(status, reason));
+  expect((await screen.findByRole("alert")).textContent).toBe(reason);
+  expect(screen.getByText(copy.longestExposedFailed)).toBeTruthy();
+  expect(screen.queryByText(short.appsFailed)).toBeNull();
 });
