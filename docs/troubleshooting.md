@@ -3404,7 +3404,10 @@ inventory sharing.
   or bearer/capability values.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
-  panel's place. The rest of the section, *Community contribution* and the case list, reads its
+  panel's place. The panel reads again after each **Send now** above it, since an exchange can
+  select another corpus; if that later read is the one that fails, the sentence is inside the
+  panel, beside the status it last read, and the next read that succeeds takes it away. The rest
+  of the section, *Community contribution* and the case list, reads its
   own routes and is not affected. Whether the page draws the section at all is a separate
   matter (the three conditions above). The page asks this same route once as it loads, so if a
   reload fails too, that condition is gone and the section is drawn only where its address names it,
