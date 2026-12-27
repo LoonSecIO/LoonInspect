@@ -5,12 +5,13 @@ import { attributeText } from "./attributeText";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
-import { defaultScope, readScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
+import { defaultScope, isConnectionId, readScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
+import type { ScopeOptions } from "@/features/catalog/patchPlanTypes";
 import { DeviceTable } from "@/features/devices/DevicesPage";
 import { DeviceExport } from "@/features/devices/DeviceExport";
 import { deviceFilterParams } from "@/features/devices/api";
 import { ScopeBar } from "@/features/devices/ScopeBar";
-import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
+import { intersectRules, useDeviceScopeBar, useUnitOptions } from "@/features/devices/useDeviceScopeBar";
 import { useLocale } from "@/i18n/LocaleContext";
 import { handFocus } from "@/lib/handFocus";
 import { AttributeHistory } from "./AttributeHistory";
@@ -54,18 +55,36 @@ function needsConnection(attribute: string, filter: Filter) {
     && filter.scope !== null && !filter.scope?.connectionId;
 }
 
-function UnitConnection({ filter }: { filter: Filter }) {
-  const de = useLocale().locale === "de";
+function UnitConnection({ filter, servers, read }: {
+  filter: Filter; servers?: ScopeOptions["connections"]; read: ReturnType<typeof useUnitOptions>;
+}) {
+  const { t, locale } = useLocale();
+  const de = locale === "de";
   const [id, setId] = useState("");
-  const next = /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2147483647
-    ? readScope(scopeJson({ ...(filter.scope ?? defaultScope), connectionId: Number(id) })) : null;
+  if (read.options === undefined) return <p role="status">{t.auth.loading}</p>;
+  if (read.options === null) return <p role="alert" className="text-sm text-destructive">
+    {t.scopeBar.unitUnavailable}{" "}
+    <button type="button" className="underline aria-disabled:opacity-50" aria-disabled={read.retrying || undefined}
+      onClick={read.retry}>{inventoryCopy[locale].retry}</button>
+  </p>;
+  if (!servers) return <p role="alert">{de
+    ? "Der Server gibt die Jamf-Verbindungen nicht an. Prüfen Sie die LoonInspect-Version, bevor Sie nach einer ID filtern."
+    : "The server did not identify the Jamf connections. Check the LoonInspect version before filtering by ID."}</p>;
+  if (!servers.length) return <p role="alert">{de
+    ? "Keine Jamf-Verbindung verfügbar. Prüfen Sie die Verbindungen in den Einstellungen."
+    : "No Jamf connection is available. Check Connections in Settings."}</p>;
+  if (servers.length === 1) return null;
+  const server = servers.find(source => String(source.id) === id);
+  const next = server && readScope(scopeJson({ ...(filter.scope ?? defaultScope), connectionId: server.id }));
   return <form className="space-y-2 text-sm" onSubmit={event => { event.preventDefault(); if (next) filter.setScope(next); }}>
     <p>{de
-      ? "Mehrere Jamf-Server können dieselbe ID vergeben. Wählen Sie eine Verbindung, bevor Sie nach einer bestimmten ID filtern."
+      ? "Diese Zählung fasst gleiche IDs mehrerer Jamf-Server zusammen. Wählen Sie eine Verbindung, bevor Sie nach einer bestimmten ID filtern."
       : "These counts combine IDs across servers. Choose one Jamf connection before filtering by a specific ID."}</p>
-    <label>{de ? "Jamf-Verbindungs-ID" : "Jamf connection ID"}{" "}
-      <input className="w-32 rounded border bg-background p-2" inputMode="numeric" maxLength={10}
-        value={id} onChange={event => setId(event.target.value)} />
+    <label>{de ? "Jamf-Verbindung" : "Jamf connection"}{" "}
+      <select className="max-w-full rounded border bg-background p-2" value={id} onChange={event => setId(event.target.value)}>
+        <option value="">{de ? "Verbindung auswählen" : "Choose a connection"}</option>
+        {servers.map(source => <option key={source.id} value={source.id}>{source.name} · #{source.id}</option>)}
+      </select>
     </label>
     <button type="submit" className="ml-2 underline disabled:opacity-50" disabled={!next}>
       {de ? "Verbindung verwenden" : "Use connection"}
@@ -77,6 +96,13 @@ function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; att
   const w = useLocale().t.attributeDetail;
   const [pie, setPie] = useState(false);
   const list = useRef<HTMLUListElement>(null);
+  const chooseServer = needsConnection(attribute, filter) && data.total > 0 && !data.unique
+    && data.rows.some(row => "value" in row && row.filterValue !== null);
+  const read = useUnitOptions(chooseServer);
+  // Older responses omit the provider. Never guess that a lone connection is Jamf.
+  const sources = read.options?.connections;
+  const servers = sources?.every(c => isConnectionId(c?.id) && typeof c.name === "string" && typeof c.provider === "string" && c.provider)
+    ? sources.filter(c => c.provider === "jamf") : undefined;
   // A layout effect, so it runs in the commit that puts this chart on screen. A plain effect
   // runs after React has yielded to the browser, and a press on this chart's own bucket can
   // land in between: the effect then took that press for one in the chart it replaced, handed
@@ -116,12 +142,16 @@ function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; att
     return colors[i] + " " + start + "% " + end + "%";
   }).join(", ");
   return <section className="space-y-2" aria-label={w.breakdown}>
+    {chooseServer && <UnitConnection filter={filter} servers={servers} read={read} />}
     {data.multiValued && <p>{w.multi}</p>}
     {canPie && <button className="underline" onClick={() => setPie(!pie)}>{chartPie ? w.bars : w.pie}</button>}
     {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
     <ul ref={list} className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
-      const needsServer = rule?.operator !== "unknown" && needsConnection(attribute, filter);
-      const next = rule && !needsServer && filter.withRule(rule, true);
+      // Add the sole Jamf connection only on an ID click. The unreported bucket
+      // carries no ID and remains usable while the connection read is pending.
+      const next = rule && (chooseServer && rule.operator !== "unknown"
+        ? servers?.length === 1 && intersectRules({ ...(filter.scope ?? defaultScope), connectionId: servers[0].id }, [rule])
+        : filter.withRule(rule, true));
       const content = <>
         {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
         <span>{label} ({count}){!next && " · " + w.noExact}</span>
@@ -160,7 +190,6 @@ export function AttributeDetail() {
       actions={<Link className="underline" to={back.to} state={back.state}>
         {back.restores ? inventoryCopy[locale].results : inventoryCopy[locale].allAttributes}</Link>}>
       <ScopeBar key={raw} filter={filter} total={null} />
-      {needsConnection(key, filter) && <UnitConnection key={"unit:" + raw} filter={filter} />}
     </InventoryPanel>
     {filter.scope !== null && <div ref={box => { narrowing.current.box = box; }}>
       <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} narrowingRef={narrowing} />

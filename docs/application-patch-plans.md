@@ -170,7 +170,9 @@ this condition selects department 7 on Jamf connection 23.
 - In **Devices**, choose **MDM connection** before entering a department or
   building. The list, its URL and its CSV carry the same selection. On a
   department or building **Attribute** chart, counts can combine equal IDs.
-  Select one connection before narrowing the chart by value.
+  With several Jamf connections, select one before narrowing the chart by
+  value. A single Jamf connection is used automatically. **Not reported**
+  works across servers because it matches no ID.
 - In **Changes**, a historical department ID by itself still searches every
   connection. A department name resolved by the prompt carries its connection
   into the summary and filter. If the name is ambiguous or the connection

@@ -935,14 +935,16 @@ describe("isPromptResult — a 200's body is checked before anything reads it", 
     expect(isPromptResult(result())).toBe(true);
   });
 
-  it("preserves conflicting connection and current-device filters", () => {
+  it("protects explicit connection choices and an unreadable scope, replacing other device conditions", () => {
     const next = { department: "5", connectionId: 7 };
     expect(departmentConflict({}, next)).toBe(false);
     expect(departmentConflict({ connectionId: 7 }, next)).toBe(false);
     expect(departmentConflict({ connectionId: 8 }, next)).toBe(true);
     expect(departmentConflict({ deviceScope: '{"rules":[],"connectionId":7}' }, next)).toBe(false);
     expect(departmentConflict({ deviceScope: '{"rules":[],"connectionId":8}' }, next)).toBe(true);
-    expect(departmentConflict({ deviceScope: '{"rules":[{"field":"managed","value":"true"}]}' }, next)).toBe(true);
+    expect(departmentConflict({ deviceScope: '{"rules":[{"field":"managed","value":"true"}]}' }, next)).toBe(false);
+    expect(departmentConflict({ deviceScope: '{"mode":"smart_group","rules":[]}' }, next)).toBe(false);
+    expect(departmentConflict({ deviceScope: '{"rules":[{"field":"department","unitConnectionId":8,"value":"5"}]}' }, next)).toBe(false);
     expect(departmentConflict({ deviceScope: '{"rules":[' }, next)).toBe(true);
   });
 

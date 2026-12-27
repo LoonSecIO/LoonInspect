@@ -480,6 +480,33 @@ it("leaves an existing connection intact when the department belongs elsewhere",
   expect(listChanges).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  { outcome: "applied", scope: { rules: [{ field: "managed", value: "true" }] } },
+  { outcome: "proposed", scope: { connectionId: 7, mode: "smart_group", rules: [{ field: "site", value: "West" }] } }
+] as const)("replaces other current-device conditions with the $outcome department answer", async ({ outcome, scope }) => {
+  departmentQuestion(outcome);
+  const deviceScope = JSON.stringify(scope);
+  open("?" + new URLSearchParams({ deviceScope }));
+  await askFinance();
+  if (outcome === "proposed") fireEvent.click(await screen.findByRole("button", { name: en.changes.prompt.applyProposal }));
+  await screen.findByText(en.changes.hiddenChips.departmentNamed("Finance"));
+  expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: 7, department: "5", deviceScope: undefined });
+  expect(screen.getByTestId("query").textContent).not.toContain("deviceScope");
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.lastCall?.[0]).toMatchObject({ connectionId: undefined, department: undefined, deviceScope }));
+});
+
+it("leaves the whole device filter intact when its selected connection conflicts", async () => {
+  departmentQuestion();
+  const deviceScope = JSON.stringify({ connectionId: 8, rules: [{ field: "managed", value: "true" }] });
+  const search = "?" + new URLSearchParams({ deviceScope });
+  open(search);
+  await askFinance();
+  await screen.findByText(/department conflicts/);
+  expect(screen.getByTestId("query").textContent).toBe(search);
+  expect(listChanges).toHaveBeenCalledTimes(1);
+});
+
 it("checks the connection again when applying a pending department proposal", async () => {
   departmentQuestion("proposed");
   open();

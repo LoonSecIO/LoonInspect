@@ -95,15 +95,15 @@ export function filtersFromPrompt(filters: PromptFilters): Partial<ChangeFilters
   };
 }
 
-/** A department on another connection, or a current-device selection
- *  the historical prompt cannot represent, must not silently replace that scope. */
+/** A department must agree with the connection selected for the whole search.
+ *  A prompt replaces individual device conditions, including Jamf unit rules.
+ *  An unreadable scope could hide a connection selection. */
 export function departmentConflict(current: ChangeFilters, next: Partial<ChangeFilters>): boolean {
   if (!next.department) return false;
   if (!next.connectionId || (current.connectionId !== undefined && current.connectionId !== next.connectionId)) return true;
   if (current.deviceScope === undefined) return false;
   const scope = readScope(current.deviceScope);
-  return !scope || scope.rules.length > 0 || scope.mode === "smart_group" ||
-    (scope.connectionId != null && scope.connectionId !== next.connectionId);
+  return !scope || (scope.connectionId != null && scope.connectionId !== next.connectionId);
 }
 
 const COMPARED_KEYS = [

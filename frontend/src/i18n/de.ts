@@ -29,7 +29,6 @@ export const de: Translations = {
     unitExclusion: "Die ID wird auf dem gewählten Server ausgeschlossen. Bekannte IDs auf anderen Servern bleiben im Ergebnis.",
     unitLegacy: "Dieser Server kann die ID keiner Verbindung zuordnen. Wählen Sie unter „Installierte Apps“ eine Verbindung für den gesamten Filter.",
     unitUnavailable: "Jamf-Verbindungen konnten nicht geladen werden. Prüfen Sie den Zugriff auf installierte Apps und versuchen Sie es erneut.",
-    unitTruncated: "Die Liste zeigt nur einen Teil der Namen. Fehlt ein Name, wählen Sie die Jamf-Verbindung und geben Sie die ID ein.",
     unitMissing: "Diese Verbindung ist für Jamf-Abteilungen und -Gebäude nicht verfügbar. Wählen Sie eine andere Jamf-Verbindung oder entfernen Sie die Bedingung.",
     invalidConnection: "Die ID der MDM-Verbindung im Link ist ungültig. Löschen Sie sie und wählen Sie eine Verbindung aus.",
     clearConnection: "Verbindungsfilter entfernen",

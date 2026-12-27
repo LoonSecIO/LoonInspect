@@ -38,7 +38,7 @@ async def scope_options(
 ) -> dict:
     options = await _scope_options(db, parse_scope(device_scope))
     jamf_ids = {source["id"] for source in options["connections"] if source["provider"] == "jamf"}
-    return {**options, "orgUnits": await unit_options(db, jamf_ids), "orgUnitsTruncated": False}
+    return {**options, "orgUnits": await unit_options(db, jamf_ids)}
 
 
 async def _scope_options(db: AsyncSession, scope) -> dict:

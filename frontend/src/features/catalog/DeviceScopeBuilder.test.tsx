@@ -79,11 +79,10 @@ describe("Jamf departments and buildings", () => {
     choose("Condition 1 field", "building");
     expect(screen.getByText("HQ · Berlin · #28")).toBeTruthy();
   });
-  it("allows typed building IDs on a named server without a catalog and explains truncation", async () => {
-    catalogue({ orgUnits: [], orgUnitsTruncated: true });
+  it("allows typed building IDs on a named server without a catalog", async () => {
+    catalogue({ orgUnits: [] });
     const apply = setup();
     await add("building");
-    expect(screen.getByText(/Only some names are listed/)).toBeTruthy();
     choose("Condition 1 Connection ID", "3");
     choose("Condition 1 value", "B-14");
     fireEvent.click(screen.getByText("Apply device filter"));
@@ -92,7 +91,6 @@ describe("Jamf departments and buildings", () => {
     fireEvent.click(screen.getByText("Apply device filter"));
     expect(JSON.parse(apply.mock.calls[1][0]).rules).toEqual([{ ...newRule("building"), value: "B-14" }]);
     fireEvent.click(screen.getByText("switch to German"));
-    expect(screen.getByText(/nur einen Teil der Namen/)).toBeTruthy();
     expect(screen.getByLabelText("Bedingung 1 – Verbindungs-ID")).toBeTruthy();
   });
   it("offers only a plain ID and the main connection filter on an older server", async () => {

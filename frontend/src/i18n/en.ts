@@ -28,7 +28,6 @@ export const en = {
     unitExclusion: "This excludes the ID on the selected server. Known IDs on other servers still match.",
     unitLegacy: "This server cannot match a unit ID to a connection. In Installed Apps, choose a connection for the entire filter.",
     unitUnavailable: "Could not load Jamf connections. Check access to Installed Apps and try again.",
-    unitTruncated: "Only some names are listed. Choose the Jamf connection and type the ID if a name is missing.",
     unitMissing: "This connection is unavailable for Jamf units. Choose another Jamf connection or remove the condition.",
     invalidConnection: "The MDM connection ID in the link is invalid. Clear it to choose a connection.",
     clearConnection: "Clear the connection filter",

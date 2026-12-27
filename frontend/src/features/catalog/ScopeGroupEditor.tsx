@@ -112,7 +112,6 @@ function UnitPicker({ node, id, words, options, connectionId, onChange }: {
       {[...servers].map(([key, name]) => <option key={key} value={key}>{name} · #{key}</option>)}
     </select>
     {missing && <span role="alert" className="w-full text-xs">{words.unitMissing}</span>}
-    {options.orgUnitsTruncated && <span role="status" className="w-full text-xs">{words.unitTruncated}</span>}
     {!node.unitConnectionId && !connectionId && <span className="text-xs text-muted-foreground">{words.unitHelp}</span>}
     {node.operator === "is_not" && node.unitConnectionId && !connectionId &&
       <span className="text-xs text-muted-foreground">{words.unitExclusion}</span>}

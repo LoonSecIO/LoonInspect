@@ -145,7 +145,6 @@ async def test_options_include_late_servers_even_after_a_large_catalog(db, admin
     await db.commit()
     for scope in ({}, {"connectionId": east}):
         body = await get(admin, OPTIONS, scope)
-        assert body["orgUnitsTruncated"] is False
         units = body["orgUnits"]
         assert {"kind": "department", "connectionId": east, "id": "711", "name": "Sales"} in units
         assert {"kind": "building", "connectionId": east, "id": "807", "name": "Tower"} in units
