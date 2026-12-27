@@ -7,17 +7,19 @@ import { ExplainButton } from "@/features/explain/ExplainMenu";
 import { ExplainPanelProvider } from "@/features/explain/ExplainPanel";
 import { LocaleProvider, type Locale } from "@/i18n/LocaleContext";
 import { AISettingsPage } from "./AISettingsPage";
-import { AppleRequirementsBlock } from "./AppleRequirements";
+import { AppleRequirementsBlock, type AppleReading } from "./AppleRequirements";
 import { appleRequirementsEnglish, appleRequirementsGerman } from "./appleRequirementsCopy";
 import { APPLE_CHECK_CODES, isAppleRequirements, type AppleCheck, type AppleRequirements } from "./api";
 
 vi.mock("@/config/api", async (original) => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
-vi.mock("@/features/auth/store", () => ({ useAuthStore: () => 7, useHasPermission: () => true }));
+// Who is signed in, as the store would say it. A test changes it to hand the session to another account.
+const session = vi.hoisted(() => ({ user: 7 as unknown }));
+vi.mock("@/features/auth/store", () => ({ useAuthStore: () => session.user, useHasPermission: () => true }));
 vi.mock("@/features/settings/flagStore", () => ({ useFeatureFlagStore: () => true }));
 vi.mock("./AIActivityEntry", () => ({ AIActivityEntry: () => null }));
 vi.mock("./ExplainSettingsCard", () => ({ ExplainSettingsCard: () => null }));
 vi.mock("./InventorySummaries", () => ({ InventorySummarySettings: () => null }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem("locale"); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem("locale"); session.user = 7; });
 
 const MEASURED = "2026-12-19T06:40:00Z";
 const check = (name: AppleCheck["name"], state: AppleCheck["state"], code: AppleCheck["code"], more: Partial<AppleCheck> = {}): AppleCheck =>
@@ -33,10 +35,12 @@ const reading = (checks: AppleCheck[], more: Partial<AppleRequirements> = {}): A
 });
 const met = reading([macos, chip, measured]);
 
+/** The block as the page shows a reading: the block is there first, and then the answer comes. */
 function block(requirements: AppleRequirements | string | null, locale: Locale = "en", canCheck = true) {
   const onCheck = vi.fn();
-  const shown = typeof requirements === "string" ? { failure: requirements } : requirements && { requirements };
-  render(<AppleRequirementsBlock reading={shown} checking={false} canCheck={canCheck} onCheck={onCheck} locale={locale} />);
+  const shown = typeof requirements === "string" ? { failure: requirements, n: 1 } : requirements && { requirements, n: 1 };
+  const at = (reading: AppleReading) => <AppleRequirementsBlock reading={reading} checking={false} canCheck={canCheck} onCheck={onCheck} locale={locale} />;
+  render(at(null)).rerender(at(shown));
   return onCheck;
 }
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -201,6 +205,28 @@ describe("the Requirements block", () => {
     expect(screen.getByText("„Voraussetzungen prüfen“ setzt das Flag, die Einwilligung, system:write und eine gespeicherte Karte voraus.")).toBeTruthy();
   });
 
+  it("says what comes while it is shown, and not what it is put on the page with", () => {
+    const reason = "Connection refused. Check that the endpoint is running and its port is reachable.";
+    const refused = { failure: "AI inference consent is off. Turn it on in Settings › Data Sharing.", checked: true };
+    const down = { requirements: reading([macos, chip, measured], { measurementError: reason }), checked: true };
+    const passed = { requirements: met, checked: true };
+    for (const [held, words] of [[refused, refused.failure], [down, appleRequirementsEnglish.measurementError(reason)], [passed, null]] as const) {
+      const at = (n: number) => <AppleRequirementsBlock reading={{ ...held, n }} checking={false} canCheck onCheck={() => undefined} locale="en" />;
+      // A card left and shown again: the last press's answer is still what the page holds. It
+      // did not just happen, so neither its failure nor its verdict is on the page.
+      const view = render(at(4));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("");
+      if (words) expect(screen.queryByText(words)).toBeNull();
+      expect(screen.queryAllByText("Met")).toHaveLength("requirements" in held ? 3 : 0);
+      // The next answer comes while the block is on the page, and is said.
+      view.rerender(at(5));
+      expect(screen.queryByRole("alert")?.textContent ?? null).toBe(words);
+      expect(screen.getByRole("status").textContent).toBe(words ? "" : "All three requirements are met for the saved card.");
+      cleanup();
+    }
+  });
+
   it.each([
     null,
     { ...met, checks: [macos, chip] },
@@ -257,9 +283,11 @@ function page(requirements: unknown, checked: () => unknown = () => met, appleSa
     if (path === "/system/ai/test" && opts?.method === "POST") return answered;
     return reads[path];
   });
-  render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+  view = render(settings());
   return current;
 }
+const settings = () => <MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>;
+let view: ReturnType<typeof render>;
 const calls = (path: string) => vi.mocked(apiRequest).mock.calls.filter(([asked]) => asked === path);
 function requirementsCard(heading: string): HTMLElement {
   const card = screen.getByRole("heading", { name: heading }).parentElement;
@@ -286,6 +314,40 @@ function heldChecks() {
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => (path === CHECK && opts?.method === "POST" ? waits[asked++] : rest(path, opts)));
   return { answer: (at: number, body: AppleRequirements) => act(async () => { give[at](body); await waits[at]; }) };
 }
+/** From here on each read of the requirements waits for the test to answer it, in the order sent. */
+function heldReads() {
+  const rest = vi.mocked(apiRequest).getMockImplementation();
+  if (!rest) throw new Error("heldReads comes after page()");
+  const sent: Array<(body: unknown) => void> = [];
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) =>
+    (path === REQUIREMENTS ? new Promise((done) => { sent.push(done); }) : rest(path, opts)));
+  return { sent, answer: (at: number, body: unknown) => act(async () => { sent[at](body); await new Promise((done) => setTimeout(done, 0)); }) };
+}
+/** Another administrator saves the Apple card with `theirs` changed, or removes it (null), and
+ *  this page learns of it: its saved cards are read again when the consent changes, so the
+ *  consent is withdrawn and granted. The switches end as they began, unless `consent` is false:
+ *  then it stays withdrawn. */
+async function savedElsewhere(theirs: Record<string, unknown> | null, consent = true) {
+  const rest = vi.mocked(apiRequest).getMockImplementation();
+  if (!rest) throw new Error("savedElsewhere comes after page()");
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+    const held = await rest(path, opts);
+    if (path !== "/system/ai/configs" || opts?.method) return held;
+    const { configs } = held as { configs: Array<{ provider: string }> };
+    return { configs: configs.flatMap((entry) => (entry.provider !== "apple_fm" ? [entry] : theirs ? [{ ...entry, ...theirs }] : [])) };
+  });
+  fireEvent.click(button("Withdraw consent"));
+  await screen.findByText("Consent withdrawn.");
+  if (consent) {
+    fireEvent.click(button("Grant consent"));
+    await screen.findByText("Consent granted.");
+  }
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+}
+const SAVED_ELSEWHERE = "2026-12-19T08:00:00Z";
+const ELSEWHERE = "http://localhost:1976/v1";
+const REFUSAL = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
+const TOO_OLD = check("macos", "fail", "macos_too_old", { value: "26.4", source: "statement" });
 
 describe("the Apple card in Settings", () => {
   it("does not send while a requirement is unmet, and leaves the other card as it is", async () => {
@@ -876,51 +938,264 @@ describe("the Apple card in Settings", () => {
   });
 
   it.each([
-    ["at another address", { baseUrl: "http://localhost:1976/v1", updatedBy: "another" }],
+    ["at another address", { baseUrl: ELSEWHERE, updatedBy: "another" }],
     // The same card, saved again by the same administrator: only the time it was saved moves.
     ["at the same address", { updatedBy: "admin" }]
-  ] as const)("shows a check's answer but says no verdict when the card was saved elsewhere %s while the check ran", async (_case, theirs) => {
-    const SAVED_ELSEWHERE = "2026-12-19T08:00:00Z";
-    page(reading([macos, chip, unmeasured]));
+  ] as const)("drops a check's answer for a card saved elsewhere %s while it ran, and measures the card as it now stands", async (_case, theirs) => {
+    const copy = appleRequirementsEnglish;
+    // A card that passed: its three lines are up and Send is open.
+    const state = page(met);
     const checks = heldChecks();
-    await screen.findByText(/has not been measured/);
+    await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /);
+    expect(button("Send").disabled).toBe(false);
     const card = requirementsCard("Requirements");
     const status = within(card).getByRole("status");
     const said: string[] = [];
     new MutationObserver(() => said.push(status.textContent ?? "")).observe(status, { childList: true, characterData: true, subtree: true });
-    fireEvent.click(button("Check requirements"));
+    const control = button("Check requirements");
+    fireEvent.click(control);
 
-    // Another administrator saves the Apple card, and this page's cards are then read again (a
-    // change of consent does that): the card it holds is theirs.
-    const rest = vi.mocked(apiRequest).getMockImplementation();
-    if (!rest) throw new Error("the page's fixture is missing");
-    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
-      const held = await rest(path, opts);
-      if (path !== "/system/ai/configs" || opts?.method) return held;
-      const { configs } = held as { configs: Array<{ provider: string }> };
-      return { configs: configs.map((entry) => (entry.provider === "apple_fm" ? { ...entry, ...theirs, updatedAt: SAVED_ELSEWHERE } : entry)) };
-    });
-    fireEvent.click(button("Withdraw consent"));
-    await screen.findByText("Consent withdrawn.");
-    // The consent is on again before the answer comes, so only the card's change is in its way.
-    fireEvent.click(button("Grant consent"));
-    await screen.findByText("Consent granted.");
-    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
-    // The page holds the card as it was saved elsewhere, and shows when and by whom.
+    // Another administrator saves the card, and the server holds no measurement for it as saved.
+    state.requirements = reading([macos, chip, unmeasured]);
+    await savedElsewhere({ ...theirs, updatedAt: SAVED_ELSEWHERE });
+    // The page holds their card, and shows when it was saved and by whom.
     expect(screen.getByText(`Saved ${new Date(SAVED_ELSEWHERE).toLocaleString("en")} by ${theirs.updatedBy}`)).toBeTruthy();
-    expect(status.textContent).toBe("Measuring the context window…");
+    // At once, and for as long as the old check is out, nothing of the card as it was is shown
+    // and Send waits. The button under the keyboard is still a button that is busy.
+    expect(within(card).queryByText(copy.state.pass)).toBeNull();
+    expect(button("Send").disabled).toBe(true);
+    expect(status.textContent).toBe(copy.checking);
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    const reads = calls(REQUIREMENTS).length;
 
-    // The check's answer arrives. It is shown, as it is without this change. But it may be of
-    // the card as it was, so it is not said as the verdict of the card the page now holds.
+    // The old check answers with a pass. It is of the card as it was, so nothing of it is kept:
+    // the page reads the card as it now stands, finds no measurement and measures that one.
     await checks.answer(0, met);
-    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
-    expect(screen.getByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
-    expect(status.textContent).toBe("");
-    expect(said.filter((line) => line !== "Measuring the context window…" && line !== "")).toEqual([]);
-    expect(screen.queryByText(appleRequirementsEnglish.nearMet)).toBeNull();
+    await waitFor(() => expect(calls(CHECK)).toHaveLength(2));
+    expect(calls(REQUIREMENTS)).toHaveLength(reads + 1);
+    expect(within(card).queryByText(copy.state.pass)).toBeNull();
+    expect(button("Send").disabled).toBe(true);
+    expect(status.textContent).toBe(copy.checking);
+    expect(screen.queryByText(copy.nearMet)).toBeNull();
+    expect(control.disabled).toBe(false);
+
+    // That measurement is the press's answer, and the only verdict that was said.
+    await checks.answer(1, met);
+    await waitFor(() => expect(status.textContent).toBe(copy.checkMet));
+    expect(within(card).getAllByText(copy.state.pass)).toHaveLength(3);
+    expect(said.filter((line) => line !== copy.checking && line !== "")).toEqual([copy.checkMet]);
+    expect(besideSave("Save", copy.nearMet, copy.heading)).toBeTruthy();
+    expect(button("Send").disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).toBeNull();
+    expect(calls(CHECK)).toHaveLength(2);
+  });
+
+  it("never opens Send on a late pass for a card that was replaced meanwhile by one that cannot be measured", async () => {
+    const copy = appleRequirementsEnglish;
+    // A card with no measurement: Send has never been open on it.
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    expect(button("Send").disabled).toBe(true);
+    fireEvent.click(button("Check requirements"));
+    // The card is saved elsewhere at an address whose Mac is too old, so its window is not measured.
+    state.requirements = reading([TOO_OLD, chip, waits]);
+    await savedElsewhere({ baseUrl: ELSEWHERE, updatedBy: "another", updatedAt: SAVED_ELSEWHERE });
+
+    // The first card's measurement passes, late. The page shows the card it holds, and that only.
+    await checks.answer(0, met);
+    const card = requirementsCard("Requirements");
+    await within(card).findByText(/^macOS 26\.4 is older than 27\.2\./);
+    expect(within(card).getAllByText(copy.state.pass)).toHaveLength(1);
+    expect(button("Send").disabled).toBe(true);
+    expect(within(card).getByRole("status").textContent).toBe(copy.checkUnmet);
+    expect(besideSave("Save", copy.nearUnmet, copy.heading)).toBeTruthy();
+    expect(screen.queryByText(copy.nearMet)).toBeNull();
+    // Nothing is sent to a Mac whose version is not met, here as anywhere.
+    expect(calls(CHECK)).toHaveLength(1);
+  });
+
+  it("does not measure the card as it now stands once the consent has been withdrawn", async () => {
+    const copy = appleRequirementsEnglish;
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const control = button("Check requirements");
+    fireEvent.click(control);
+    // Saved again elsewhere, and the consent this press was made under is withdrawn and stays so.
+    await savedElsewhere({ updatedAt: SAVED_ELSEWHERE }, false);
+    await checks.answer(0, met);
+    const card = requirementsCard("Requirements");
+    // The answer is dropped and the card as it stands is read. It has no measurement, and gets
+    // none: nothing is sent to fm serve without the consent.
+    await waitFor(() => expect(within(card).getByRole("status").textContent).toBe(copy.checkUnmet));
+    expect(state.requirements).toEqual(reading([macos, chip, unmeasured]));
+    expect(within(card).getByText(copy.lines.window_not_measured(unmeasured, null))).toBeTruthy();
+    expect(within(card).getAllByText(copy.state.pass)).toHaveLength(2);
+    expect(calls(CHECK)).toHaveLength(1);
+    expect(button("Send").disabled).toBe(true);
+    expect(control.disabled).toBe(true);
+    expect(within(card).getByText(copy.checkUnavailable)).toBeTruthy();
+  });
+
+  it("offers the check again after a refusal, though the card was saved again elsewhere at the same address meanwhile", async () => {
+    let refuse!: (error: unknown) => void;
+    let pending!: Promise<AppleRequirements>;
+    const next = () => { pending = new Promise<AppleRequirements>((_done, failed) => { refuse = failed; }); };
+    next();
+    page(reading([macos, chip, unmeasured]), () => pending);
+    await screen.findByText(/has not been measured/);
+    const card = requirementsCard("Requirements");
+    const control = button("Check requirements");
+    fireEvent.click(control);
+    await savedElsewhere({ updatedAt: SAVED_ELSEWHERE });
+
+    // The check is refused. It was asked of the card as it was, so the page reads the card as it
+    // stands and measures that one, with every switch still on. That is refused as well.
+    const [first, refuseFirst] = [pending, refuse];
+    next();
+    await act(async () => { refuseFirst(new ApiError(409, REFUSAL)); await first.catch(() => undefined); });
+    await waitFor(() => expect(calls(CHECK)).toHaveLength(2));
     expect(within(card).queryByRole("alert")).toBeNull();
-    // Nothing else kept the verdict back: the switches are on, and a check can be asked for.
-    expect(button("Check requirements").disabled).toBe(false);
+    const [second, refuseSecond] = [pending, refuse];
+    next();
+    await act(async () => { refuseSecond(new ApiError(409, REFUSAL)); await second.catch(() => undefined); });
+    expect((await within(card).findByRole("alert")).textContent).toBe(REFUSAL);
+
+    // The refusal is of the card the page holds, which is saved: the button is still a button,
+    // and the check can be chosen again.
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(control);
+    expect(calls(CHECK)).toHaveLength(3);
+    expect(within(card).getByRole("status").textContent).toBe("Measuring the context window…");
+    expect(control.disabled).toBe(false);
+  });
+
+  it.each([
+    // The server judges the card's defaults, saved by no one.
+    ["and the server says none is saved", reading([macos, chip, unmeasured], { saved: false })],
+    // Or its answer is from before the removal: it still says a card is saved, with no measurement.
+    ["though the server's answer still says one is saved", reading([macos, chip, unmeasured])]
+  ] as const)("offers no check of a card that was removed elsewhere, whatever a late answer says of it, %s", async (_case, now) => {
+    const copy = appleRequirementsEnglish;
+    const state = page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const control = button("Check requirements");
+    fireEvent.click(control);
+    // Removed in another window, and this page's saved cards no longer hold it.
+    state.requirements = now;
+    await savedElsewhere(null);
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+
+    // The check was answered before the removal: it says a card is saved, and that it passes.
+    await checks.answer(0, met);
+    const card = requirementsCard("Requirements");
+    await waitFor(() => expect(within(card).getByRole("status").textContent).toBe(""));
+    expect(within(card).getAllByText(copy.state.pass)).toHaveLength(2);
+    expect(within(card).getByText(copy.checkUnavailable)).toBeTruthy();
+    expect(control.disabled).toBe(true);
+    fireEvent.click(control);
+    expect(calls(CHECK)).toHaveLength(1);
+    expect(button("Send").disabled).toBe(true);
+    for (const line of [copy.nearMet, copy.nearUnmet, copy.nearNotMeasured, copy.nearMeasuring]) expect(screen.queryByText(line)).toBeNull();
+  });
+
+  it.each([
+    ["saved elsewhere on a Mac that cannot be measured", { baseUrl: ELSEWHERE, updatedAt: SAVED_ELSEWHERE }, reading([TOO_OLD, chip, waits])],
+    ["removed elsewhere", null, reading([macos, chip, unmeasured], { saved: false })],
+    // The page holds no saved card, so nothing is measured, whatever the server's answer says.
+    ["removed elsewhere, by an answer that still says it is saved", null, reading([macos, chip, unmeasured])]
+  ] as const)("starts no measurement after a Save from a read of the card as it was, once it was %s", async (_case, theirs, now) => {
+    page(reading([macos, chip, unmeasured]));
+    await screen.findByText(/has not been measured/);
+    const reads = heldReads();
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved on this server.");
+    // Two reads are out: the one the saved card's change started, and the Save's own, which it
+    // will decide from.
+    await waitFor(() => expect(reads.sent).toHaveLength(2));
+    await savedElsewhere(theirs);
+    // The page holds another card now, or none, and has asked about that. The answer lands.
+    await waitFor(() => expect(reads.sent).toHaveLength(3));
+    await reads.answer(2, now);
+
+    // The Save's read comes in late and says the card it was asked of has no measurement. It
+    // says nothing of the card as it stands, so the Save reads again and decides from that.
+    await reads.answer(1, reading([macos, chip, unmeasured]));
+    await reads.answer(0, reading([macos, chip, unmeasured]));
+    expect(calls(CHECK)).toHaveLength(0);
+    await waitFor(() => expect(reads.sent).toHaveLength(4));
+    await reads.answer(3, now);
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(calls(CHECK)).toHaveLength(0);
+    expect(screen.queryByText("Measuring the context window…")).toBeNull();
+    expect(button("Save").getAttribute("aria-disabled")).toBeNull();
+    expect(reads.sent).toHaveLength(4);
+  });
+
+  it.each([
+    ["the page is left", () => cleanup()],
+    ["another account takes the session over", () => {
+      session.user = { id: "another", tenant: { id: "home" } };
+      view.rerender(settings());
+    }]
+  ] as const)("sends nothing more for a Save that was waiting when %s", async (_case, leave) => {
+    page(reading([macos, chip, unmeasured]));
+    await screen.findByText(/has not been measured/);
+    const reads = heldReads();
+    // Pressed with every switch on, on a card with no measurement: this Save would measure it.
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved on this server.");
+    await waitFor(() => expect(reads.sent).toHaveLength(2));
+    const before = vi.mocked(apiRequest).mock.calls.length;
+    act(() => leave());
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    // The page that was left asks nothing: what is sent now is a new page opening, if there is one.
+    const opened = vi.mocked(apiRequest).mock.calls.slice(before).map(([path]) => path);
+    expect(opened.filter((path) => path === REQUIREMENTS).length).toBeLessThanOrEqual(1);
+
+    // Every read that is out says the card has no measurement.
+    for (let at = 0; at < reads.sent.length; at += 1) await reads.answer(at, reading([macos, chip, unmeasured]));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(calls(CHECK)).toHaveLength(0);
+    expect(calls(APPLE_CARD)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a refusal", reading([macos, chip, unmeasured]), () => { throw new ApiError(409, REFUSAL); }, REFUSAL],
+    [
+      "a measurement that could not finish on a card that passed before", met,
+      () => ({ ...met, measurementError: "Connection refused." }), appleRequirementsEnglish.measurementError("Connection refused.")
+    ]
+  ] as const)("announces %s once, and not again when the card is left and shown again", async (_case, stored, checked, words) => {
+    page(stored, checked);
+    await screen.findByText("Apple M2: M2 or newer. Read from this Mac.");
+    fireEvent.click(button("Check requirements"));
+    expect((await within(requirementsCard("Requirements")).findByRole("alert")).textContent).toBe(words);
+
+    // Another card and back, with the read on coming back still out. The block is new, and what
+    // it is put on the page with did not just happen: it is not an alert, and no verdict is said.
+    const reads = heldReads();
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    await screen.findByDisplayValue(apple.baseUrl);
+    await waitFor(() => expect(reads.sent).toHaveLength(1));
+    const card = requirementsCard("Requirements");
+    const alerts: number[] = [];
+    new MutationObserver(() => alerts.push(within(card).queryAllByRole("alert").length)).observe(card, { childList: true, subtree: true, attributes: true });
+    expect(within(card).queryByRole("alert")).toBeNull();
+    expect(within(card).queryByText(words)).toBeNull();
+    expect(within(card).getByRole("status").textContent).toBe("");
+
+    // The read lands: the card as the server stores it, with no word of that press.
+    await reads.answer(0, stored);
+    expect(within(card).queryByText(words)).toBeNull();
+    expect(within(card).getByRole("status").textContent).toBe("");
+    expect(alerts.every((count) => count === 0)).toBe(true);
     expect(calls(CHECK)).toHaveLength(1);
   });
 

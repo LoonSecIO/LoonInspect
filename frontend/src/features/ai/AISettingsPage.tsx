@@ -11,7 +11,7 @@ import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PERMISSIONS } from "@/features/auth/types";
-import { useHasPermission } from "@/features/auth/store";
+import { useAuthStore, useHasPermission } from "@/features/auth/store";
 import { useFeatureFlagStore } from "@/features/settings/flagStore";
 import { getDataSharing, updateDataSharing } from "@/features/system/api";
 import {
@@ -71,93 +71,127 @@ const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
 /** How long a link's part is held in place while the page fills in. */
 const SETTLE_MS = 5000;
 
+/** What the server said of the Apple card: the three checks, or the sentence for why there are none. */
+type AppleSaid = { requirements: AppleRequirements } | { failure: string };
+
+const appleUnmeasured = (said: AppleSaid) =>
+  "requirements" in said && said.requirements.saved && said.requirements.checks.some((entry) => entry.code === "window_not_measured");
+
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
  * whenever what is saved for it changes (`stamp`; `stampNow` is the same thing for code that runs
  * after an await, read from where the page keeps a Save the moment it lands, not from the last
  * render). `check` asks the server to measure the window.
- * One measurement is out at a time: a press while one is out sends nothing (#1326). And nothing
- * saves or removes the card while one is out, nor is one started while a Save is in flight: the
- * page holds its Save and Remove for the first and Check requirements for the second, so on this
- * page there is no order of the two to get wrong. A card saved elsewhere while a check is out is
- * not this page's to prevent: the answer is then shown as before, and no verdict is said for it.
- * `settle` is what Save calls before it lets go of the page: it reads, and starts a measurement
- * only when the window has no measurement for the card as it now stands and `mayMeasure` held
- * when Save was pressed and still holds, so a Save that changed nothing about the endpoint sends
- * fm serve nothing, and neither does one whose consent came or went meanwhile. A failure replaces
- * the last verdict; nothing reads as met after one. A check's answer is the card as the server
- * held it when the check ended, so it is newer than any read that started while the check ran,
- * and such a read does not put back what it found. The press then has its answer, and the
- * reading says so (`checked`) until the card is next saved or a later read replaces what the
- * check found, as when the card is left and shown again.
+ *
+ * Every answer is kept with the saved card it was asked of, by that card's stamp, and counts for
+ * that card only. The moment the page holds another card (saved here, or saved or removed
+ * elsewhere and learned of by a read) nothing of the old answer is shown, nothing reads as met
+ * and Send waits, until the server has answered for the card the page now holds. An answer that
+ * arrives after the card it was asked of is no longer the saved one is not kept at all.
+ *
+ * One measurement is out at a time: a press while one is out sends nothing (#1326). Nothing
+ * saves or removes the card on this page while one is out, and none is started while a Save is
+ * in flight: the page holds its Save and Remove for the first and Check requirements for the
+ * second. The card can still be saved or removed elsewhere while a check is out. The check's
+ * answer is then of a card this page no longer holds, so it is dropped: the page reads the card
+ * as it now stands and measures that one, when it has no measurement and the switches still
+ * allow, and what that comes to is this press's answer. While a check is out no read lands,
+ * because what the check ends with is newer.
+ *
+ * `settle` is what Save calls before it lets go of the page. It starts a measurement only when
+ * the window has no measurement for the card as it now stands and `mayMeasure` held when Save
+ * was pressed and still holds, so a Save that changed nothing about the endpoint sends fm serve
+ * nothing, and neither does one whose consent came or went meanwhile. It decides that from a
+ * read that landed, never from one that a newer read replaced or that was asked of a card since
+ * saved again.
+ *
+ * A failure replaces the last verdict; nothing reads as met after one. A press's answer is
+ * marked as one (`checked`) until the card is next saved or a later read replaces it, as when
+ * the card is left and shown again. Once the page is left, what was begun on it sends nothing
+ * more and shows nothing.
  */
 function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => string, mayMeasure: boolean, locale: Locale) {
   const copy = appleRequirementsCopy(locale);
-  const [reading, setReading] = useState<AppleReading>(null);
+  // The last answer that landed, the saved card it was asked of, whether it answers a press, and
+  // its number among the answers that landed: the block tells by it what came while it was shown.
+  const [held, setHeld] = useState<{ of: string; said: AppleSaid; pressed: boolean; n: number } | null>(null);
   const [checking, setChecking] = useState(false);
-  // The saved card, by its stamp, that the last press of Check requirements was answered for.
-  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
-  // Only the newest answer lands: a slow first read must not put back what a newer one replaced.
+  const landed = useRef(0);
+  // Only the newest read lands: a slow first read must not put back what a newer one replaced.
   const asks = useRef(0);
-  // The measurement that is out. While it runs, a read's answer is older than the check's will
-  // be, so it does not land.
+  // The measurement that is out. While it runs no read lands: what the check ends with is newer.
   const checkRunning = useRef<Promise<void> | null>(null);
   // The switches as they stand, for code that runs after an await.
   const allowed = useRef(mayMeasure);
   useLayoutEffect(() => {
     allowed.current = mayMeasure;
   });
-
-  function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
-    const requirements = isAppleRequirements(body) ? body : null;
-    if (lands) setReading(requirements ? { requirements } : { failure: fallback });
-    return requirements;
-  }
-
-  function fail(lands: boolean, error: unknown, fallback: string) {
-    if (lands) setReading({ failure: error instanceof ApiError && error.detail ? error.detail : fallback });
-    return null;
-  }
-
-  function read(): Promise<AppleRequirements | null> {
-    const ask = ++asks.current;
-    // What a read shows is no press's answer. So the mark of the last press goes when one lands:
-    // its verdict, and a failure's retry, are said of a check's own answer and nothing else.
-    const newest = () => {
-      const shown = ask === asks.current && !checkRunning.current;
-      if (shown) setAnsweredFor(null);
-      return shown;
+  // Whether the page has been left. Work that outlives it checks this before each further request.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
     };
-    return getAppleRequirements().then(
-      (body) => land(newest(), body, copy.loadFailed),
-      (error: unknown) => fail(newest(), error, copy.loadFailed)
-    );
+  }, []);
+
+  /** One call to the server, as what the page would show for it. It never rejects. */
+  async function ask(call: () => Promise<unknown>, fallback: string): Promise<AppleSaid> {
+    try {
+      const body = await call();
+      return isAppleRequirements(body) ? { requirements: body } : { failure: fallback };
+    } catch (error) {
+      return { failure: error instanceof ApiError && error.detail ? error.detail : fallback };
+    }
   }
 
-  /** One measurement, and its answer on the page. */
+  function keep(of: string, said: AppleSaid, pressed: boolean) {
+    landed.current += 1;
+    setHeld({ of, said, pressed, n: landed.current });
+  }
+
+  /** Reads the saved card. The answer lands, and is returned, only when the page is still here,
+   *  no newer read was sent, no check is out and the card it was asked of is still the saved one.
+   *  Otherwise it is null: nothing is shown of it and nothing may be decided from it. A read that
+   *  lands is no press's answer, so the mark of the last press goes with it. */
+  async function read(): Promise<{ of: string; said: AppleSaid } | null> {
+    if (gone.current) return null;
+    const mine = ++asks.current;
+    const of = stampNow();
+    const said = await ask(() => getAppleRequirements(), copy.loadFailed);
+    if (gone.current || mine !== asks.current || checkRunning.current || of !== stampNow()) return null;
+    keep(of, said, false);
+    return { of, said };
+  }
+
+  /** One press's measurement, to its answer on the page. */
   async function measure(): Promise<void> {
-    const asked = stampNow();
     setChecking(true);
-    setAnsweredFor(null);
-    let answer: () => void;
-    try {
-      const body = await checkAppleRequirements();
-      answer = () => void land(true, body, copy.checkFailed);
-    } catch (error) {
-      answer = () => void fail(true, error, copy.checkFailed);
+    // Until this press is answered, nothing on the page is a press's answer.
+    setHeld((now) => (now?.pressed ? { ...now, pressed: false } : now));
+    let of = stampNow();
+    let said = await ask(checkAppleRequirements, copy.checkFailed);
+    // The card was saved or removed elsewhere while the check was out, so the answer is of a card
+    // this page no longer holds, and is dropped. The card as it now stands is read, and measured
+    // when it has no measurement and the switches still allow. Again if it moved during that.
+    while (!gone.current && of !== stampNow()) {
+      of = stampNow();
+      said = await ask(() => getAppleRequirements(), copy.loadFailed);
+      if (!gone.current && of !== "" && of === stampNow() && allowed.current && appleUnmeasured(said)) {
+        said = await ask(checkAppleRequirements, copy.checkFailed);
+      }
     }
     checkRunning.current = null;
+    if (gone.current) return;
     // A read still in flight was asked before this answer was made, so it is the older one.
     asks.current += 1;
-    answer();
+    keep(of, said, true);
     setChecking(false);
-    // The answer is shown, as it always was. It is said as this press's answer only when the
-    // saved card is the one the page held when the check began: the card can be saved elsewhere
-    // meanwhile, and the page must not say one card's verdict of another.
-    if (asked === stampNow()) setAnsweredFor(asked);
   }
 
   function check(): Promise<void> {
+    // There is nothing to measure without a saved card, and nothing is begun on a page that was left.
+    if (gone.current || stampNow() === "") return Promise.resolve();
     checkRunning.current ??= measure();
     return checkRunning.current;
   }
@@ -166,9 +200,11 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
    *  not when it ends, which can be a minute later. `mayCheck` is whether the switches allowed a
    *  measurement when Save was pressed; they must allow it now as well. */
   async function settle(mayCheck: boolean): Promise<void> {
-    const now = await read();
-    const unmeasured = now?.saved && now.checks.some((entry) => entry.code === "window_not_measured");
-    if (mayCheck && allowed.current && unmeasured) void check();
+    // A read that did not land was replaced by a newer one or was asked of a card since saved
+    // again. It says nothing of the card as it stands, so the card is read again.
+    let now = await read();
+    while (now === null && !gone.current && !checkRunning.current) now = await read();
+    if (now !== null && mayCheck && allowed.current && now.of === stampNow() && appleUnmeasured(now.said)) void check();
   }
 
   useEffect(() => {
@@ -177,9 +213,11 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, stamp]);
 
-  const met = reading !== null && "requirements" in reading && reading.requirements.met;
-  const checked = answeredFor !== null && answeredFor === stamp;
-  return { reading: reading && { ...reading, checked }, met, checking, check, settle };
+  // What is held counts for the saved card it was asked of, and for no other.
+  const current = held !== null && held.of === stamp ? held : null;
+  const reading: AppleReading = current && { ...current.said, checked: current.pressed && stamp !== "", n: current.n };
+  const met = current !== null && "requirements" in current.said && current.said.requirements.met;
+  return { reading, met, checking, check, settle };
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
@@ -219,7 +257,7 @@ function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading,
  * there instead of showing it. The status line says whether the bar shows, and if not,
  * which of the flag, the consent or a saved card is missing.
  */
-export function AISettingsPage() {
+function AISettings() {
   const { t, locale } = useLocale();
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
@@ -940,7 +978,7 @@ export function AISettingsPage() {
         <AppleRequirementsBlock
           reading={apple.reading}
           checking={apple.checking}
-          canCheck={switchesOn && !cardsLocked}
+          canCheck={switchesOn && !cardsLocked && appleSaved !== undefined}
           onCheck={() => void apple.check()}
           locale={locale}
           automatic={automaticOffered}
@@ -1209,4 +1247,12 @@ export function AISettingsPage() {
       )}
     </section>
   );
+}
+
+/** The page belongs to the session it was opened in. When another account or organization takes
+ *  the session over, it gets a page of its own: nothing the first one typed, was shown or had
+ *  begun here, such as a Save that waits to measure the Apple card, carries over to it. */
+export function AISettingsPage() {
+  const user = useAuthStore((state) => state.user);
+  return <AISettings key={`${user?.tenant?.id}:${user?.id}`} />;
 }
