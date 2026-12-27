@@ -115,7 +115,7 @@ class ShellRunOut(BaseModel):
 
     job_id: uuid.UUID
     connection_name: str
-    lock_class: str  # device_sweep | catalog
+    lock_class: str  # device_sweep | catalog; re_emit | device_refresh too, to the shell's hold (#1116)
     started_at: datetime
 
 

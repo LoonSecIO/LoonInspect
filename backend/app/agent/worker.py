@@ -57,7 +57,7 @@ from app.agent.run import INTERNAL_ERROR, MAX_INPUT_TOKENS
 from app.api import agent as asking
 from app.api.agent_orders import TARGET
 from app.api.agent_orders import switched_on as orders_switched_on
-from app.core import run_grant
+from app.core import run_grant, work_hold
 from app.core.ai import ai_features_enabled
 from app.core.audit import AuditAction, audit
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
@@ -165,6 +165,8 @@ async def tick(app: Any) -> bool:
     turn fails (an unreadable card key, a database error there) is logged and passed over, and the
     next organization's turn goes on: one organization never stops another's orders."""
     global _last
+    if work_hold.held():  # a managed update of the Mac app is waiting (#1116); the orders stay due
+        return False
     for tenant_id in _in_turn(await operational_tenant_ids()):
         try:
             turn = await _organization(tenant_id, app)

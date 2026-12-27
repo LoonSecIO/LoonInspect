@@ -84,6 +84,8 @@ _PUBLIC_EXACT = frozenset(
         # Exempt from session auth, not unauthenticated: the route itself refuses any caller
         # without the token the shell gave this start of the server (app.api.shell).
         "/api/shell/runs-in-progress",
+        # The same shell, the same token, before a managed update asks the person to quit (#1116).
+        "/api/shell/hold-new-runs",
     }
 )
 

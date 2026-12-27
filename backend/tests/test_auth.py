@@ -81,7 +81,7 @@ def test_the_allowlist_is_the_routes_a_signed_out_browser_needs() -> None:
     the shell's token (#1089, tests/test_shell_runs.py)."""
     public = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/login/mfa", "/api/auth/logout"}
     passkey = {"/api/auth/login/passkey/options", "/api/auth/login/passkey"}
-    assert public | passkey | {"/api/shell/runs-in-progress"} == _PUBLIC_EXACT
+    assert public | passkey | {"/api/shell/runs-in-progress", "/api/shell/hold-new-runs"} == _PUBLIC_EXACT
 
 
 def test_every_registered_api_route_needs_a_session_unless_allowlisted() -> None:

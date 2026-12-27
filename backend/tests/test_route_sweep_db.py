@@ -225,7 +225,10 @@ STOPS = {
         *("POST /api/agent/orders", "POST /api/agent/orders/{order_id}/renew"),
     ],
     # LoonInspect.app's shell asks it with a token no session holds; on a container it is not there (#1089).
-    "the sweep is no Mac app's shell": ["GET /api/shell/runs-in-progress"],
+    "the sweep is no Mac app's shell": [
+        "GET /api/shell/runs-in-progress",
+        *("POST /api/shell/hold-new-runs", "DELETE /api/shell/hold-new-runs"),
+    ],
 }
 STOPPED = {route: why for why, routes in STOPS.items() for route in routes}
 
