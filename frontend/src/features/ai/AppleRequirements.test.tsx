@@ -373,20 +373,32 @@ describe("the Apple card in Settings", () => {
   ] as const)("keeps the keyboard's place when a check is refused, and says each refusal: %s", async (locale, copy, send) => {
     localStorage.setItem("locale", locale);
     const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
-    page(reading([macos, chip, unmeasured]), () => { throw new ApiError(409, refusal); });
+    let refuse!: (error: unknown) => void;
+    let pending!: Promise<AppleRequirements>;
+    page(reading([macos, chip, unmeasured]), () => pending);
     await screen.findByText(copy.lines.window_not_measured(unmeasured, null));
     const card = requirementsCard(copy.heading);
+    const status = within(card).getByRole("status");
     const control = button(copy.check);
     control.focus();
     const said: HTMLElement[] = [];
     for (let press = 0; press < 2; press += 1) {
+      pending = new Promise<AppleRequirements>((_done, failed) => { refuse = failed; });
       fireEvent.click(control);
-      // The alert of the press before has gone, so this one is new to a screen reader.
-      const alert = await within(card).findByRole("alert");
+      // While it measures it is busy, not gone: the second press retries a check that failed, with
+      // nothing read to stand on, and the button must stay under the keyboard then too. The alert
+      // of the press before has left, so the next one is new to a screen reader.
+      expect(status.textContent).toBe(copy.checking);
+      expect(within(card).queryByRole("alert")).toBeNull();
+      expect(control.disabled).toBe(false);
+      expect(control.getAttribute("aria-disabled")).toBe("true");
+      expect(document.activeElement).toBe(control);
+      await act(async () => { refuse(new ApiError(409, refusal)); await pending.catch(() => undefined); });
+      const alert = within(card).getByRole("alert");
       expect(said).not.toContain(alert);
       said.push(alert);
       expect(alert.textContent).toBe(refusal);
-      expect(within(card).getByRole("status").textContent).toBe("");
+      expect(status.textContent).toBe("");
       // Still a button under the keyboard, and one that can be chosen again.
       expect(control.disabled).toBe(false);
       expect(control.getAttribute("aria-disabled")).toBeNull();
@@ -487,6 +499,94 @@ describe("the Apple card in Settings", () => {
     await checks.answer(1, met);
     expect(status.textContent).toBe(metLine);
     expect(button("Send").disabled).toBe(false);
+    expect(calls(CHECK)).toHaveLength(2);
+  });
+
+  it("stays busy, with the failure before it unsaid, while a card a Save moved is read again", async () => {
+    const refusal = "The endpoint did not answer. Check that fm serve is running.";
+    // The first check fails, and its sentence is on the page when the check is tried again.
+    page(reading([macos, chip, unmeasured]), () => { throw new ApiError(502, refusal); });
+    await screen.findByText(/has not been measured/);
+    const card = requirementsCard("Requirements");
+    const status = within(card).getByRole("status");
+    const control = button("Check requirements");
+    fireEvent.click(control);
+    expect((await within(card).findByRole("alert")).textContent).toBe(refusal);
+
+    const checks = heldChecks();
+    fireEvent.click(control);
+    fireEvent.change(screen.getByDisplayValue(apple.baseUrl), { target: { value: "http://localhost:1976/v1" } });
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved on this server.");
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await Promise.resolve(); });
+
+    // The second check's answer is about the card as it was, so the card as it stands is read.
+    // That read is held here. Until it is in, the old sentence must not come back, where it would
+    // be announced as new, and the button under the keyboard must not go.
+    const rest = vi.mocked(apiRequest).getMockImplementation();
+    if (!rest) throw new Error("the page's fixture is missing");
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path === REQUIREMENTS) await held;
+      return rest(path, opts);
+    });
+    await checks.answer(0, met);
+    expect(within(card).queryByRole("alert")).toBeNull();
+    expect(status.textContent).toBe("Measuring the context window…");
+    expect(control.disabled).toBe(false);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+
+    // Read, the saved card has no measurement, so it is measured: once, and that answer is said.
+    await act(async () => { release(); await held; });
+    await waitFor(() => expect(calls(CHECK)).toHaveLength(3));
+    expect(within(card).queryByRole("alert")).toBeNull();
+    await checks.answer(1, met);
+    expect(status.textContent).toBe("All three requirements are met for the saved card.");
+    expect(control.disabled).toBe(false);
+    expect(calls(CHECK)).toHaveLength(3);
+  });
+
+  it("stays busy with the newer measurement when the read of a moved card comes in under it", async () => {
+    page(reading([macos, chip, unmeasured]));
+    const checks = heldChecks();
+    await screen.findByText(/has not been measured/);
+    const status = within(requirementsCard("Requirements")).getByRole("status");
+    fireEvent.click(button("Check requirements"));
+    fireEvent.change(screen.getByDisplayValue(apple.baseUrl), { target: { value: "http://localhost:1976/v1" } });
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(calls(APPLE_CARD)).toHaveLength(1));
+    await waitFor(() => expect(button("Save").getAttribute("aria-disabled")).toBeNull());
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await Promise.resolve(); });
+
+    // The first answer is about the card as it was, so the card is read, and that read is slow.
+    const rest = vi.mocked(apiRequest).getMockImplementation();
+    if (!rest) throw new Error("the page's fixture is missing");
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    let slow = true;
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path === REQUIREMENTS && slow) {
+        slow = false;
+        await held;
+      }
+      return rest(path, opts);
+    });
+    await checks.answer(0, met);
+    expect(status.textContent).toBe("Measuring the context window…");
+
+    // A second Save reads the card for itself and starts the one measurement of it. The slow read
+    // comes in under that measurement, and must not end the block's being busy with it.
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(calls(CHECK)).toHaveLength(2));
+    await act(async () => { release(); await held; });
+    await act(async () => { await Promise.resolve(); });
+    expect(status.textContent).toBe("Measuring the context window…");
+    expect(button("Check requirements").getAttribute("aria-disabled")).toBe("true");
+    await checks.answer(1, met);
+    expect(status.textContent).toBe("All three requirements are met for the saved card.");
     expect(calls(CHECK)).toHaveLength(2);
   });
 

@@ -47,9 +47,10 @@ export function AppleRequirementsBlock({
   const requirements = reading && "requirements" in reading ? reading.requirements : null;
   const failure = reading && "failure" in reading ? reading.failure : null;
   // A check that failed can be chosen again, and the button under the keyboard stays a button:
-  // the card was saved when it was pressed, and is still that card. A read that failed with no
-  // press before it says nothing about the card.
-  const retry = failure !== null && reading?.checked === true;
+  // the card was saved when it was pressed, and is still that card. That holds while the retry is
+  // out as well, when `checked` is gone until its answer comes. A read that failed with no press
+  // before it says nothing about the card.
+  const retry = failure !== null && (checking || reading?.checked === true);
   const available = canCheck && (requirements?.saved === true || retry);
   // Said only where it is the reason: a read that failed has its own line above the button.
   const unavailable = !canCheck || requirements?.saved === false;

@@ -137,14 +137,19 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
       answer = () => void fail(true, error, copy.checkFailed);
     }
     checkRunning.current = null;
-    setChecking(false);
     // A read still in flight was asked before this answer was made, so it is the older one.
     asks.current += 1;
     const same = asked === stampNow();
+    // An answer about a card a Save has since moved is not shown: the card as it stands is read.
+    // The block stays busy until that read is in, or what it showed before the press would be
+    // back on the page for that long, a failure announced a second time among it.
     if (same) answer();
     else await read();
-    // Unless that read gave way to a newer press, which says when it has its own answer.
-    if (!checkRunning.current) setAnsweredFor(stampNow());
+    // Unless that read gave way to a newer press, which is busy and says when it has its own answer.
+    if (!checkRunning.current) {
+      setChecking(false);
+      setAnsweredFor(stampNow());
+    }
     return same;
   }
 
