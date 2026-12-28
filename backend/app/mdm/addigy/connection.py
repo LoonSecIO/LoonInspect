@@ -11,6 +11,7 @@ from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.mdm.addigy.client import AddigyClient
 from app.mdm.addigy.errors import AddigyError, AddigyUnreachable, AddigyWrongOrganization
 from app.mdm.credentials import AddigyCredentials, CredentialUnusable, decoded_credentials, refusal_sentence
+from app.mdm.transport import MdmAddressRefused
 from app.models.schema import MdmConnection
 from app.schemas.payload import MdmProvider
 
@@ -50,8 +51,7 @@ def address_refusal(base_url: str, refused: BlockedBaseUrl) -> str:
 
 
 def base_url_problem(connection_name: str, base_url: str) -> str | None:
-    """Why no run may use this connection's saved base URL, in one sentence, or None: the save's own rule asked of the row
-    again, as for a Jamf connection (`app.mdm.jamf.connection.base_url_problem`), and like it with no name looked up."""
+    """Judge the saved URL as for Jamf. Both clients check DNS when connecting (app.mdm.transport)."""
     try:
         validate_mdm_base_url(base_url)
     except BlockedBaseUrl as exc:
@@ -102,6 +102,8 @@ async def check_token(
     try:
         async with client.http() as http:
             identity = await client.identify(http)
+    except MdmAddressRefused as exc:
+        return OrganizationCheck(success=False, message=str(exc), reason="blocked_base_url")
     except AddigyError as exc:
         reason = "unreachable" if isinstance(exc, AddigyUnreachable) else "rejected"
         return OrganizationCheck(success=False, message=str(exc), reason=reason)

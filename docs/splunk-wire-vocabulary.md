@@ -604,6 +604,9 @@ existing `contained_in_flight` reason.
 
 ### Agent run audit action and actor (#1169)
 
+> **v1.10.0 (#1393).** The standing order variants below describe development builds.
+> Only signed-in sessions can start new runs. The action names and meanings stay reserved.
+
 Both names below were ruled on 2026-12-19: the action `agent.run.started`, and the actor type
 `agent_run` with its label `<email> via agent run <run UUID>`.
 
@@ -651,6 +654,9 @@ Audit events ride no destination yet, so no sourcetype changes. Existing event f
 and posture keys keep their meanings.
 
 ### Standing order audit actions (#1169)
+
+> **Retired in v1.10.0 (#1393).** LoonInspect no longer emits the five actions below.
+> Their names and fields remain here for readers of older audit records.
 
 The audit vocabulary adds five actions for a standing order, a question the agent has answered
 that a person keeps. Four are written by a person's request, and the fifth by the worker that asks

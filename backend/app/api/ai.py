@@ -31,7 +31,8 @@ from datetime import UTC, date, datetime, timedelta
 from typing import NoReturn
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import MAX_MODEL_ID_CHARS, AdapterError, CompletionRequest, complete, list_models, pinned_window
@@ -56,6 +57,7 @@ from app.core import apple_requirements
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled, metadata_admission, require_ai
 from app.core.ai_activity import activity_report, live_report
 from app.core.ai_configs import (
+    ConfigAlreadyExists,
     KeySavedForAnotherUrl,
     SavedConfig,
     delete_config,
@@ -561,6 +563,29 @@ async def list_saved_configs(db: AsyncSession = Depends(get_db)) -> AIConfigsOut
     return AIConfigsOut(configs=[config_out(c) for c in await list_configs(db)])
 
 
+def _stale_config(current: SavedConfig | None) -> NoReturn:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "card_changed",
+            "message": "The saved AI card changed. Read it again before saving or removing it.",
+            "updatedAt": current.updated_at.isoformat() if current and current.updated_at else None,
+            "updatedBy": current.updated_by if current else None,
+        },
+    )
+
+
+async def _lock_revision(db: AsyncSession, provider: Provider, expected: datetime) -> bool:
+    """Lock the expected row or refuse a newer one. Absence is a conflict only for Save."""
+    # Lock only after endpoint checks. Removal or replacement cannot pass the check then race the write.
+    current = await saved_config(db, provider, lock=True)
+    if current is None:
+        return False
+    if current.updated_at != expected:
+        _stale_config(current)
+    return True
+
+
 @router.put(
     "/configs/{provider}",
     response_model=AIConfigOut,
@@ -582,6 +607,10 @@ async def save_provider_config(
     await _flag_or_409(db, AI_CONFIG_FEATURE)
 
     stored = await saved_config(db, provider)
+    guarded = "expected_updated_at" in payload.model_fields_set
+    expected = payload.expected_updated_at
+    if guarded and (stored.updated_at if stored else None) != expected:
+        _stale_config(stored)
     has_key = keeps_key(stored is not None and stored.has_key, payload.api_key, payload.clear_key)
     _, base_url, destination, _ = await judged_endpoint(provider, payload.host_reach, payload.base_url, carries_key=has_key)
     # A stored key is only ever sent to the URL it was saved against, as for an MDM
@@ -600,6 +629,8 @@ async def save_provider_config(
         or effective_reach(provider, window.host_reach) != effective_reach(provider, payload.host_reach)
     ):
         raise HTTPException(422, "Confirm the context limit for the non-Apple endpoint, host reach and model on this card.")
+    if expected is not None and not await _lock_revision(db, provider, expected):
+        _stale_config(None)
     try:
         config = await save_config(
             db,
@@ -618,7 +649,10 @@ async def save_provider_config(
             ollama_policy=payload.ollama_policy.model_dump() if payload.ollama_policy else None,
             service_label=payload.service_label,
             service_kind=payload.service_kind,
+            create_only=guarded and expected is None,
         )
+    except ConfigAlreadyExists:
+        _stale_config(await saved_config(db, provider))
     except KeySavedForAnotherUrl:
         _refuse_key_move(provider, destination)
     audit(
@@ -638,10 +672,16 @@ async def save_provider_config(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require(Permission.SYSTEM_WRITE))],
 )
-async def delete_provider_config(provider: Provider, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_provider_config(
+    provider: Provider,
+    db: AsyncSession = Depends(get_db),
+    expected_updated_at: AwareDatetime | None = Header(default=None, alias="X-Expected-Updated-At"),
+) -> None:
     """Forget what the card saved, key included. Not flag-gated: turning the AI area off
     must not strand a stored key where nobody can remove it."""
-    if not await delete_config(db, provider):
+    # Never issue a DELETE after an absent locked read: it could remove a newly created card.
+    can_delete = expected_updated_at is None or await _lock_revision(db, provider, expected_updated_at)
+    if not can_delete or not await delete_config(db, provider):
         raise HTTPException(status_code=404, detail=f"No saved config for {provider.value}.")
     audit(AuditAction.AI_CONFIG_REMOVED, target_type="ai_provider_config", target_id=provider.value, provider=provider.value)
 

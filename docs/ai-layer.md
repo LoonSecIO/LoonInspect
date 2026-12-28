@@ -68,7 +68,11 @@ leaves the last verdict standing. The browser cannot set or clear it: a Save ign
 
 **When it is measured.** Only when an administrator asks: **Check requirements** on the card
 (`POST /api/system/ai/apple/requirements/check`, `system:write`, the flag and the consent), which
-the page also runs once after a Save that leaves the card without a measurement. The gate is
+the page also runs once after a Save that leaves the card without a measurement, when
+those three held as Save was pressed and still hold, and the version and the chip are met.
+One measurement is out at a time, and the page neither saves nor removes the card while one runs:
+its Save and Remove wait for the measurement to end, and Check requirements waits for a Save,
+so a result is always about the card as it stands. The gate is
 asked once, under the feature name `apple_requirements_check`; the share-log row declares
 nothing of the fleet (`fields: []`) and names the model, and the requests, three or up to
 five, are metered in AI Activity. Each check that dials writes one audit record,

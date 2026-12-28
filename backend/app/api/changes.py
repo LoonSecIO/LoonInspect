@@ -377,6 +377,8 @@ async def list_changes(
     * a section outside the aperture of the observation stamps nothing, so a webhook's narrow
       read can leave a row with a model and no department.
 
+    A bare `department` searches that raw ID on all connections. Supply `connectionId` with it
+    to identify one department, as a name resolved by the Changes prompt does.
     The page exposes historical device filters. Link-only filters remain visible as chips.
 
     `user` takes two shapes (#446): typed text matches any of the three names, a `u_…` token
@@ -496,19 +498,17 @@ async def _describe(db: AsyncSession, row: ChangePolicy | None) -> ChangePolicyO
     document["knownExtensionAttributes"] = [
         KnownExtensionAttribute(definition_id=e[0], name=e[1]) for e in eas if e[0] is not None
     ]
-    # The names behind the department ids a change row carries (#450), so a `department=5` chip
-    # reads "Engineering : Product". Jamf's own catalog, as cached hourly and on every sweep
-    # (app.mdm.org_units); empty when the API client may not read it, and then the chip shows
-    # the id, which is all anyone can vouch for.
-    departments = (
-        await db.execute(
-            select(JamfOrgUnit.external_id, JamfOrgUnit.name)
-            .where(JamfOrgUnit.kind == DEPARTMENT)
-            .distinct()
-            .order_by(JamfOrgUnit.external_id)
-        )
-    ).all()
-    document["knownDepartments"] = [KnownDepartment(id=d[0], name=d[1]) for d in departments]
+    # Each label belongs to the connection that supplied it, even when two
+    # catalogs use the same ID and the same name (#450, #1391).
+    departments = await db.execute(
+        select(JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id, JamfOrgUnit.name)
+        .where(JamfOrgUnit.kind == DEPARTMENT)
+        .order_by(JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id)
+    )
+    document["knownDepartments"] = [
+        KnownDepartment(connection_id=connection_id, id=external_id, name=name)
+        for connection_id, external_id, name in departments
+    ]
     document["updatedAt"] = row.updated_at if row else None
     # Typed on the way out (#137): the document is built by `describe()` as plain dicts,
     # and validating it here is what puts a real schema in the OpenAPI document and
