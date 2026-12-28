@@ -16,40 +16,59 @@ interface Access {
   error: string | null;
 }
 
-export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
+/**
+ * The paid-access panel. `sends` is how many exchanges the page it sits on has sent since that page was
+ * opened: none on a page that sends none.
+ *
+ * The status is read once, when the panel is drawn, and after that it changes only with the answer to one
+ * of the panel's own operations, when that answer holds a status. A refused or failed operation leaves
+ * the status as it was. Nothing else reads: not the language, and not an exchange sent from the page
+ * (ruled 2026-12-27, #1396). An exchange that was sent can select another corpus, so from then on the
+ * panel says, under its list, that the corpus it shows may be the one before. It stops saying so with
+ * a status that was asked for after that exchange.
+ */
+export function IntelligenceAccess({ canWrite, sends = 0 }: { canWrite: boolean; sends?: number }) {
   const { t, locale } = useLocale();
   const copy = t.intelligence;
   const [access, setAccess] = useState<Access | null>(null);
   const [secret, setSecret] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // What went wrong is kept as a fact and worded when it is drawn, so it reads in the language the
+  // page is in now: the one read failed, or an operation did, with the server's sentence if it sent one.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [failure, setFailure] = useState<{ detail: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  // How many exchanges the page had sent when the status shown was asked for.
+  const [askedAfter, setAskedAfter] = useState(sends);
   useEffect(() => {
     let active = true;
     apiRequest<Access>("/system/intelligence").then((value) => {
       if (active) setAccess(value);
-    }).catch(() => { if (active) setError(copy.loadFailed); });
+    }).catch(() => { if (active) setLoadFailed(true); });
     return () => { active = false; };
-  }, [copy.loadFailed]);
+  }, []);
 
   async function perform(action: "activate" | "rotate" | "refresh" | "disconnect") {
     setBusy(true);
-    setError(null);
+    setFailure(null);
     const activation = secret;
     setSecret("");
+    const asked = sends;
     try {
       setAccess(await apiRequest<Access>(`/system/intelligence/${action}`, {
         method: "POST", ...(action === "activate" ? { json: { secret: activation } } : {})
       }));
+      setAskedAfter(asked);
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.detail ?? copy.failed : copy.failed);
+      setFailure({ detail: caught instanceof ApiError ? caught.detail ?? null : null });
     } finally {
       setBusy(false);
     }
   }
   // A failed read is visible. A disabled preview adds no product control: its page says
   // why in one sentence rather than drawing an empty panel (#622).
-  if (!access) return error ? <p role="alert">{error}</p> : null;
+  if (!access) return loadFailed ? <p role="alert">{copy.loadFailed}</p> : null;
   if (!access.enabled) return <p className="text-sm text-muted-foreground">{copy.notEnabled}</p>;
+  const error = failure ? failure.detail ?? copy.failed : null;
   const displayTime = (value: string | null) => value ? new Date(value).toLocaleString(locale) : copy.none;
   const state = copy.states[access.state as keyof typeof copy.states] ?? copy.states.unknown;
   return <section className="space-y-3 rounded-md border p-4" aria-label={copy.paidTitle}>
@@ -64,6 +83,7 @@ export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
       <dt>{copy.source}</dt><dd>{displayTime(access.sourceAsOf)}</dd>
       <dt>{copy.selected}</dt><dd className="break-all">{access.selectedCorpus ?? copy.none}</dd>
     </dl>
+    {sends > askedAfter && <p className="text-sm text-amber-700 dark:text-amber-500">{copy.sentSince}</p>}
     <p className="text-sm text-muted-foreground">{copy.freshness}</p>
     <p className="text-sm text-muted-foreground">{copy.disclosure}</p>
     {(error || access.error) && <p role="alert" className="text-sm text-destructive">{error || access.error}</p>}

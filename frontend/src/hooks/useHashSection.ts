@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHref, useLocation, useNavigationType } from "react-router";
 
 /** How long a link's section is held in place while the page fills in. */
@@ -33,10 +33,11 @@ interface Visit {
  * observer.
  *
  * What it keeps to:
- * - **One move for one visit.** A person is taken to a section when the address comes to name it, and
- *   again when they choose a link to the section the address already names. Nothing else moves them:
- *   not a link opened in another tab or window, and not a move the page marks `IN_PLACE`. That mark
- *   is for the one move: going back or forward to the entry it made, or reloading it, is a visit.
+ * - **One move for one visit.** A person is taken to a section when the address comes to name it, when
+ *   they go back or forward to an entry whose address names it, and again when they choose a link to
+ *   the section the address already names. Nothing else moves them: not a link opened in another tab
+ *   or window, and not a move the page marks `IN_PLACE`. That mark is for the one move: going back or
+ *   forward to the entry it made, or reloading it, is a visit, whatever `#` the entry before it had.
  * - **Once they have done anything of their own, the page leaves them where they are.** A key, a
  *   wheel, a pointer, or the keyboard's place being somewhere other than where this put it: after any
  *   of those, a part of the page that arrives late (`drawn` changing) moves nothing.
@@ -49,12 +50,19 @@ interface Visit {
  * no link on the page that works once and then stops.
  */
 export function useHashSection(ids: readonly string[], drawn: unknown = true, again: readonly string[] = NONE) {
-  const { hash, pathname, state } = useLocation();
+  const { hash, pathname, state, key } = useLocation();
   // The mark stays on the history entry it was made with. It counts for the move that made it, a push
   // or a replace, and not for coming back to that entry or loading it afresh, which the router calls
   // POP: a person who returns to a filtered section is taken to it like anyone else.
   const arrived = useNavigationType();
   const inPlace = arrived !== "POP" && (state as { inPlace?: unknown } | null)?.inPlace === true;
+  // How many times a person has come back or forward to an entry of this page. Two filtered reports of
+  // one section are two entries with one `#`, and going from one to the other is a visit to the second.
+  // Counted as the entry changes, so a push or a replace that follows does not look like another one:
+  // for those the `#` alone says whether the address came to name a section.
+  const [entry, setEntry] = useState({ key, returns: 0 });
+  if (entry.key !== key) setEntry({ key, returns: entry.returns + (arrived === "POP" ? 1 : 0) });
+  const came = entry.returns;
   // This page's address as a link to it is written, which is what a chosen link is held against.
   const page = useHref(pathname);
   const visit = useRef<Visit>({ moved: false, placed: null, release: () => {} });
@@ -65,9 +73,10 @@ export function useHashSection(ids: readonly string[], drawn: unknown = true, ag
     madeInPlace.current = inPlace;
   }, [inPlace]);
 
-  // A new visit with each address, and the person's own moves counted for as long as it lasts. An
-  // address the page made in place under a person at work starts as one they have already moved in:
-  // they stay where they are, for this move and for whatever part of the page arrives after it.
+  // A new visit with each address and with each entry come back to, and the person's own moves counted
+  // for as long as it lasts. An address the page made in place under a person at work starts as one
+  // they have already moved in: they stay where they are, for this move and for whatever part of the
+  // page arrives after it.
   useEffect(() => {
     const mine: Visit = { moved: madeInPlace.current, placed: null, release: () => {} };
     visit.current = mine;
@@ -80,7 +89,7 @@ export function useHashSection(ids: readonly string[], drawn: unknown = true, ag
       mine.release();
       for (const move of MOVES) window.removeEventListener(move, moved);
     };
-  }, [hash]);
+  }, [hash, came]);
 
   // The address names a section, or a part of the page has just been drawn.
   useEffect(() => {
@@ -91,7 +100,7 @@ export function useHashSection(ids: readonly string[], drawn: unknown = true, ag
     // no longer where this put it.
     if (mine.moved || wentOn(mine)) return;
     go(heading, mine);
-  }, [hash, ids, drawn]);
+  }, [hash, came, ids, drawn]);
 
   // The same link again. The address does not change, so nothing above runs: a person who went to the
   // section, moved away and chose its link once more is taken back.

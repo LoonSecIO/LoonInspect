@@ -2,7 +2,7 @@
 /** Settings › Data Sharing with the real Intelligence Access section under it (#1396). `DataSharingPage.test.tsx`
  *  stands each of the section's panels in with its name; here they are the real ones, over one stubbed
  *  request function, so what the page hands them and when is shown by what a reader sees in them. */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { en } from "@/i18n/en";
@@ -92,7 +92,7 @@ describe("the real Intelligence Access section under the sharing controls (#1396
     expect(before).toEqual({ paid: 1, cases: 1 });
   });
 
-  it("Send now does not make the paid panel read again: it reads when it is drawn and after its own operations", async () => {
+  it("Send now does not make the paid panel read again: the panel says beside its corpus that it may be the one before", async () => {
     // Ruled on 2026-12-27 (#1396): a corpus the exchange selected is in the panel after a reload.
     answers["GET /system/data-sharing"] = () => sharing();
     answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
@@ -106,7 +106,33 @@ describe("the real Intelligence Access section under the sharing controls (#1396
     await act(async () => { await Promise.resolve(); });
     expect(asked("GET /system/intelligence")).toBe(1);
     expect(row(en.intelligence.selected)).toBe("release-1");
+    expect(screen.getByText(en.intelligence.sentSince)).toBeTruthy();
     expect(secret().value).toBe("half-typed");
+  });
+
+  it("only an exchange that left counts for that, and the panel's next status of its own ends it", async () => {
+    answers["GET /system/data-sharing"] = () => sharing();
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    await loaded();
+    await screen.findByText("release-1");
+    // An exchange that failed sent nothing, so it selected nothing either.
+    send();
+    await release("POST /system/data-sharing/send", { settings: sharing({ lastExchangeAt: at(0), lastExchangeOutcome: "failed" }),
+      exchange: { ...exchanged(sharing()).exchange, outcome: "failed", error: "The service answered 503." } });
+    expect(screen.queryByText(en.intelligence.sentSince)).toBeNull();
+    // One that was sent can have.
+    send();
+    await release("POST /system/data-sharing/send", exchanged(sharing({ lastExchangeAt: at(0), lastExchangeOutcome: "sent" })));
+    expect(screen.getByText(en.intelligence.sentSince)).toBeTruthy();
+    // The panel's own Refresh now answers with a status, which is newer than the exchange.
+    answers["POST /system/intelligence/refresh"] = () => paid("release-2", at(0));
+    fireEvent.click(within(screen.getByRole("region", { name: en.intelligence.paidTitle })).getByRole("button", { name: en.intelligence.refreshNow }));
+    await act(async () => { await Promise.resolve(); });
+    expect(row(en.intelligence.selected)).toBe("release-2");
+    expect(screen.queryByText(en.intelligence.sentSince)).toBeNull();
+    expect(asked("GET /system/intelligence")).toBe(1);
   });
 
   it("the real receipt panel follows the status the page holds, each judged when the page took it, and asks nothing more itself", async () => {

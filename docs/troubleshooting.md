@@ -3456,9 +3456,14 @@ inventory sharing.
   or bearer/capability values.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
-  panel's place. The panel reads its status when the page opens and after each of its own
-  operations (activate, refresh, rotate, stop). It does not read again after **Send now** above
-  it: where that exchange selected another corpus, reload the page to see it named here. The rest
+  panel's place. The panel reads its status once, when the page opens. A read that failed is not
+  tried again until the page is reloaded, and changing the language reads nothing. After that the
+  status changes only with the answer to one of the panel's own operations (activate, refresh,
+  rotate, stop) that succeeded: a refused or failed operation leaves the status that was shown.
+  The panel does not read again after **Send now** above it. An exchange that was sent can select
+  another corpus, so from then on the panel says under its list *Send now has run on this page
+  since the status above was read…*, until one of its operations that was started after that
+  exchange succeeds, or the page is reloaded: reload the page to see the corpus named here. The rest
   of the section, *Community contribution* and the case list, reads its
   own routes and is not affected. Whether the page draws the section at all is a separate
   matter (the three conditions above). The page asks this same route once as it loads, so if a

@@ -20,16 +20,21 @@ export const INTELLIGENCE_ACCESS_SECTION = "intelligence-access";
  *
  * The page draws it while it has something for this reader, as its own Settings entry was listed
  * (`intelligenceStore`), and under `HeadingsDown`, so its title is drawn one level under the page's.
- * `page` is what the Data sharing page knows that the receipt panel needs: the sharing status it holds
- * and when it read it. Handed none, that panel reads for itself.
+ * `page` is what the Data sharing page knows that the section needs. For the receipt panel: the sharing
+ * status the page holds and when it read it. Handed none, that panel reads for itself. For the paid
+ * panel: how many exchanges the page has sent.
  *
- * The paid panel is told nothing by the page. It reads its status when it is drawn and after each of its
- * own operations, as it did on a page of its own. An exchange sent from the controls above it can select
- * another corpus, and the panel shows that one after a reload (ruled 2026-12-27, #1396).
+ * The paid panel reads its status once, when it is drawn, and takes a new one only from the answer to one
+ * of its own operations; a refused or failed operation leaves what it showed. An exchange sent from the
+ * controls above it can select another corpus. The panel does not read again for that (ruled 2026-12-27,
+ * #1396): it says under its list that the corpus shown may be the one before, until a reload or a status
+ * of its own that was asked for after that exchange.
  */
 export interface SharingPage {
   sharing: DataSharingSettings | null;
   readAt: number;
+  /** Exchanges this page has sent since it was opened. */
+  sends: number;
 }
 
 export function IntelligenceAccessPage({ page }: { page?: SharingPage } = {}) {
@@ -43,7 +48,7 @@ export function IntelligenceAccessPage({ page }: { page?: SharingPage } = {}) {
         </Heading>
         <p className="mt-1 text-sm text-muted-foreground">{t.intelligence.pageDescription}</p>
       </div>
-      <IntelligenceAccess canWrite={canWrite} />
+      <IntelligenceAccess canWrite={canWrite} sends={page?.sends} />
       <ContributionReceipt sharing={page?.sharing} readAt={page?.sharing ? page.readAt : undefined} />
       {/* A sibling, never a child: the panel above stops at one line while the preview is off, and
           the case list must not, so a withdrawal is never stranded (#623). Its routes need SYSTEM_WRITE. */}

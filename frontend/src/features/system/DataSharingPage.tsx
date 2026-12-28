@@ -69,6 +69,9 @@ export function DataSharingPage() {
   // Send now (#408): the row the last send wrote, which replaces the preview in the box,
   // and the server's refusal when a click meets one the page could not foresee.
   const [sent, setSent] = useState<ShareLogEntry | null>(null);
+  // How many exchanges this page has sent: the ones that left, not the ones refused or failed. For the
+  // paid panel in the section below (#1396), since an exchange that was sent can select another corpus.
+  const [sends, setSends] = useState(0);
   const [sending, setSending] = useState(false);
   const [sendRefusal, setSendRefusal] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -216,6 +219,7 @@ export function DataSharingPage() {
       setError(null);
       const result = await sendExchangeNow();
       setSent(result.exchange);
+      if (result.exchange.outcome === "sent") setSends((count) => count + 1);
       setPreview(null);
       setSettings(result.settings);
     } catch (caught) {
@@ -239,7 +243,7 @@ export function DataSharingPage() {
   // operation still out all stay when the cards above it arrive.
   const intelligence = intelligenceDrawn && (
     <HeadingsDown key="intelligence-access">
-      <IntelligenceAccessPage page={{ sharing: settings, readAt: settingsReadAt }} />
+      <IntelligenceAccessPage page={{ sharing: settings, readAt: settingsReadAt, sends }} />
     </HeadingsDown>
   );
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
 import { Heading } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
@@ -47,8 +47,10 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   // A filter edit is not one. It is made within the visit it found and carries that visit with it, so
   // what it reads is decided by its search alone, as on the page of its own: an edit that leaves the
   // search as it was, such as a drilldown that is already selected, reads nothing and redraws nothing.
-  const within = (location.state as { visit?: unknown } | null)?.visit;
-  const visit = !section || location.hash !== `#${section}` ? "" : typeof within === "string" ? within : location.key;
+  // What an edit carried counts for the move that made its entry. Coming back or forward to that entry,
+  // or reloading it, is a visit of its own, named by the entry: the settings can have changed since.
+  const carried = useNavigationType() === "POP" ? undefined : (location.state as { visit?: unknown } | null)?.visit;
+  const visit = !section || location.hash !== `#${section}` ? "" : typeof carried === "string" ? carried : location.key;
   // Every change of a filter goes through here. As a page of its own the search changes and nothing else
   // does. As a section the address also comes to name the section, whatever it named before, and the move
   // is marked as made in place: the page takes nobody to the heading for it.

@@ -221,7 +221,8 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
   function Address() {
     const location = useLocation(), navigate = useNavigate();
     return <><output aria-label="Address">{location.pathname + location.search + location.hash}</output>
-      <button onClick={() => navigate({ search: location.search, hash: "#ai-activity" })}>Come to the section</button></>;
+      <button onClick={() => navigate({ search: location.search, hash: "#ai-activity" })}>Come to the section</button>
+      <button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate(1)}>Forward</button></>;
   }
   const HERE: ProviderSetup = { state: "here", id: "ai-endpoint" };
   /** The section as Settings › AI draws it, with that page's own way of taking a person to a section. */
@@ -339,6 +340,50 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Local Ollama" }));
     await waitFor(() => expect(historyReads()).toBe(2));
     expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=ollama-original#ai-activity");
+  });
+
+  it("a filter edited where the address named no section, then the provider setup, then back: coming back reads the history again", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07");
+    await waitFor(() => expect(historyReads()).toBe(1));
+    fireEvent.change(screen.getByLabelText(aiActivityEnglish.history.purpose), { target: { value: "changes" } });
+    await waitFor(() => expect(historyReads()).toBe(2));
+    // On to the provider setup, which keeps the filters. The section is not what the address names now.
+    fireEvent.click(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-endpoint");
+    expect(historyReads()).toBe(2);
+    // Back to the filtered section. The settings can have changed since, so it is a visit and reads again.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(historyReads()).toBe(3));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+  });
+
+  it("back and forward between two filtered reports of the section are visits: each takes the keyboard to its heading and reads again", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    section("/settings/ai?start=2026-12-01&end=2026-12-07");
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    const title = () => screen.getByRole("heading", { level: 2, name: aiActivityEnglish.title });
+    const filter = () => screen.getByLabelText(aiActivityEnglish.history.purpose);
+    // Two edits in a row: two entries, each ending in the section's hash, and the keyboard stays on the control.
+    const outcome = () => screen.getByLabelText(aiActivityEnglish.history.outcome);
+    filter().focus();
+    fireEvent.change(filter(), { target: { value: "changes" } });
+    await waitFor(() => expect(historyReads()).toBe(2));
+    outcome().focus();
+    fireEvent.change(outcome(), { target: { value: "completed" } });
+    await waitFor(() => expect(historyReads()).toBe(3));
+    expect(document.activeElement).toBe(outcome());
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(historyReads()).toBe(4));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    expect(document.activeElement).toBe(title());
+    filter().focus();
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    await waitFor(() => expect(historyReads()).toBe(5));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes&outcome=completed#ai-activity");
+    expect(document.activeElement).toBe(title());
   });
 
   it("links to the provider setup on the same page, where the settings are drawn, and keeps the filters", async () => {

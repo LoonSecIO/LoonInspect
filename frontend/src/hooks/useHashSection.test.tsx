@@ -26,6 +26,7 @@ function Page({ late = true }: { late?: boolean }) {
       <Link to="#elsewhere">to another part</Link>
       <a href="https://example.test/#first">outside</a>
       <button onClick={() => void navigate({ search: "?filter=1", hash: "#first" }, { state: IN_PLACE })}>a filter that names first</button>
+      <button onClick={() => void navigate({ search: "?filter=2", hash: "#first" }, { state: IN_PLACE })}>another filter that names first</button>
       <button onClick={() => void navigate(-1)}>back</button>
       <button onClick={() => void navigate(1)}>forward</button>
       <h2 id="first" tabIndex={-1}>First</h2>
@@ -176,6 +177,42 @@ describe("a move the page makes in place", () => {
     fireEvent.click(screen.getByRole("button", { name: "forward" }));
     expect(document.activeElement).toBe(heading("First"));
     expect(broughtIntoView).toEqual(["second", "first", "first"]);
+  });
+
+  it("makes one entry for each edit, all with one hash: going back or forward between two of them is a visit each time", () => {
+    open("/page");
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "a filter that names first" }));
+    fireEvent.click(screen.getByRole("button", { name: "another filter that names first" }));
+    // Both edits left the keyboard where it was.
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual([]);
+    // Back to the first filtered entry. Its address ends in the hash the one just left ended in.
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first"]);
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "forward" }));
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first", "first"]);
+    // An edit made from an entry come back to is in place like any other.
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "another filter that names first" }));
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first", "first", "first"]);
+  });
+
+  it("going back to the entry the page was opened at is a visit too, where an edit kept its hash", () => {
+    open("/page#first");
+    expect(broughtIntoView).toEqual(["first"]);
+    control().focus();
+    fireEvent.click(screen.getByRole("button", { name: "a filter that names first" }));
+    expect(document.activeElement).toBe(control());
+    expect(broughtIntoView).toEqual(["first"]);
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(document.activeElement).toBe(heading("First"));
+    expect(broughtIntoView).toEqual(["first", "first"]);
   });
 
   it("does not count for an entry loaded afresh: a filtered section that is reloaded opens at its heading", () => {
