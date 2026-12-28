@@ -6,21 +6,24 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select, update
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
 
 from app.api import collections as collections_api
-from app.api.collections import list_connection_collections, update_collection
+from app.api.collections import update_collection
 from app.core import runs
 from app.core.database import session_for_tenant
 from app.core.runs import LOCK_CATALOG, AcquisitionBusy
-from app.core.scheduling import next_due
+from app.core.scheduling import ScheduleError, next_due
 from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.mdm import collections
-from app.mdm.collections import schedule_of
+from app.mdm.collections import apply_schedule, schedule_of
 from app.mdm.service import ConnectionSyncResult
 from app.models.schema import Collection, MdmConnection, Run
 from app.schemas.collections import CollectionUpdate
 from tests.test_collections import claim_all, connection, only_on, pytestmark  # noqa: F401
+from tests.test_reclaimed_runs_db import _a_session_waits
 
 pytestmark = pytestmark
 NOW = datetime(2026, 10, 7, 16, tzinfo=UTC)
@@ -104,7 +107,7 @@ async def test_competing_claimers_share_one_latest_occurrence(db, connection):
 
     async def claim():
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as session:
-            return [(c.id, due) for c, due in await claim_all(session, NOW)]
+            return [(c.id, due) for c, due in await claim_all(session, connection.id, NOW)]
 
     results = await asyncio.gather(claim(), claim())
     assert [value for result in results for value in result] == [(row.id, datetime(2026, 10, 7, 2, tzinfo=UTC))]
@@ -112,19 +115,13 @@ async def test_competing_claimers_share_one_latest_occurrence(db, connection):
     assert row.next_due_at == datetime(2026, 10, 8, 2, tzinfo=UTC)
 
 
-async def test_two_tickers_run_each_collection_once(db, connection, monkeypatch):
-    ids, read = [row.id for row in await due_rows(db, connection, 3)], []
-
-    async def catalog(session, holder, *, collection_id, **kwargs):
-        read.append(collection_id)
-        await asyncio.sleep(0.01)
-        return ConnectionSyncResult(connection_id=holder.id, ok=True, collection_id=collection_id)
+async def test_two_tickers_run_each_collection_once(db, connection, read):
+    ids = [row.id for row in await due_rows(db, connection, 3)]
 
     async def tick():
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as session, asyncio.timeout(10):
             await collections.tick_tenant(session, NOW)
 
-    monkeypatch.setattr(collections, "run_jamf_catalog", catalog)
     await asyncio.gather(tick(), tick())
     await tick()  # for one that both found the lock held for
     assert sorted(read) == ids
@@ -132,22 +129,19 @@ async def test_two_tickers_run_each_collection_once(db, connection, monkeypatch)
     assert sorted((await db.execute(served)).all()) == [(n, datetime(2026, 10, 7, 2, tzinfo=UTC)) for n in ids]
 
 
-async def test_one_that_loses_the_lock_as_it_starts_stays_due(db, connection, monkeypatch):
+async def test_one_that_loses_the_lock_as_it_starts_stays_due(db, connection, before_its_run):
     """Judged free, and a run by hand is there first. The claim goes with the run that was not to be."""
     (row,) = await due_rows(db, connection)
-    real = collections.acquire
 
-    async def second(session, holder, **kwargs):
+    async def by_hand(session, holder, collection_id):
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
-            by_hand = await runs.acquire(
+            taken = await runs.acquire(
                 other, await other.get(MdmConnection, holder.id), trigger="manual", lock_class=LOCK_CATALOG
             )
-            assert by_hand.started
-        return await real(session, holder, **kwargs)
+            assert taken.started
 
-    monkeypatch.setattr(collections, "acquire", second)
+    before_its_run(by_hand)
     assert [result.skipped for result in await collections.tick_tenant(db, NOW)] == [True]
-    await db.commit()
     await db.refresh(row)
     assert (row.next_due_at, row.last_claimed_at) == (FIRST_DUE, None)
 
@@ -387,13 +381,9 @@ async def test_a_stop_that_begins_before_a_run_does_spends_no_turn(db, connectio
     assert [await untouched(db, row) for row in rows] == [True, True]
 
 
-@pytest.mark.parametrize("paused", [False, True])
-async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, monkeypatch, paused):
-    """The UPDATE can wait for the row, and the server be told to stop meanwhile."""
+async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, monkeypatch):
+    """The UPDATE can wait for the row, and the server be told to stop meanwhile. The commit is next."""
     rows, real = await due_rows(db, connection, 2), db.scalar
-    if paused:  # claimed with no run, to be marked skipped
-        connection.is_active = False
-        await db.commit()
 
     async def scalar(statement, *args, **kwargs):
         value = await real(statement, *args, **kwargs)
@@ -409,8 +399,180 @@ async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, mo
     assert [await untouched(db, row) for row in rows] == [True, True]
 
 
+@pytest.mark.parametrize("cut", ["commit", "log"])
+async def test_a_stop_that_cancels_the_start_of_a_run_closes_it(db, connection, monkeypatch, cut):
+    """Committed with its claim, and entered by nobody yet: left running, it would hold its connection for five minutes."""
+    (row,) = await due_rows(db, connection)
+    reached = asyncio.Event()
+
+    async def wait(*args, **kwargs):
+        reached.set()
+        await asyncio.Event().wait()
+
+    @runs.ends_at_stop
+    async def tick():
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as session:
+            commit = session.commit
+
+            async def commit_then_wait():
+                claimed = bool(runs._held)
+                await commit()
+                if claimed:
+                    await wait()
+
+            if cut == "commit":
+                monkeypatch.setattr(session, "commit", commit_then_wait)
+            await collections.tick_tenant(session, NOW)
+
+    if cut == "log":
+        monkeypatch.setattr(runs, "log", wait)
+    ticking = asyncio.create_task(tick())
+    await asyncio.wait_for(reached.wait(), 10)
+    assert await runs.stop_held_runs(last=True) == 1
+    await asyncio.wait_for(ticking, 5)
+    ended = select(Run.status, Run.window_start).where(Run.collection_id == row.id)
+    assert (await db.execute(ended)).all() == [("interrupted", datetime(2026, 10, 7, 2, tzinfo=UTC))]
+    assert not runs._held and not runs.stopping()
+
+
+@pytest.mark.parametrize("answered", ["before the scheduler stops", "after"])
+async def test_the_applications_stop_spends_no_turn_of_a_tick_waiting_in_its_claim(db, connection, read, answered):
+    """Its shutdown, step by step, with another session holding the row: the tick holds no run yet for the first stop to end."""
+    (row,) = await due_rows(db, connection)
+
+    async def tick():
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as session:
+            await collections.tick_tenant(session, NOW)
+
+    scheduler = AsyncIOScheduler()
+    scheduler.add_job(runs.ends_at_stop(tick), next_run_time=datetime.now(UTC))
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+        await other.execute(select(Collection.id).where(Collection.id == row.id).with_for_update(key_share=True))
+        scheduler.start()
+        await _a_session_waits()
+        scheduler.pause()
+        await runs.stop_held_runs()
+        if answered != "after":
+            await other.commit()
+            await asyncio.sleep(0.05)
+        scheduler.shutdown()
+        await other.commit()
+        await asyncio.sleep(0.05)
+    await runs.stop_held_runs(last=True)
+    assert read == [] and await untouched(db, row)
+
+
+@pytest.fixture
+def before_its_run(monkeypatch):
+    """Something that happens once, after a collection was judged and before its run is acquired."""
+
+    def happens(first):
+        real = collections.acquire
+
+        async def acquire(session, holder, **kwargs):
+            monkeypatch.setattr(collections, "acquire", real)
+            await first(session, holder, kwargs["collection_id"])
+            return await real(session, holder, **kwargs)
+
+        monkeypatch.setattr(collections, "acquire", acquire)
+
+    return happens
+
+
+@pytest.fixture
+def read(monkeypatch):
+    """Catalog runs that are all real but for asking Jamf: the collections they were for."""
+    read = []
+
+    async def catalog(session, holder, *, collection_id, **kwargs):
+        read.append(collection_id)
+        await asyncio.sleep(0.01)
+        return ConnectionSyncResult(connection_id=holder.id, ok=True, collection_id=collection_id)
+
+    monkeypatch.setattr(collections, "run_jamf_catalog", catalog)
+    return read
+
+
+async def test_a_collection_deleted_as_its_run_starts_holds_up_no_other(db, connection, before_its_run, read):
+    _, second = [row.id for row in await due_rows(db, connection, 2)]
+
+    async def deleted(session, holder, collection_id):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            await other.execute(delete(Collection).where(Collection.id == collection_id))
+            await other.commit()
+
+    before_its_run(deleted)
+    results = await collections.tick_tenant(db, NOW)
+    assert read == [second] and [result.collection_id for result in results] == [second]
+
+
+async def test_a_connection_retired_as_a_run_starts_is_not_read(db, connection, monkeypatch, read):
+    """The retirement holds the connection's row, sees no run, and commits while the INSERT waits for it."""
+    (row,) = await due_rows(db, connection)
+    real = collections.acquire
+
+    async def during_the_retirement(session, holder, **kwargs):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            this = MdmConnection.id == holder.id
+            await other.execute(select(MdmConnection.id).where(this).with_for_update())
+            starting = asyncio.create_task(real(session, holder, **kwargs))
+            await _a_session_waits()
+            await other.execute(update(MdmConnection).where(this).values(is_active=False))
+            await other.commit()
+            return await starting
+
+    monkeypatch.setattr(collections, "acquire", during_the_retirement)
+    assert await collections.tick_tenant(db, NOW) == []
+    assert read == [] and await untouched(db, row)
+
+
+async def test_a_row_read_again_before_the_claim_is_still_not_the_one_judged(db, connection, before_its_run, read):
+    """The acquisition reclaims stale runs first, and reads the collections it marks into this same instance."""
+    (row,) = await due_rows(db, connection)
+
+    async def reclaimed(session, holder, collection_id):
+        await beside(collection_id, **outcome(NOW, "failed"))
+        await session.refresh(await session.get(Collection, collection_id))
+
+    before_its_run(reclaimed)
+    assert await collections.tick_tenant(db, NOW) == []
+    assert read == [] and await untouched(db, row)
+
+
+@pytest.mark.parametrize("lost", ["the lock", "the row"])
+async def test_a_lost_turn_holds_nothing_while_the_next_is_judged(db, connection, monkeypatch, before_its_run, read, lost):
+    """What an acquisition looked at can stay locked until its transaction ends."""
+    first, second = await due_rows(db, connection, 2)
+    second.kind, second.sections = "recent_activity", ["general"]  # another class, so it is judged on
+    await db.commit()
+    judge, open_at, first_id = collections.claim_due, [], first.id
+
+    async def gone(session, holder, collection_id):
+        if lost == "the row":
+            await beside(collection_id, name="renamed")
+            return
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            taken = await runs.acquire(
+                other, await other.get(MdmConnection, holder.id), trigger="manual", lock_class=LOCK_CATALOG
+            )
+            assert taken.started
+
+    async def claim_due(session, collection_id, now):
+        open_at.append(session.in_transaction())
+        return await judge(session, collection_id, now) if collection_id == first_id else None
+
+    before_its_run(gone)
+    monkeypatch.setattr(collections, "claim_due", claim_due)
+    await collections.tick_tenant(db, NOW)
+    assert read == [] and len(open_at) == 2 and open_at[1] is False
+
+
+# A zone its files lack, a frequency from a newer version, and a run after the last date there is.
+UNREADABLE = [{"timezone": "Nowhere/Zone"}, {"frequency": "fortnightly"}, {"frequency": "every_n_days", "interval_n": 3_000_000}]
+
+
 @pytest.mark.parametrize("held", [False, True])
-@pytest.mark.parametrize("unreadable", [{"timezone": "Nowhere/Zone"}, {"frequency": "fortnightly"}])
+@pytest.mark.parametrize("unreadable", UNREADABLE)
 async def test_a_schedule_this_server_cannot_read_holds_up_no_other(db, connection, ran, caplog, unreadable, held):
     first, second = await due_rows(db, connection, 2)
     await beside(first.id, **unreadable)
@@ -456,15 +618,13 @@ async def test_a_save_as_the_time_comes_keeps_it(db, connection, monkeypatch):
     assert saved.next_due_at == due
 
 
-@pytest.mark.parametrize("unreadable", [{"timezone": "Nowhere/Zone"}, {"frequency": "fortnightly"}])
+@pytest.mark.parametrize("unreadable", UNREADABLE)
 async def test_a_schedule_this_server_cannot_read_is_put_right_by_saving_one_it_can(db, connection, unreadable):
     """A zone this server's files lack, or a frequency from a newer version. The tick cannot claim it, so it stays due."""
     (row,) = await due_rows(db, connection)
     await db.execute(update(Collection).where(Collection.id == row.id).values(**unreadable))
     await db.commit()
     await db.refresh(row)
-    (listed,) = await list_connection_collections(connection.id, db)
-    assert listed.id == row.id, "the page lists it, or nobody could edit it there"
     good = {"frequency": "daily", "timezone": "UTC", "at_hour": 2, "at_minute": 0}
     saved = await update_collection(row.id, CollectionUpdate(**good), db)
     assert saved.next_due_at > datetime.now(UTC)
@@ -483,3 +643,15 @@ async def test_saving_puts_right_a_time_set_by_a_clock_that_was_ahead(db, connec
     await db.commit()
     saved = await update_collection(row.id, CollectionUpdate(name="saved again"), db)
     assert saved.next_due_at < datetime.now(UTC) + timedelta(days=2)
+
+
+async def test_an_interval_with_no_run_after_the_next_is_refused(db, connection):
+    (row,) = await due_rows(db, connection)
+    with pytest.raises(HTTPException) as refused:
+        await update_collection(row.id, CollectionUpdate(frequency="every_n_days", interval_n=3_000_000), db)
+    assert refused.value.status_code == 422 and "too long" in refused.value.detail
+    await db.rollback()
+    # And where the next is today and only the one after it has no date.
+    tonight = Collection(kind="catalog", frequency="every_n_days", interval_n=3_000_000, timezone="UTC", at_hour=20)
+    with pytest.raises(ScheduleError):
+        apply_schedule(tonight, NOW)

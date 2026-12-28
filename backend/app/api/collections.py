@@ -25,7 +25,6 @@ from app.core.diagnostics import error_text
 from app.core.permissions import Permission
 from app.core.runs import STATUS_RUNNING, RunReclaimed, acquire, ends_at_stop, entered, finish
 from app.core.scheduling import (
-    FREQUENCIES,
     KIND_CATALOG,
     KIND_DEVICE_SWEEP,
     KIND_RECENT,
@@ -87,8 +86,7 @@ def _to_out(row: Collection) -> CollectionOut:
         selector=row.selector,
         page_size=row.page_size,
         quarantined_extension_attributes=list(row.quarantined_extension_attributes or []),
-        # One from a newer version reads as none, so the editor can open and put it right.
-        frequency=row.frequency if row.frequency in FREQUENCIES else None,
+        frequency=row.frequency,
         interval_n=row.interval_n,
         at_hour=row.at_hour,
         at_minute=row.at_minute,

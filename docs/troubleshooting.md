@@ -7601,9 +7601,12 @@ running, or after one that failed.
 3. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
    `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
 4. **Can it read the schedule?** `docker compose logs app --since 2h | grep "cannot read its schedule"` has a
-   line each minute, with the collection's id, for one whose time zone or frequency this version does not
-   know, as after going back to an older version. Edit that collection under **Settings › Connections** and
-   save it with a frequency from the list and a time zone such as `America/Chicago`.
+   line each minute, with the collection's id, for one whose time zone, frequency or interval this version
+   cannot use, as after going back to an older version. Edit that collection under **Settings › Connections**
+   and save it with a time zone such as `America/Chicago`. That page cannot list a connection's collections while
+   one has a frequency it does not know: set it with `PATCH /api/mdm/collections/<id>` and
+   `{"frequency": "daily", "atHour": 1}`, `"hourly"` for group definitions or `"quarter_hourly"` for recent
+   activity.
 5. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
    line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
    (**LoonInspect › Show Logs in Finder**).

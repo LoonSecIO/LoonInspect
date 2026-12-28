@@ -177,12 +177,16 @@ async def test_a_narrowed_sweep_reaches_jamf_and_the_aperture(db, connection, ja
     assert span is not None and set(span.section_digests) == {"general", "applications"}
 
 
-async def claim_all(session, now=None):
-    """Every claim a tick at `now` would make, one after another: the collection and the occurrence."""
+async def claim_all(session, connection_id, now=None):
+    """Every claim a tick at `now` would make for this connection, one after another: the collection and the occurrence."""
     import app.mdm.collections as collections
+    from app.models.schema import Collection
 
     now, claimed = now or _now(), []
+    mine = set(await session.scalars(select(Collection.id).where(Collection.mdm_connection_id == connection_id)))
     for collection_id in await collections.due_now(session, now):
+        if collection_id not in mine:
+            continue
         if turn := await collections.claim_due(session, collection_id, now):
             collection, due_at, claim = turn
             try:
@@ -229,10 +233,8 @@ async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
     db.add(row)
     await db.commit()
 
-    # Other collections in this tenant may be due at the same moment (the tenancy
-    # sweep's defaults, on a shared local database); only this row's claim is asserted.
     now = _now()
-    first = await claim_all(db, now)
+    first = await claim_all(db, connection.id, now)
     # claim_due hands back the occurrence being served, read before the UPDATE advances
     # next_due_at past it. That value becomes the run's
     # window, so a sweep the tick reaches late still stamps its events at the hour the
@@ -240,7 +242,7 @@ async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
     assert row.id in [c.id for c, _ in first]
     due_at = next(due for c, due in first if c.id == row.id)
     assert due_at < now
-    second = await claim_all(db, now)
+    second = await claim_all(db, connection.id, now)
     assert row.id not in [c.id for c, _ in second]
     await db.refresh(row)
     assert row.last_claimed_at is not None and row.next_due_at is not None and row.next_due_at > now
@@ -288,7 +290,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     held = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)
     assert held.started
 
-    mine = {c.kind for c, _ in await claim_all(db, _now()) if c.mdm_connection_id == connection.id}
+    mine = {c.kind for c, _ in await claim_all(db, connection.id, _now())}
     # The catalog is a different lock class and runs regardless — a fifteen-minute
     # definitions refresh has no reason to wait behind a forty-minute device sweep.
     assert mine == {"catalog"}
@@ -296,7 +298,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     assert sweep.next_due_at < _now()
 
     await finish(db, held.run, ok=True)
-    mine = {c.kind for c, _ in await claim_all(db, _now()) if c.mdm_connection_id == connection.id}
+    mine = {c.kind for c, _ in await claim_all(db, connection.id, _now())}
     assert mine == {"device_sweep"}
 
 

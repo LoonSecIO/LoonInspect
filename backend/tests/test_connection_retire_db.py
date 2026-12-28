@@ -189,7 +189,7 @@ async def test_a_retired_connection_is_never_contacted_and_every_refusal_says_wh
         update(s.Collection).where(s.Collection.id == sweep.id).values(next_due_at=datetime.now(UTC) - timedelta(minutes=1))
     )
     await fleet.db.commit()
-    assert sweep.id not in [row.id for row, *_ in await claim_all(fleet.db)]
+    assert sweep.id not in [row.id for row, *_ in await claim_all(fleet.db, sweep.mdm_connection_id)]
     await fleet.db.refresh(sweep)
     assert sweep.last_run_status == "skipped"
     assert "was retired on" in json.dumps(sweep.last_run_summary) and "press Reconnect" in json.dumps(sweep.last_run_summary)

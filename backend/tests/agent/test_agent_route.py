@@ -1110,10 +1110,10 @@ def test_the_application_ends_the_runs_it_holds_when_it_stops() -> None:
     """A run is a task and no request, so no drain waits for it. The application's own shutdown ends
     each as interrupted, after the sweeps it holds and before its tasks and connections go."""
     shutdown = inspect.getsource(main._application_lifespan).split("        yield\n", 1)[1]
-    assert shutdown.index("await stop_held_runs(last=True)") < shutdown.index("await agent_runs.stop_all()")
-    # With no wait in between: the last stop lets runs start again, and a tick can still be waiting on the database.
-    between = shutdown.split("await stop_held_runs(last=True)")[1].split("scheduler.shutdown()")[0]
-    assert "await" not in between
+    assert shutdown.index("await stop_held_runs()") < shutdown.index("await agent_runs.stop_all()")
+    # The last one lets runs start again, and a tick can go on until the scheduler has cancelled it.
+    assert shutdown.index("await stop_held_runs()") < shutdown.index("scheduler.shutdown()")
+    assert shutdown.index("with suppress(asyncio.CancelledError)") < shutdown.index("await stop_held_runs(last=True)")
     assert shutdown.index("await agent_runs.stop_all()") < shutdown.index("for task in (summary_task, history_task)")
 
 

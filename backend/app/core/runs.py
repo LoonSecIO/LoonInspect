@@ -1065,8 +1065,8 @@ async def acquire(
     the wire now, and a fan-out sourcetype's `eventstats max(jobID) by serialNumber`
     needs an id that sorts by creation time to mean anything.
 
-    `claim` is awaited with the lock taken and nothing committed, so what it writes stands or
-    falls with the run. An exception from it gives up both.
+    `claim` is awaited with the lock taken, just before the commit, so what it writes stands or
+    falls with the run. An exception from it gives up both, once the caller rolls back.
     """
     # A losing caller owns its transaction and must finish it promptly: a raced
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
@@ -1095,8 +1095,6 @@ async def acquire(
             async with db.begin_nested():
                 db.add(run)
                 await db.flush()
-                if claim is not None:
-                    await claim()
         except IntegrityError as exc:
             cause = getattr(exc.orig, "__cause__", None)
             if getattr(cause, "constraint_name", None) != "uq_run_active_lock":
@@ -1123,8 +1121,17 @@ async def acquire(
         # reload just this row after rollback, without ever closing a joined holder.
         if on_acquired is not None:
             on_acquired(run)
-        await db.commit()
-        await log(db, run, "info", "run started", trigger=trigger, comparison=run.comparison, lockClass=lock_class)
+        if claim is not None:
+            await claim()
+            # Held from before the commit, not from its entry: a stop that cancels the commit or the
+            # line below leaves a run nobody entered, with the claim made, and has to find it.
+            _held[run.id] = _Held(run.tenant_id, lock_class, asyncio.current_task())
+        try:
+            await db.commit()
+            await log(db, run, "info", "run started", trigger=trigger, comparison=run.comparison, lockClass=lock_class)
+        except Exception:  # not a cancellation
+            _held.pop(run.id, None)
+            raise
         return Acquisition(run=run, started=True)
 
 
@@ -1138,7 +1145,7 @@ class _Held:
     task: asyncio.Task | None
 
 
-# The runs this process is performing: entered (below) and not yet left.
+# The runs this process is performing: entered (below), or acquired with a claim (`acquire`), and not yet left.
 _held: dict[uuid.UUID, _Held] = {}
 # The runs the stop has taken from their tasks and not yet closed. Apart from `_held`, because a
 # cancelled task leaves `entered` — and so `_held` — before the stop reaches its row.
@@ -1304,6 +1311,7 @@ async def stop_held_runs(*, last: bool = False) -> int:
         # serves the application again (the tests do) starts with runs allowed.
         _stopping = False
         _ending.clear()
+        _held.clear()
     return closed
 
 

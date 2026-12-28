@@ -14,6 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -39,6 +40,7 @@ from app.core.scheduling import (
     KIND_WEBHOOK,
     RUNNABLE_KINDS,
     Schedule,
+    ScheduleError,
     latest_due,
     next_due,
     validate_schedule,
@@ -163,7 +165,13 @@ def apply_schedule(collection: Collection, now: datetime | None = None) -> None:
     """Validate the row's schedule against its kind and materialise next_due_at."""
     schedule = schedule_of(collection)
     validate_schedule(collection.kind, schedule)
-    collection.next_due_at = next_due(schedule, now or _utcnow(), anchor=collection.next_due_at)
+    try:
+        due = next_due(schedule, now or _utcnow(), anchor=collection.next_due_at)
+        if due is not None:
+            next_due(schedule, due, anchor=due)  # the claim needs the one after too
+    except OverflowError as exc:
+        raise ScheduleError("that interval is too long: a run after the next would have no date") from exc
+    collection.next_due_at = due
 
 
 def default_collections(connection: MdmConnection, now: datetime | None = None) -> list[Collection]:
@@ -533,7 +541,7 @@ async def run_enabled_collections(
 
 class TurnLost(Exception):
     """This collection is not to be claimed after all: the server is stopping, or its row is no longer the one that was
-    judged. What the claim wrote is given up with the run, and the collection stays due."""
+    judged. The caller rolls back, which gives up the run and the claim together, and the collection stays due."""
 
 
 async def due_now(db: AsyncSession, now: datetime) -> list[int]:
@@ -597,25 +605,36 @@ async def claim_due(
     try:
         due_at = latest_due(schedule, collection.next_due_at, now)
         following = next_due(schedule, now, anchor=due_at)
-    except (ValueError, KeyError) as exc:  # ScheduleError is the first, ZoneInfoNotFoundError the second
+    # A frequency it does not know, a zone its files lack, or an interval past the last date there is.
+    except (ValueError, KeyError, OverflowError) as exc:
         logger.warning(
-            "collection left due: this server cannot read its schedule (%s). Under Settings › Connections, edit the "
-            "collection and save it with a frequency from the list and a time zone such as America/Chicago.",
+            "collection left due: this server cannot read its schedule (%s). Save it with a frequency, an interval and a "
+            "time zone it knows: under Settings › Connections, or with PATCH /api/mdm/collections/%s where that page cannot "
+            "list it.",
             exc,
+            collection_id,
             extra={"collection_id": collection_id, "connection_id": collection.mdm_connection_id},
         )
         return None
 
-    async def claim() -> None:
-        as_judged = Collection.id == collection_id, Collection.updated_at == collection.updated_at
+    # Read now: what is done before the claim can load the row again, as it then is.
+    judged = collection.updated_at
+    is_active = select(MdmConnection.is_active).where(MdmConnection.id == Collection.mdm_connection_id).scalar_subquery()
+
+    async def advance() -> bool:
         claimed = await db.scalar(
             update(Collection)
-            .where(*as_judged, Collection.next_due_at <= now)
+            .where(Collection.id == collection_id, Collection.next_due_at <= now, Collection.updated_at == judged)
+            # A retirement holds the connection's row, and the run's INSERT waits for it.
+            .where(is_active == connection_active)
             .values(last_claimed_at=now, next_due_at=following)
             .returning(Collection.id)
             .execution_options(synchronize_session=False)
         )
-        if claimed is None or stopping():  # a run started now would end at once, and the occurrence with it
+        return claimed is not None
+
+    async def claim() -> None:
+        if not await advance() or stopping():  # a run started now would end at once, and the occurrence with it
             raise TurnLost
 
     skip, record = paused, True
@@ -632,10 +651,7 @@ async def claim_due(
             skip = "within rate floor"
     if not skip:
         return collection, due_at, claim
-    try:
-        await claim()
-    except TurnLost:
-        await db.rollback()
+    if not await advance():
         return None
     # False when the row was left as it was, recording a failure or the run by hand.
     written = record and await _record_skip(db, collection_id, skip)
@@ -673,9 +689,17 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
         collection, due_at, claim = turn
         connection_id = collection.mdm_connection_id
         try:
-            results.append(await run_one_collection(db, collection, trigger=TRIGGER_SWEEP, due_at=due_at, claim=claim))
+            result = await run_one_collection(db, collection, trigger=TRIGGER_SWEEP, due_at=due_at, claim=claim)
+            results.append(result)
+            if result.skipped:
+                await db.commit()  # an acquisition that found the lock held can still hold rows it looked at
         except TurnLost:
-            continue
+            await db.rollback()
+        except IntegrityError:
+            await db.rollback()
+            if await db.scalar(select(Collection.id).where(Collection.id == collection_id)) is not None:
+                raise
+            # Deleted since it was judged, so there was nothing for its run to name.
         except AcquisitionBusy as exc:
             await db.rollback()
             logger.warning(

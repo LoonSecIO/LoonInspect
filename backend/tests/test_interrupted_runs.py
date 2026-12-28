@@ -15,7 +15,6 @@ from types import SimpleNamespace
 
 import pytest
 import uvicorn
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app import serve
 from app.core import runs
@@ -203,28 +202,3 @@ async def test_a_run_entered_while_the_process_stops_ends_before_its_work() -> N
     entering = asyncio.create_task(sweep())
     await asyncio.wait_for(entering, 5)
     assert worked == [] and entering.exception() is None
-
-
-async def test_the_last_stop_and_the_schedulers_leave_a_waiting_tick_no_step_to_claim_in() -> None:
-    """The application's shutdown makes one right after the other. The last stop lets runs start again; a tick whose answer
-    from the database is already there takes one more step, and is cancelled before its next statement is answered."""
-    asked, answer, claimed = asyncio.Event(), asyncio.Event(), []
-
-    async def tick() -> None:
-        asked.set()
-        await answer.wait()
-        if not runs.stopping():
-            await asyncio.sleep(0)
-            claimed.append("a collection")
-
-    scheduler = AsyncIOScheduler()
-    scheduler.add_job(tick, next_run_time=datetime.now(UTC))
-    scheduler.start()
-    await asked.wait()
-    scheduler.pause()
-    answer.set()
-    await runs.stop_held_runs(last=True)
-    scheduler.shutdown()
-    for _ in range(5):
-        await asyncio.sleep(0)
-    assert claimed == []

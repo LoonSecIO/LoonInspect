@@ -826,7 +826,7 @@ async def _application_lifespan(app: FastAPI):
     async with app.state.mcp.lifespan():
         yield
 
-    # The last stop (#1089), the backstop. app.serve's server already ended every run this process held
+    # The application's own stop (#1089), the backstop. app.serve's server already ended every run this process held
     # when it was told to stop, the tick's included, before uvicorn drained its requests. This one closes
     # a run entered during that drain, and every held run under a server other than app.serve's (a test's,
     # `uvicorn app.main:app`), which never made the first stop. Before the scheduler stops, whose shutdown
@@ -834,9 +834,7 @@ async def _application_lifespan(app: FastAPI):
     # tick starts one meanwhile.
     if scheduler.running:
         scheduler.pause()
-    await stop_held_runs(last=True)
-    # At once: that was the last stop, and lets runs start again. This cancels a tick still waiting
-    # on the database, before it could claim a collection for a run nobody would end.
+    await stop_held_runs()
     if scheduler.running:
         scheduler.shutdown()
         logger.info("scheduler stopped")
@@ -854,6 +852,9 @@ async def _application_lifespan(app: FastAPI):
     # rather than left for the event loop to find mid-teardown (#412).
     await SIGN_INS.close_all()
 
+    # Again, now that the scheduler has cancelled a tick that held no run yet: for one it was just
+    # starting. Only this one lets runs start again.
+    await stop_held_runs(last=True)
     logger.info("shutdown complete")
 
 
