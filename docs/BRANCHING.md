@@ -320,9 +320,11 @@ security testing practice into the largest exposure in the system.
 
 ## 4. Working with agent sessions
 
-The [independent provider review proposal](independent-provider-review.md)
-describes how a second agent could review a change using another inference
-service. It does not change the merge requirements.
+Pull requests into `main` require the [independent provider review
+status](independent-provider-review.md) from **LoonSec Yatagarasu**
+under [rule 30575478](https://github.com/LoonSecIO/LoonInspect/rules/30575478).
+Each new head needs a review from a provider outside the author group.
+The maintainer retains the merge decision.
 
 Concurrent Claude Code sessions must not share a working copy. Each session gets
 a dedicated git worktree on its own branch:
@@ -419,7 +421,7 @@ and is never reused.
 | ID | Control | Enforcement | Severity | Status |
 | --- | --- | --- | --- | --- |
 | PR-01 | Changed lines, excluding lockfiles and generated output, are under 400 | `ci` | warn | active — the `Policy` check annotates; `package-lock.json`, `*.lock` and `backend/migrations/versions/*` excluded |
-| PR-02 | Body follows `.github/PULL_REQUEST_TEMPLATE.md`: a filled-in Validation section and the `posture_snapshot:` line are checked; Scope and Risk are read in review | `ci` | block | active — the `PR body` check runs on every pull request; it gates once the ruleset is re-applied with its context (§8.1) |
+| PR-02 | Body follows `.github/PULL_REQUEST_TEMPLATE.md`: a filled-in Validation section and the `posture_snapshot:` line are checked; Scope and Risk are read in review | `ci` | block | active — the `PR body` check is required on pull requests into `main` (§8.1) |
 | PR-03 | Agent-assisted pull requests carry the `agent-authored` label | `ci` | block | proposed |
 | PR-04 | Frontend typechecks and lints clean | `ci` | block | active |
 | PR-05 | Backend test suite passes | `ci` | block | active |
@@ -718,7 +720,7 @@ plan the rulesets and branch-protection APIs returned `403`, and secret scanning
 push protection were gated the same way; the definition and the script were written
 against that constraint and carried the affected controls as `blocked`. The repository
 went public on 2026-09-05 and `apply-repo-config.sh` was re-run the same day: the `main`
-ruleset was accepted and is `active` (five required checks, strict), secret scanning and
+ruleset became active with five required checks and strict updates. Secret scanning and
 push protection are enabled, and private vulnerability reporting — SECURITY.md's
 disclosure channel — is on. BR-06, BR-07, MG-02, MG-03, PR-07 and AG-03 moved from
 `blocked` to `active`; CM-03 is active for prevention as well as detection.
@@ -738,13 +740,15 @@ a `v*` tag; the file names `refs/tags/v*/**/*` beside `refs/tags/v*` because a r
 that run comes before the template is deployed with the `v*` subjects
 (`ops/aws/README.md` §1), so nobody else can push a `v*` tag by the time the role trusts one.
 
-The `PR body` context (PR-02) joined `main.json` on 2026-09-07, and the `Policy` context
-(step 3) on 2026-09-10. Like every change to the required contexts each takes effect when
-`apply-repo-config.sh` is next run; until then the check reports on every pull request and
-gates none.
+The `PR body` context (PR-02) joined `main.json` on 2026-09-07 and the `Policy`
+context (step 3) on 2026-09-10. Both are now required. Steps 1 to 3 of the original plan
+are active. Steps 4 to 6 remain proposals.
 
-What is enforced today: everything in steps 1 to 3, the policy workflow gating on the
-next re-run. What remains `proposed` is step 4 onward.
+**Independent review, 2026-12-28.** A separate [active ruleset](https://github.com/LoonSecIO/LoonInspect/rules/30575478)
+adds an eighth status to the seven in `main.json`. Only **LoonSec Yatagarasu** can supply
+`independent-provider-review`. The [review guide](independent-provider-review.md)
+explains how to obtain a result for the current commit. The App’s status does
+not replace the human review described in PR-08.
 
 ### 8.2 The pre-launch release schedule (historical)
 

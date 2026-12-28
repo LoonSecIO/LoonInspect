@@ -30,6 +30,7 @@ ends with a reading order through the rest.
 | [`data-sharing.md`](data-sharing.md) | settled | The community exchange: key scheme, consent model, wire contract, share log. |
 | [`diagnosability.md`](diagnosability.md) | ruled, 2026-09-10 (#291) | The design language every new failure path is written in. Read before adding one. |
 | [`ingest-scheduling.md`](ingest-scheduling.md) | implemented, 2026-08-22 (#27) | Collections, the minute tick, the claim, the rate floor — what is read and when. |
+| [`independent-provider-review.md`](independent-provider-review.md) | required on `main`, 2026-12-28 | Which App publishes the status, which reviewers qualify and how to resolve a pending or failed check. |
 | [`jamf-observations.md`](jamf-observations.md) | settled at v0 | What an observation is, how it is identified and hashed, how the ledger stores it. |
 | [`jamf-patch-matching.md`](jamf-patch-matching.md) | v0, 2026-08-22 (#65); on the wire since 2026-09-04 (#311) | Which Jamf Patch title an app is, whether it is the latest, and what Jamf has seen. |
 | [`network-security.md`](network-security.md) | reference, 2026-12-22 | What is encrypted and where, the TLS modes, reverse proxies, the request size cap, response headers and the Content-Security-Policy. |
@@ -79,7 +80,6 @@ ends with a reading order through the rest.
 
 | Document | Status | What it says |
 | --- | --- | --- |
-| [`independent-provider-review.md`](independent-provider-review.md) | proposal for discussion, 2026-12-26 | How to select a second agent using a different inference service and test the policy before requiring it. |
 | [`vulnerability-service-v2.md`](vulnerability-service-v2.md) | built default-off (#621, #622); submissions built, off at v2.0.0 (#623, #692); gate #624 not run (#657, #697) | Contribute-or-pay access, retained tenant corpora, explicit submissions, ownership and release gates. |
 | [`mobile-devices.md`](mobile-devices.md) | scope ruled, 2026-09-01 | v0 is computers only; what mobile would add, and where the boundary is drawn. |
 | [`v-never.md`](v-never.md) | standing | Capabilities this product will not grow, with the reason attached. |
