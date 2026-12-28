@@ -72,7 +72,7 @@ async def test_the_server_ends_the_runs_it_holds_before_uvicorn_drains(monkeypat
     waiting on Jamf would still hold the process until the Mac shell's kill."""
     order: list[str] = []
 
-    async def stop(*, last: bool = False) -> int:
+    async def stop() -> int:
         order.append("runs")
         return 0
 
@@ -90,7 +90,7 @@ async def test_a_stop_that_fails_still_lets_the_server_shut_down(
 ) -> None:
     drained: list[bool] = []
 
-    async def stop(*, last: bool = False) -> int:
+    async def stop() -> int:
         raise RuntimeError("the database went first")
 
     async def drain(self, sockets=None) -> None:

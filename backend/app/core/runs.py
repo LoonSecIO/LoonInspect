@@ -1040,6 +1040,10 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
             )
 
 
+def broken_constraint(exc: IntegrityError) -> str | None:
+    return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
+
+
 async def acquire(
     db: AsyncSession,
     connection: MdmConnection,
@@ -1096,8 +1100,7 @@ async def acquire(
                 db.add(run)
                 await db.flush()
         except IntegrityError as exc:
-            cause = getattr(exc.orig, "__cause__", None)
-            if getattr(cause, "constraint_name", None) != "uq_run_active_lock":
+            if broken_constraint(exc) != "uq_run_active_lock":
                 raise
             holder = await active_run(db, connection.id, lock_class)
             if holder is None:
@@ -1152,7 +1155,7 @@ _held: dict[uuid.UUID, _Held] = {}
 _ending: dict[uuid.UUID, _Held] = {}
 # The tasks the stop cancelled, so their frames can tell its cancellation from anyone else's.
 _cancelled: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
-# From the first `stop_held_runs` until the application's own shutdown has made the last.
+# From the first `stop_held_runs` until `allow_runs`, the last thing the application's shutdown does.
 _stopping = False
 
 
@@ -1260,7 +1263,16 @@ def interrupted_error(lock_class: str) -> str:
     return f"interrupted: {stopped} while this run was waiting on Jamf; {after}"
 
 
-async def stop_held_runs(*, last: bool = False) -> int:
+def allow_runs() -> None:
+    """Take the stop back. Nothing in this process starts a run after the application's shutdown; a process that
+    serves the application again (the tests do) starts with runs allowed."""
+    global _stopping
+    _stopping = False
+    _ending.clear()
+    _held.clear()
+
+
+async def stop_held_runs() -> int:
     """End every run this process holds as interrupted (#1089); the number closed.
 
     Called twice as the process stops. `app.serve`'s server calls it the moment it is told to
@@ -1268,9 +1280,9 @@ async def stop_held_runs(*, last: bool = False) -> int:
     the scheduler's included: a Sync now's sweep is a request's background task, and one waiting
     on Jamf held the drain past the Mac shell's 15 seconds, to be killed with its row still
     `running` — a lock the next start honoured for five minutes and then reclaimed as a failure.
-    The application's shutdown calls it last, as the backstop: for a run entered while uvicorn
+    The application's shutdown calls it again, as the backstop: for a run entered while uvicorn
     drained, and for every held run under a server other than `app.serve`'s, which never made
-    the first call.
+    the first call. Runs stay refused from the first call until `allow_runs`.
 
     Each held task is cancelled where it stands, and given a moment to unwind; what its run had
     committed stays. Then each row still `running` is closed `interrupted`, with its sentence on
@@ -1305,14 +1317,7 @@ async def stop_held_runs(*, last: bool = False) -> int:
                 _STOP_SETTLE_SECONDS,
                 extra={"run_ids": sorted(str(waiting[task]) for task in unwinding)},
             )
-    closed = await _close_ending()
-    if last:
-        # Nothing in this process starts a run after the application's shutdown; a process that
-        # serves the application again (the tests do) starts with runs allowed.
-        _stopping = False
-        _ending.clear()
-        _held.clear()
-    return closed
+    return await _close_ending()
 
 
 async def _close_ending() -> int:

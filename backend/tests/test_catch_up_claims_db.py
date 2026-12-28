@@ -9,6 +9,7 @@ import pytest
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.api import collections as collections_api
 from app.api.collections import update_collection
@@ -381,9 +382,13 @@ async def test_a_stop_that_begins_before_a_run_does_spends_no_turn(db, connectio
     assert [await untouched(db, row) for row in rows] == [True, True]
 
 
-async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, monkeypatch):
+@pytest.mark.parametrize("paused", [False, True])
+async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, monkeypatch, paused):
     """The UPDATE can wait for the row, and the server be told to stop meanwhile. The commit is next."""
     rows, real = await due_rows(db, connection, 2), db.scalar
+    if paused:  # claimed without a run, to be marked skipped
+        connection.is_active = False
+        await db.commit()
 
     async def scalar(statement, *args, **kwargs):
         value = await real(statement, *args, **kwargs)
@@ -428,7 +433,8 @@ async def test_a_stop_that_cancels_the_start_of_a_run_closes_it(db, connection, 
         monkeypatch.setattr(runs, "log", wait)
     ticking = asyncio.create_task(tick())
     await asyncio.wait_for(reached.wait(), 10)
-    assert await runs.stop_held_runs(last=True) == 1
+    assert await runs.stop_held_runs() == 1
+    runs.allow_runs()
     await asyncio.wait_for(ticking, 5)
     ended = select(Run.status, Run.window_start).where(Run.collection_id == row.id)
     assert (await db.execute(ended)).all() == [("interrupted", datetime(2026, 10, 7, 2, tzinfo=UTC))]
@@ -458,7 +464,8 @@ async def test_the_applications_stop_spends_no_turn_of_a_tick_waiting_in_its_cla
         scheduler.shutdown()
         await other.commit()
         await asyncio.sleep(0.05)
-    await runs.stop_held_runs(last=True)
+    await runs.stop_held_runs()
+    runs.allow_runs()
     assert read == [] and await untouched(db, row)
 
 
@@ -506,6 +513,41 @@ async def test_a_collection_deleted_as_its_run_starts_holds_up_no_other(db, conn
     assert read == [second] and [result.collection_id for result in results] == [second]
 
 
+async def test_a_failure_inside_a_run_is_not_taken_for_its_deletion(db, connection, monkeypatch):
+    await due_rows(db, connection)
+
+    async def fails(session, holder, *, collection_id, **kwargs):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            await other.execute(delete(Collection).where(Collection.id == collection_id))
+            await other.commit()
+        raise IntegrityError("INSERT", {}, Exception("another table's"))
+
+    monkeypatch.setattr(collections, "run_jamf_catalog", fails)
+    with pytest.raises(IntegrityError):
+        await collections.tick_tenant(db, NOW)
+    await db.rollback()
+
+
+async def test_a_run_reads_its_connection_as_it_stands_once_it_has_the_lock(db, connection, monkeypatch, before_its_run):
+    """An edit of the connection holds its row, and the run's INSERT waits for it."""
+    await due_rows(db, connection)
+    asked = []
+
+    async def catalog(session, holder, **kwargs):
+        asked.append(holder.base_url)
+        return ConnectionSyncResult(connection_id=holder.id, ok=True)
+
+    async def edited(session, holder, collection_id):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            await other.execute(update(MdmConnection).where(MdmConnection.id == holder.id).values(base_url="https://new.example"))
+            await other.commit()
+
+    before_its_run(edited)
+    monkeypatch.setattr(collections, "run_jamf_catalog", catalog)
+    await collections.tick_tenant(db, NOW)
+    assert asked == ["https://new.example"]
+
+
 async def test_a_connection_retired_as_a_run_starts_is_not_read(db, connection, monkeypatch, read):
     """The retirement holds the connection's row, sees no run, and commits while the INSERT waits for it."""
     (row,) = await due_rows(db, connection)
@@ -539,13 +581,18 @@ async def test_a_row_read_again_before_the_claim_is_still_not_the_one_judged(db,
     assert read == [] and await untouched(db, row)
 
 
-@pytest.mark.parametrize("lost", ["the lock", "the row"])
+@pytest.mark.parametrize("lost", ["the lock", "the row", "a skip"])
 async def test_a_lost_turn_holds_nothing_while_the_next_is_judged(db, connection, monkeypatch, before_its_run, read, lost):
     """What an acquisition looked at can stay locked until its transaction ends."""
-    first, second = await due_rows(db, connection, 2)
-    second.kind, second.sections = "recent_activity", ["general"]  # another class, so it is judged on
+    first, _ = await due_rows(db, connection, 2)
+    if lost == "a skip":  # inside the rate floor
+        first.last_run_at, first.last_run_status = NOW - timedelta(minutes=5), "ok"
     await db.commit()
-    judge, open_at, first_id = collections.claim_due, [], first.id
+    judge, look, open_at, first_id = collections.claim_due, collections.active_run, [], first.id
+
+    async def renamed_meanwhile(*args):
+        await beside(first_id, name="renamed")
+        return await look(*args)
 
     async def gone(session, holder, collection_id):
         if lost == "the row":
@@ -561,7 +608,10 @@ async def test_a_lost_turn_holds_nothing_while_the_next_is_judged(db, connection
         open_at.append(session.in_transaction())
         return await judge(session, collection_id, now) if collection_id == first_id else None
 
-    before_its_run(gone)
+    if lost == "a skip":
+        monkeypatch.setattr(collections, "active_run", renamed_meanwhile)
+    else:
+        before_its_run(gone)
     monkeypatch.setattr(collections, "claim_due", claim_due)
     await collections.tick_tenant(db, NOW)
     assert read == [] and len(open_at) == 2 and open_at[1] is False

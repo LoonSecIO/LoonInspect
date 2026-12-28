@@ -109,7 +109,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, ends_at_stop, purge_runs, stop_held_runs
+from app.core.runs import AcquisitionBusy, allow_runs, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -852,9 +852,8 @@ async def _application_lifespan(app: FastAPI):
     # rather than left for the event loop to find mid-teardown (#412).
     await SIGN_INS.close_all()
 
-    # Again, now that the scheduler has cancelled a tick that held no run yet: for one it was just
-    # starting. Only this one lets runs start again.
-    await stop_held_runs(last=True)
+    # Not before the scheduler has cancelled its tasks: a tick still waiting on the database would claim a collection.
+    allow_runs()
     logger.info("shutdown complete")
 
 

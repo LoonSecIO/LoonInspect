@@ -26,6 +26,7 @@ from app.core.runs import (
     _reclaim_stale,
     acquire,
     active_run,
+    broken_constraint,
     entered,
     fence_write,
     finish,
@@ -368,6 +369,7 @@ async def run_one_collection(
         try:
             # A task can begin after its run was reclaimed. It has then attempted nothing.
             await hold_run(db)
+            await db.refresh(connection)  # the run can have waited for an edit of it, and of its credentials
             await db.commit()
             attempted = True
             if collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
@@ -651,7 +653,8 @@ async def claim_due(
             skip = "within rate floor"
     if not skip:
         return collection, due_at, claim
-    if not await advance():
+    if not await advance() or stopping():
+        await db.rollback()
         return None
     # False when the row was left as it was, recording a failure or the run by hand.
     written = record and await _record_skip(db, collection_id, skip)
@@ -695,11 +698,11 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
                 await db.commit()  # an acquisition that found the lock held can still hold rows it looked at
         except TurnLost:
             await db.rollback()
-        except IntegrityError:
+        except IntegrityError as exc:
             await db.rollback()
-            if await db.scalar(select(Collection.id).where(Collection.id == collection_id)) is not None:
+            if broken_constraint(exc) not in ("runs_collection_id_fkey", "runs_mdm_connection_id_fkey"):
                 raise
-            # Deleted since it was judged, so there was nothing for its run to name.
+            logger.info("collection not run: it was deleted as its run started", extra={"collection_id": collection_id})
         except AcquisitionBusy as exc:
             await db.rollback()
             logger.warning(

@@ -7603,7 +7603,7 @@ running, or after one that failed.
 4. **Can it read the schedule?** `docker compose logs app --since 2h | grep "cannot read its schedule"` has a
    line each minute, with the collection's id, for one whose time zone, frequency or interval this version
    cannot use, as after going back to an older version. Edit that collection under **Settings › Connections**
-   and save it with a time zone such as `America/Chicago`. That page cannot list a connection's collections while
+   and save it with a time zone such as `America/Chicago`, or a shorter interval. That page cannot list a connection's collections while
    one has a frequency it does not know: set it with `PATCH /api/mdm/collections/<id>` and
    `{"frequency": "daily", "atHour": 1}`, `"hourly"` for group definitions or `"quarter_hourly"` for recent
    activity.
