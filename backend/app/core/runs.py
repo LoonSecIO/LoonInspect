@@ -974,6 +974,14 @@ def _fence_run_commit(session: Session) -> None:
         raise RunReclaimed(f"run {run_id} was reclaimed before its observations could be saved")
 
 
+async def hold_run(db: AsyncSession) -> None:
+    """`fence_write`, its lock taken now rather than at the commit. For a transaction that also
+    locks a collection: a reclaim takes the run and then the collection, and in the other order
+    each could hold what the other waits for."""
+    fence_write(db)
+    await db.run_sync(_fence_run_commit)
+
+
 @event.listens_for(Session, "after_transaction_end")
 def _clear_run_fence(session: Session, transaction) -> None:
     if transaction.parent is None:
@@ -990,7 +998,7 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
         if time.monotonic() - context.last_progress >= settings.run_stale_after_seconds:
             logger.warning(
                 "Run progress stopped; heartbeat keeper stopped. Check the last run log line and Jamf connectivity; "
-                "the next acquisition can reclaim this run after its heartbeat expires.",
+                "the next minute tick or acquisition can reclaim this run after its heartbeat expires.",
                 extra={"run_id": str(run_id), "connection_id": context.connection_id},
             )
             return

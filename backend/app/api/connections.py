@@ -842,7 +842,7 @@ async def _refuse_while_running(db: AsyncSession, connection_id: int, act: str) 
     A live sweep is writing devices and spans under this connection right now, and deleting the
     run row out from under it is the expired-instance sad path (#125) in a new place. Gated on the
     heartbeat, not on `status == 'running'` alone: a run whose process died sits `running` until
-    the next acquisition reclaims it, and "start a sync before you can delete it" is not an
+    the next minute tick or acquisition reclaims it, and "start a sync before you can delete it" is not an
     instruction to hand anyone. After the stale window the connection is free again on its own."""
     live_run = await db.scalar(
         select(Run.id)

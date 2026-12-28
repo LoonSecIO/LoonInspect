@@ -360,7 +360,7 @@ sweeps nothing ([README §3](../README.md)).
       stale window. Inspect the last run line and Jamf connectivity. `The run heartbeat
       could not be saved` means the independent heartbeat write failed; check database
       availability and lock waits. The keeper stops inventing progress for a stuck worker.
-   4. Check whether late work was refused:
+   4. Check whether late work was refused; either line says so:
       ```sh
       docker logs <container> 2>&1 | rg '<jobId>' | rg 'was reclaimed before its observations could be saved'
       curl -s -H "Authorization: Bearer $LOON_API_TOKEN" "$LOON_URL/api/runs/<jobId>/log" | rg 'finish refused: this run was reclaimed; a late result was discarded'

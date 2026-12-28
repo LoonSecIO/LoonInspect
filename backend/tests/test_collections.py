@@ -484,6 +484,42 @@ async def test_a_worker_told_while_its_replacement_sweeps_does_not_leave_it_fail
     assert seen == ["failed"] and sweep.last_run_status == "ok"
 
 
+async def test_a_reclaim_and_the_outcome_it_races_do_not_block_each_other(
+    db, connection, sweep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reclaim has the run and is about to mark the collection when the worker comes to record its outcome. Taken in
+    the other order, each would hold what the other waits for, and the database would end one with an error."""
+    from app.core import runs
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.mdm import collections as collections_module
+    from app.mdm.service import ConnectionSyncResult
+
+    has_the_run, reclaiming, mark = asyncio.Event(), [], runs._mark_collections_reclaimed
+
+    async def slow_mark(session, reclaimed, *, error):
+        has_the_run.set()
+        await asyncio.sleep(0.5)
+        await mark(session, reclaimed, error=error)
+
+    async def reclaim():
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            return await runs._reclaim_stale(other)
+
+    async def sweeping(session, conn, *, run, **kwargs):
+        await _kill_the_process(session, run.id)
+        reclaiming.append(asyncio.create_task(reclaim()))
+        await has_the_run.wait()
+        return ConnectionSyncResult(connection_id=conn.id, ok=True)
+
+    monkeypatch.setattr(runs, "_mark_collections_reclaimed", slow_mark)
+    monkeypatch.setattr(collections_module, "sweep_jamf_connection", sweeping)
+    result = await collections_module.run_one_collection(db, sweep, trigger="sweep")
+    assert (result.ok, await reclaiming[0]) == (False, 1)
+    await db.refresh(sweep)
+    assert sweep.last_run_status == "failed" and sweep.last_success_at is None
+
+
 @pytest.mark.parametrize("ending", ["finishes", "is told", "finds the collection deleted"])
 async def test_a_reclaimed_worker_does_not_overwrite_its_replacement(
     db, connection, sweep, monkeypatch: pytest.MonkeyPatch, ending: str

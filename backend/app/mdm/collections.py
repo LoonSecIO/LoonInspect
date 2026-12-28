@@ -25,9 +25,9 @@ from app.core.runs import (
     acquire,
     active_connection_ids,
     entered,
-    fence_write,
     finish,
     free_orphaned_syncing,
+    hold_run,
 )
 from app.core.scheduling import (
     KIND_CATALOG,
@@ -378,6 +378,9 @@ async def run_one_collection(
                     )
             else:
                 result = await run_jamf_catalog(db, connection, trigger=trigger, collection_id=collection.id, run=run)
+            # Refused, as the sweep's observations are, when the run has been reclaimed: the one
+            # that replaced it can have recorded a newer outcome.
+            await hold_run(db)
             # As the row stands now, and held until the commit below: a worker this run replaced
             # can have written its failure meanwhile, and an outcome equal to the one this session
             # remembers would leave that standing.
@@ -406,9 +409,6 @@ async def run_one_collection(
                 "error": result.error,
                 "seconds": round((_utcnow() - started).total_seconds(), 1),
             }
-            # Refused, as the sweep's observations are, when the run has been reclaimed: the one
-            # that replaced it can have recorded a newer outcome.
-            fence_write(db)
             await db.commit()
         except RunReclaimed as exc:
             # The reclaim closed this run and freed the lock mid-flight; a fresh
