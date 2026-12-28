@@ -197,6 +197,10 @@ Layer-wide, in the repository's existing idiom (the AST walk in
 
 ## 9. Ruled
 
+> **v1.10.0 (#1393).** The standing order decisions below document development history.
+> No published release offered standing orders. Their scheduler and grants have been
+> removed. Only a signed-in person can ask a question ([auth-design.md](auth-design.md) §4.11).
+
 Kyle, 2026-09-05, on reading this: the principles stand as written, and the loopback-name
 presentation that #325 added to the Docker Desktop reach (the container says
 `Host: 127.0.0.1:<port>` while the operator keeps the alias, so Apple's `fm serve` can stay
@@ -879,12 +883,3 @@ Every refusal is a sentence of the product's own, with a word of the product's o
 A question refused for its length is not repeated in the refusal, and the card's address is not
 shown to the person who asked. A person told the agent is busy with another person's question
 is told that and nothing more: not who asked, and not which run.
-
-v1.8.0 does not offer standing orders, so none of what follows runs in it. A standing order's run
-is started by the standing orders' worker (`app/agent/worker.py`), every
-24 hours while the organization's switch is on, and holds the process's one place for the agent
-as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
-acting for the order's organization, from the order's own row, and its run reads no more than the
-order holds and its author still holds. What each of its reads is asked is asked before each of
-its model calls too, so what it has read is not sent on once the order, its author or the switch
-says no.
