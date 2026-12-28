@@ -26,6 +26,8 @@ HEAD, EARLIER, BASE = "a" * 40, "b" * 40, "c" * 40
 OWNER = {"login": "PazDak", "id": 18309415}
 STRANGER = {"login": "someone", "id": 7}
 CONTROL = review.load_control()
+WORKFLOWS = ROOT / ".github" / "workflows"
+WORKFLOW = WORKFLOWS / "outside-review.yml"
 SERVER = "the server's sign-in, permissions, secrets and outbound connections"
 SETTINGS = "the checks and the repository's settings"
 
@@ -775,3 +777,51 @@ def test_a_reader_holding_only_the_copy_can_tell_it_is_not_whole(what):
     """What the copy's own counts and digest are for: a tool without the register still knows a cut or altered copy."""
     assert _whole(json.loads(review.POLICY.read_text()))
     assert not _whole(json.loads(_altered(ALTERED[what])))
+
+
+# ---- the workflow that runs it ----------------------------------------------------------
+
+
+def _triggers(path: Path):
+    """A workflow's `on:`. YAML 1.1 reads that bare key as the boolean true, which is how PyYAML hands it back."""
+    doc = yaml.safe_load(path.read_text())
+    return doc.get("on", doc.get(True))
+
+
+def test_one_workflow_runs_beside_a_pull_request_with_this_repositorys_own_standing():
+    """`pull_request_target` runs main's copy with main's token and secrets in reach, beside a contributor's pull request.
+
+    That is what lets this check name its own list, and it is the one trigger where running the pull request's code would
+    hand that standing to whoever wrote it. So one workflow has it, and the next test holds that workflow to reading only.
+    """
+    using = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        on = _triggers(path)
+        if "pull_request_target" in ([on] if isinstance(on, str) else on or ()):
+            using.append(path.name)
+    assert using == [WORKFLOW.name]
+
+
+def test_the_workflow_reads_the_pull_request_and_runs_nothing_of_it():
+    text = WORKFLOW.read_text()
+    doc = yaml.safe_load(text)
+    # every pull request into main, when it opens, reopens, gains a commit or is pointed at main
+    assert _triggers(WORKFLOW) == {
+        "pull_request_target": {"branches": ["main"], "types": ["opened", "reopened", "synchronize", "edited"]}
+    }
+    assert doc["permissions"] == {"contents": "read", "pull-requests": "read"}  # it reads, and can write nothing
+    (job,) = doc["jobs"].values()
+    assert job["name"] == "Outside review"  # the context a ruleset would require
+    assert "permissions" not in job and "container" not in job and "services" not in job
+    checkout, check = job["steps"]
+    # No `ref` and no `repository`: on this trigger the default checkout is main, and that is all this job may hold.
+    assert checkout["uses"].startswith("actions/checkout@") and checkout["with"] == {"persist-credentials": False}
+    assert check["run"] == ".github/scripts/check_outside_review.py"
+    assert check["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    # The token is the only expression in the file, comments included: nothing a contributor wrote is interpolated.
+    assert re.findall(r"\$\{\{(.*?)\}\}", text) == [" github.token "]
+    assert "secrets." not in text
+
+
+def test_the_register_says_active_only_while_the_workflow_is_there():
+    assert (CONTROL["status"] == "active") == WORKFLOW.exists()

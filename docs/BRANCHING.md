@@ -424,7 +424,7 @@ and is never reused.
 | PR-08 | Agent-authored changes are read in full by a human before merge | `review` | manual | proposed |
 | PR-09 | An `inspect-NNNN/` pull request body closes its issue with `Closes #NNNN` | `ci` | block | proposed |
 | PR-10 | No migration since the last release drops or renames a table or column that release reads | `ci` | block | active — the backend job's `Migration contract` step (§1.1, #671) |
-| PR-11 | A pull request from a fork that changes a listed path is approved at its head commit by the repository owner | `ci` | block | proposed — the check is written and tested (§7); it starts when its workflow is on `main` |
+| PR-11 | A pull request from a fork that changes a listed path is approved at its head commit by the repository owner | `ci` | block | active — the `Outside review` check reports on every pull request; it gates once its context joins the ruleset (§8.1) |
 
 PR-08 has no automated form and is deliberately listed anyway. Recording it as a
 control means its absence is a known gap rather than an oversight, and it
@@ -645,8 +645,20 @@ cd backend  && uv run --frozen pytest
 GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
 ```
 
-*Written and tested; not yet running. The workflow that runs it is the maintainer's to
-push, and PR-11 is `proposed` in the register until that workflow is on `main`.*
+The `Outside review` job in `.github/workflows/outside-review.yml` runs it once for every
+pull request into `main`, on `pull_request_target`. On that trigger the job runs `main`'s
+copy of the workflow, the script and the list. So the list a pull request is held to is
+the one already agreed, and a change to the list takes effect when it merges. The
+trigger's price is one rule: nothing from the pull request is checked out or run. The job
+checks out `main`, reads the pull request through GitHub's API with a token that cannot
+write, and names no secret. `backend/tests/test_outside_review.py` holds the workflow file
+to that, and allows the trigger to no other workflow.
+
+Running `main`'s copy also means no pull request can mend this check for itself. A pull
+request from this repository therefore passes before the register is opened, so a register
+the script cannot read holds back outside pull requests only. If the check ever fails for
+pull requests from this repository, the way out is the ruleset: take its context out,
+merge the repair, put the context back.
 
 A review aid for outside contributions: a list of where to look, not a judgement of the
 change. The script reads one pull request and answers in one of four ways.
@@ -805,6 +817,12 @@ The `PR body` context (PR-02) joined `main.json` on 2026-09-07, and the `Policy`
 (step 3) on 2026-09-10. Like every change to the required contexts each takes effect when
 `apply-repo-config.sh` is next run; until then the check reports on every pull request and
 gates none.
+
+The `Outside review` context (PR-11, 2026-12-26) is deliberately not in `main.json` yet.
+Any other check here can be repaired by the pull request that breaks it. This one runs
+`main`'s copy (§7), so a context the ruleset waited on and the check never reported would
+hold every pull request, the repair included. Its context joins `main.json` once the
+check has been seen on a pull request from a fork.
 
 What is enforced today: everything in steps 1 to 3, the policy workflow gating on the
 next re-run. What remains `proposed` is step 4 onward.
@@ -1001,4 +1019,4 @@ Appended 2026-09-05, immediately before the flip to public:
 | v1.21 | 2026-11-15 | §1.1: v1.1.0 is cut from `main` before v2.0.0, so it is the first release whose image reads the schema's release record and the first with published images: "from v2.0.0 on" reads "from v1.1.0 on", and the flag gate runs at v1.1.0 on the verdicts #652 ruled. |
 | v1.22 | 2026-11-16 | §1.1: a release is cut from a draft. The repository's releases are immutable, so the Mac app's files go onto a draft that `macOS release` makes from `main`, and publishing the draft creates the tag; and a release commit that changed nothing an image is built from needs `Publish images` run from `main` first. Both found by `v1.1.0-rc.1`. |
 | v1.23 | 2026-12-12 | §1.1: a release may ship without the requirement re-read (#809) by a maintainer's ruling that its notes record; CI passes the entries it ships unread with a warning each. First used by v1.6.1. |
-| v1.24 | 2026-12-26 | PR-11 (§6.3, §7) and its `controls.yml` entry: a review aid for pull requests from a fork. The listed paths such a pull request changes are named on it, and the owner approves the commit that was read. `proposed`: written and tested, and running once its workflow is on `main`. |
+| v1.24 | 2026-12-26 | PR-11 (§6.3, §7) and its `controls.yml` entry: a review aid for pull requests from a fork. The listed paths such a pull request changes are named on it, and the owner approves the commit that was read. `active` in the `Outside review` check, which runs `main`'s copy on `pull_request_target`; its context joins `main.json` once it has been seen on a pull request from a fork (§8.1). |

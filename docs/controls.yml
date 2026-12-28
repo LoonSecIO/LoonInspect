@@ -171,10 +171,10 @@ controls:
     title: A pull request from a fork that changes a listed path is approved at its head commit by the repository owner
     severity: block
     enforcement: ci
-    status: proposed
-    # A review aid for outside contributions (§7): `.github/scripts/check_outside_review.py` reads this
-    # entry and names the listed files such a pull request changes. `status` is `proposed` until the
-    # workflow that runs the script is on `main`.
+    status: active
+    # A review aid for outside contributions (§7): the `Outside review` job runs
+    # `.github/scripts/check_outside_review.py`, which reads this entry from `main` and names the listed
+    # files such a pull request changes. Its context is not in the ruleset yet (§8.1).
     check: outside-review
     # Whose approving review on the head commit clears the check. The id is the account's, so a login
     # that changed hands approves nothing.

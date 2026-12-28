@@ -1,0 +1,45 @@
+name: Outside review
+
+# docs/BRANCHING.md §6.3 PR-11, specified in §7: a review aid for pull requests that arrive from a
+# fork. It names the files such a pull request changes that a maintainer reads line by line whoever
+# wrote them, and it passes once the repository owner has approved the commit that was read.
+#
+# `pull_request_target`, where every other check here runs on `pull_request`. On this trigger the
+# job runs main's copy of this file, of the script and of the list in docs/controls.yml, so the list
+# a pull request is held to is the one already agreed. The price of the trigger is one rule, which
+# the steps below keep and backend/tests/test_outside_review.py holds them to: nothing from the pull
+# request is checked out or run. The checkout names no `ref` (on this trigger that is main), the
+# script reads the pull request through GitHub's API, the token reads and cannot write, and no
+# secret is named.
+#
+# `edited` is for a pull request re-pointed at main; a title edit re-reads the same commit.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # The job's display name is the context a ruleset would require, and it is not in
+  # .github/rulesets/main.json yet (docs/BRANCHING.md §8.1). No pull request can change what this job
+  # runs, so the context joins the ruleset only after the check has been seen on a pull request from
+  # a fork.
+  outside-review:
+    name: Outside review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The script reads the event GitHub wrote for this job (GITHUB_EVENT_PATH) to learn where the
+      # head branch lives and which commit this run is for. Nothing of the pull request's is
+      # interpolated into this file: the token is the only expression in it.
+      - name: Listed paths in a pull request from a fork (PR-11)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/check_outside_review.py
