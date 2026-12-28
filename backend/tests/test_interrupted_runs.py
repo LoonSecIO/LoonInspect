@@ -8,6 +8,7 @@ anybody else's cancellation to escape. The row, its log and the next acquisition
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -213,6 +214,27 @@ async def test_a_task_the_stop_cancels_twice_reports_nothing_but_another_cancell
     await runs.stop_held_runs()
     await asyncio.wait({holding}, timeout=5)
     assert holding.done() and holding.cancelled() is another
+
+
+async def test_a_commit_that_fails_after_the_stop_cancelled_its_task_is_said_once(caplog: pytest.LogCaptureFixture) -> None:
+    """By this line, and not by asyncio's "exception was never retrieved", which names nothing to check."""
+    reached, answer = asyncio.Event(), asyncio.Event()
+
+    async def commit() -> None:
+        reached.set()
+        await answer.wait()
+        raise ConnectionError("the database went first")
+
+    starting = asyncio.create_task(runs._whole(commit()))
+    await reached.wait()
+    starting.cancel()
+    await asyncio.sleep(0)
+    answer.set()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    gc.collect()
+    [record] = caplog.records
+    assert record.getMessage().startswith("stopping: the commit that starts a run failed.") and record.exc_info
 
 
 async def test_a_run_entered_while_the_process_stops_ends_before_its_work() -> None:

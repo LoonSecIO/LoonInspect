@@ -1051,6 +1051,12 @@ async def _whole(work: Coroutine[object, object, None]) -> None:
         while not task.done():
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait([task])
+        if not task.cancelled() and (failed := task.exception()):
+            logger.warning(
+                "stopping: the commit that starts a run failed. Unless it reached the database first, the collection stays "
+                "due. Check database connectivity.",
+                exc_info=failed,
+            )
         raise
 
 
