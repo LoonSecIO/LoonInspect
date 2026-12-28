@@ -12,6 +12,11 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
     var reveal: () -> Void = {}
     var expired: () -> Void = {}
     var failed: () -> Void = {}
+    /// Nobody can see the window from now on; somebody can again.
+    var left: () -> Void = {}
+    var returned: () -> Void = {}
+    /// Nobody can: it is closed or minimized, the display or the Mac sleeps, or another user has the screen.
+    var away: Bool { !reasons.isEmpty }
 
     private weak var webView: WKWebView?
     private var reasons = Set<Reason>()
@@ -86,11 +91,13 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
 
     private func hide(_ reason: Reason) {
         reasons.insert(reason)
+        left()
         if covered || webView?.isHidden == false { shield() }
     }
 
     private func resume(_ reason: Reason) {
         guard reasons.remove(reason) != nil else { return }
+        if reasons.isEmpty { returned() }
         validate()
     }
 

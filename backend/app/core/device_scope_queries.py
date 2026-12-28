@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.attribute_scope import resolve_attributes
 from app.core.database import get_db, get_snapshot_db, get_vuln_read_db
 from app.core.regex_cost import REGEX_COST_LIMIT, RegexSyntaxNotCounted, regex_cost
-from app.models.schema import Device
+from app.models.schema import Device, MdmConnection
 from app.schemas.patch_plans import ScopeGroup
 
 REGEX_TIMEOUT = (
@@ -108,17 +108,32 @@ async def scoped_read(db, operation):
             raise
 
 
+async def require_jamf_connections(db: AsyncSession, connection_ids: set[int]) -> None:
+    """Check ownership under tenant RLS even when Jamf withheld the unit catalog."""
+    if not connection_ids:
+        return
+    available = await db.scalars(
+        select(MdmConnection.id).where(MdmConnection.id.in_(connection_ids), MdmConnection.provider == "jamf")
+    )
+    if set(available) != connection_ids:
+        raise HTTPException(422, "Select a Jamf connection in this organization for the department or building.")
+
+
 async def prepare_scope(db, scope):
     pending, patterns = list(scope.rules) if scope else [], set()
     attribute_rules = []
+    unit_connections = set()
     while pending:
         rule = pending.pop()
         if isinstance(rule, ScopeGroup):
             pending.extend(rule.rules)
+        elif rule.unit_connection_id is not None:
+            unit_connections.add(rule.unit_connection_id)
         elif rule.field == "attribute":
             attribute_rules.append(rule)
         elif rule.operator in {"matches_regex", "does_not_match_regex"}:
             patterns.add(rule.value)
+    await require_jamf_connections(db, unit_connections)
     keys = {rule.key for rule in attribute_rules}
     registry = await resolve_attributes(db, keys)
     for rule in attribute_rules:

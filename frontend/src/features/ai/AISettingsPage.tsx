@@ -74,21 +74,40 @@ const SETTLE_MS = 5000;
 
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
- * whenever what is saved for it changes (`stamp`). `check` asks the server to measure the window.
- * `settle` is what Save calls: it reads, and measures only when the window has no measurement for
- * the card as it now stands, so a Save that changed nothing about the endpoint sends fm serve
- * nothing. A failure replaces the last verdict; nothing reads as met after one. A check's answer
- * always lands: it is the card as the server holds it when the check ends, so it is newer than
- * any read that started while the check ran, and such a read does not put back what it found.
+ * whenever what is saved for it changes (`stamp`; `stampNow` is the same thing for code that runs
+ * after an await, read from where the page keeps a Save the moment it lands, not from the last
+ * render). `check` asks the server to measure the window.
+ * One measurement is out at a time: a press while one is out sends nothing (#1326). And nothing
+ * saves or removes the card while one is out, nor is one started while a Save is in flight: the
+ * page holds its Save and Remove for the first and Check requirements for the second, so on this
+ * page there is no order of the two to get wrong. A card saved elsewhere while a check is out is
+ * not this page's to prevent: the answer is then shown as before, and no verdict is said for it.
+ * `settle` is what Save calls before it lets go of the page: it reads, and starts a measurement
+ * only when the window has no measurement for the card as it now stands and `mayMeasure` held
+ * when Save was pressed and still holds, so a Save that changed nothing about the endpoint sends
+ * fm serve nothing, and neither does one whose consent came or went meanwhile. A failure replaces
+ * the last verdict; nothing reads as met after one. A check's answer is the card as the server
+ * held it when the check ended, so it is newer than any read that started while the check ran,
+ * and such a read does not put back what it found. The press then has its answer, and the
+ * reading says so (`checked`) until the card is next saved or a later read replaces what the
+ * check found, as when the card is left and shown again.
  */
-function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
+function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => string, mayMeasure: boolean, locale: Locale) {
   const copy = appleRequirementsCopy(locale);
   const [reading, setReading] = useState<AppleReading>(null);
   const [checking, setChecking] = useState(false);
+  // The saved card, by its stamp, that the last press of Check requirements was answered for.
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
   // Only the newest answer lands: a slow first read must not put back what a newer one replaced.
   const asks = useRef(0);
-  // While a check runs, a read's answer is older than the check's will be, so it does not land.
-  const checkRunning = useRef(false);
+  // The measurement that is out. While it runs, a read's answer is older than the check's will
+  // be, so it does not land.
+  const checkRunning = useRef<Promise<void> | null>(null);
+  // The switches as they stand, for code that runs after an await.
+  const allowed = useRef(mayMeasure);
+  useLayoutEffect(() => {
+    allowed.current = mayMeasure;
+  });
 
   function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
     const requirements = isAppleRequirements(body) ? body : null;
@@ -103,33 +122,54 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
-    const newest = () => ask === asks.current && !checkRunning.current;
+    // What a read shows is no press's answer. So the mark of the last press goes when one lands:
+    // its verdict, and a failure's retry, are said of a check's own answer and nothing else.
+    const newest = () => {
+      const shown = ask === asks.current && !checkRunning.current;
+      if (shown) setAnsweredFor(null);
+      return shown;
+    };
     return getAppleRequirements().then(
       (body) => land(newest(), body, copy.loadFailed),
       (error: unknown) => fail(newest(), error, copy.loadFailed)
     );
   }
 
-  async function check(): Promise<void> {
-    checkRunning.current = true;
+  /** One measurement, and its answer on the page. */
+  async function measure(): Promise<void> {
+    const asked = stampNow();
     setChecking(true);
+    setAnsweredFor(null);
+    let answer: () => void;
     try {
       const body = await checkAppleRequirements();
-      // A read still in flight was asked before this answer was made, so it is the older one.
-      asks.current += 1;
-      land(true, body, copy.checkFailed);
+      answer = () => void land(true, body, copy.checkFailed);
     } catch (error) {
-      asks.current += 1;
-      fail(true, error, copy.checkFailed);
-    } finally {
-      checkRunning.current = false;
-      setChecking(false);
+      answer = () => void fail(true, error, copy.checkFailed);
     }
+    checkRunning.current = null;
+    // A read still in flight was asked before this answer was made, so it is the older one.
+    asks.current += 1;
+    answer();
+    setChecking(false);
+    // The answer is shown, as it always was. It is said as this press's answer only when the
+    // saved card is the one the page held when the check began: the card can be saved elsewhere
+    // meanwhile, and the page must not say one card's verdict of another.
+    if (asked === stampNow()) setAnsweredFor(asked);
   }
 
+  function check(): Promise<void> {
+    checkRunning.current ??= measure();
+    return checkRunning.current;
+  }
+
+  /** Returns once it is settled whether the saved card is measured, with that measurement begun:
+   *  not when it ends, which can be a minute later. `mayCheck` is whether the switches allowed a
+   *  measurement when Save was pressed; they must allow it now as well. */
   async function settle(mayCheck: boolean): Promise<void> {
     const now = await read();
-    if (mayCheck && now?.saved && now.checks.some((entry) => entry.code === "window_not_measured")) await check();
+    const unmeasured = now?.saved && now.checks.some((entry) => entry.code === "window_not_measured");
+    if (mayCheck && allowed.current && unmeasured) void check();
   }
 
   useEffect(() => {
@@ -139,7 +179,8 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   }, [shown, stamp]);
 
   const met = reading !== null && "requirements" in reading && reading.requirements.met;
-  return { reading, met, checking, check, settle };
+  const checked = answeredFor !== null && answeredFor === stamp;
+  return { reading: reading && { ...reading, checked }, met, checking, check, settle };
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
@@ -310,12 +351,18 @@ export function AISettingsPage() {
   // on that card and again when what is saved for it moves. Send on that card waits for all
   // three; Save, Remove and Load models do not, and no other card reads this.
   const appleSaved = saved.apple_fm;
+  const appleStamp = (card: SavedConfig | undefined) => (card ? [card.baseUrl, card.model, card.hostReach, card.updatedAt].join(" ") : "");
   const appleShown = providers !== null && provider === "apple_fm" && offeredProviders(detection, saved).includes("apple_fm");
   const apple = useAppleRequirements(
     appleShown,
-    appleSaved ? [appleSaved.baseUrl, appleSaved.model, appleSaved.hostReach, appleSaved.updatedAt].join(" ") : "",
+    appleStamp(appleSaved),
+    () => appleStamp(savedLatest.current.apple_fm),
+    canWrite && flagOn && consent === true,
     locale
   );
+  // The Apple card's window is being measured and the page is on that card: its Save and its
+  // Remove wait, so the measurement's answer is about the card as it stands when it comes.
+  const appleMeasuring = provider === "apple_fm" && apple.checking;
   const [automaticOffered, setAutomaticOffered] = useState(false);
   const providerLatest = useRef<Provider>("apple_fm");
   const detectionLatest = useRef<DetectionReading>(null);
@@ -520,7 +567,7 @@ export function AISettingsPage() {
   }
 
   async function handleSave() {
-    if (!providers || !cardsRead || savingConfig) return;
+    if (!providers || !cardsRead || savingConfig || appleMeasuring) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     setSavingConfig(true);
     setConfigResult(null);
@@ -553,19 +600,23 @@ export function AISettingsPage() {
       if (reportConflict(error)) return;
       // reloadSaved() reports its own failures, so this catch is the save's.
       setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
+    }
+    try {
+      // The Save sent fm serve nothing. The window is measured for the card as it now stands,
+      // when it has no measurement and the flag and the consent allow a call; the button does the
+      // same on request. Whether it is measured is settled before the Save lets go of the page,
+      // and the measurement has begun by then, so the page is never between the two: Check
+      // requirements waits for the Save, and Save for the measurement, which can take a minute.
+      if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
     } finally {
       setSavingConfig(false);
     }
-    // The Save sent nothing. The window is then measured for the card as it now stands, when it
-    // has no measurement and the flag and the consent allow a call; the button does the same on
-    // request. After the Save has let go of the page: a measurement can take a minute.
-    if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
   }
 
   // The transitions live in savedState.ts, where the test lane holds them to the rule:
   // the page follows the server's latest known truth.
   async function handleRemove() {
-    if (savingConfig) return;
+    if (savingConfig || appleMeasuring) return;
     const target = provider;
     // Remove can be offered while the opening provider read is still pending.
     const revision = draftRevision.current === undefined ? saved[target]?.updatedAt : draftRevision.current;
@@ -732,13 +783,29 @@ export function AISettingsPage() {
     candidate === "openai_compatible" && openaiAway === true ? t.ai.openaiHelpNoLocalDefault : t.ai.providerHelp[candidate];
   const switchesOn = canWrite && flagOn && consent === true;
   const appleUnmet = provider === "apple_fm" && !apple.met;
-  const canSend =
+  // Everything Send needs except Apple's requirements, which have their own sentence beside it.
+  const sendReady =
     (!ollamaPolicy || !!previewed?.result?.model) &&
     switchesOn &&
-    !appleUnmet &&
     baseUrl.trim() !== "" &&
     model.trim() !== "" &&
     prompt.trim() !== "";
+  const canSend = sendReady && !appleUnmet;
+  // Beside Save and Send, what the Requirements block further up is doing or has just found
+  // (#1326): a Save can start a measurement that takes a minute, and the person who pressed it
+  // is looking here. Plain text, because the block's own status region and alerts announce it.
+  const appleCopy = appleRequirementsCopy(locale);
+  const appleNear = !appleShown
+    ? null
+    : apple.checking
+      ? appleCopy.nearMeasuring
+      : !apple.reading?.checked
+        ? null
+        : "failure" in apple.reading || apple.reading.requirements.measurementError
+          ? appleCopy.nearNotMeasured
+          : apple.reading.requirements.met
+            ? appleCopy.nearMet
+            : appleCopy.nearUnmet;
   const canLoadModels = switchesOn && baseUrl.trim() !== "";
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);
@@ -1106,7 +1173,7 @@ export function AISettingsPage() {
           <Button className={BUSY} disabled={!canSend} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
             {sending ? t.ai.sending : t.ai.send}
           </Button>
-          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-disabled={savingConfig || undefined} onClick={() => void handleSave()}>
+          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
             {savingConfig && !confirmRemove ? t.ai.saving : t.ai.save}
           </Button>
           {stored &&
@@ -1115,7 +1182,7 @@ export function AISettingsPage() {
                 <span className="text-xs text-muted-foreground">
                   {t.ai.removeConfirm(t.ai.providerLabels[provider])}
                 </span>
-                <Button variant="destructive" size="sm" className={BUSY} aria-disabled={savingConfig || undefined} onClick={() => void handleRemove()}>
+                <Button variant="destructive" size="sm" className={BUSY} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleRemove()}>
                   {savingConfig ? t.ai.removing : t.ai.remove}
                 </Button>
                 <Button ref={besideSave} variant="outline" size="sm" disabled={savingConfig} onClick={() => askRemove(false)}>
@@ -1126,8 +1193,13 @@ export function AISettingsPage() {
               <Button
                 ref={besideSave}
                 variant="outline"
+                className={BUSY}
                 disabled={!canRemove}
+                aria-disabled={appleMeasuring || undefined}
                 onClick={() => {
+                  // It waits for a measurement too, and asks nothing meanwhile: what the page
+                  // says of Remove is true of the first press as of the one after the question.
+                  if (appleMeasuring) return;
                   removeAsked.current = true;
                   askRemove(true);
                 }}
@@ -1145,9 +1217,10 @@ export function AISettingsPage() {
           )}
           <ActionResult result={sendResult} />
         </div>
-        {!canSend && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
-        {appleUnmet && !sending && (
-          <p className="text-xs text-muted-foreground md:col-span-2">{appleRequirementsCopy(locale).sendBlocked}</p>
+        {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
+        {!sendReady && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
+        {appleUnmet && !sending && !apple.checking && (
+          <p className="text-xs text-muted-foreground md:col-span-2">{appleCopy.sendBlocked}</p>
         )}
         {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}</p>}
       </div>
