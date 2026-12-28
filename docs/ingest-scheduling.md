@@ -14,7 +14,7 @@ Target: V0
 > `SYNC_TIMEZONE` became the default sweep's schedule rather than a global cron. A minute
 > tick (`collections_tick`) claims due rows with one conditional `UPDATE … WHERE
 > next_due_at <= now RETURNING` (§5 — correct across processes without the run row), runs
-> them sequentially, and advances `next_due_at` in the row's own zone. Rate floors (§4.2)
+> them sequentially, claiming each as its turn comes, and advances `next_due_at` in the row's own zone. Rate floors (§4.2)
 > are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A device
 > sweep whose connection is mid-sync is left unclaimed and retried next minute. A collection
 > whose connection is inactive is claimed and marked skipped with the reason, never run, and
@@ -296,8 +296,10 @@ RETURNING` per due row (`claim_due` in `backend/app/mdm/collections.py`): two pr
 racing for the same due row both issue it, one changes the row and runs, the other
 changes nothing and moves on — no insert, no integrity error. The partial unique index of
 §4.1 is the *run* lock the claimed work then takes; a claim whose run is already held is
-left unclaimed rather than advanced. Correct distributed scheduling falls out of work that
-is already a V0 blocker. (Corrected 2026-09-18, #559: this paragraph described the run
+left unclaimed rather than advanced. A row is claimed when its turn comes, just before it
+runs (corrected 2026-12: the tick claimed every due row as it began, and a process that
+stopped during the first run lost the occurrence of all the others). Correct distributed
+scheduling falls out of work that is already a V0 blocker. (Corrected 2026-09-18, #559: this paragraph described the run
 lock as the claim.)
 
 The cost is granularity bounded by the tick interval. For a nightly fleet sweep, nobody
@@ -519,7 +521,7 @@ ingest_profiles
   interval_n        -- for every_n_days
   at_hour, at_minute
   timezone          -- IANA zone, per profile; not the global setting
-  next_due_at       -- computed on write and after each run; the tick's index
+  next_due_at       -- set when the schedule is saved and at each claim; the tick's index
   last_claimed_at
 
   lock_class        -- derived from kind; the mutex dimension (§4.1)

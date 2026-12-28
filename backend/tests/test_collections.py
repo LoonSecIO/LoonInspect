@@ -177,8 +177,19 @@ async def test_a_narrowed_sweep_reaches_jamf_and_the_aperture(db, connection, ja
     assert span is not None and set(span.section_digests) == {"general", "applications"}
 
 
+async def claim_all(session, now=None):
+    """Every claim a tick at `now` would make, one after another."""
+    import app.mdm.collections as collections
+
+    claims, tried = [], set()
+    while claim := await collections.claim_due(session, now, tried=tried):
+        claims.append(claim)
+        tried.add(claim[0].id)
+    return claims
+
+
 async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
-    from app.mdm.collections import apply_schedule, claim_due
+    from app.mdm.collections import apply_schedule
     from app.models.schema import Collection
 
     row = Collection(
@@ -199,7 +210,7 @@ async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
     # Other collections in this tenant may be due at the same moment (the tenancy
     # sweep's defaults, on a shared local database); only this row's claim is asserted.
     now = _now()
-    first = await claim_due(db, now)
+    first = await claim_all(db, now)
     # claim_due hands back (collection, due_at, following): the occurrence being served, captured
     # before the UPDATE advances next_due_at past it. That value becomes the run's
     # window, so a sweep the tick reaches late still stamps its events at the hour the
@@ -207,7 +218,7 @@ async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
     assert row.id in [c.id for c, _, _ in first]
     due_at = next(due for c, due, _ in first if c.id == row.id)
     assert due_at < now
-    second = await claim_due(db, now)
+    second = await claim_all(db, now)
     assert row.id not in [c.id for c, _, _ in second]
     await db.refresh(row)
     assert row.last_claimed_at is not None and row.next_due_at is not None and row.next_due_at > now
@@ -222,7 +233,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     sweep a whole occurrence out instead of retrying next minute.
     """
     from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, acquire, finish
-    from app.mdm.collections import apply_schedule, claim_due
+    from app.mdm.collections import apply_schedule
     from app.models.schema import Collection
 
     sweep = Collection(
@@ -255,7 +266,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     held = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)
     assert held.started
 
-    mine = {c.kind for c, _, _ in await claim_due(db, _now()) if c.mdm_connection_id == connection.id}
+    mine = {c.kind for c, _, _ in await claim_all(db, _now()) if c.mdm_connection_id == connection.id}
     # The catalog is a different lock class and runs regardless — a fifteen-minute
     # definitions refresh has no reason to wait behind a forty-minute device sweep.
     assert mine == {"catalog"}
@@ -263,7 +274,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     assert sweep.next_due_at < _now()
 
     await finish(db, held.run, ok=True)
-    mine = {c.kind for c, _, _ in await claim_due(db, _now()) if c.mdm_connection_id == connection.id}
+    mine = {c.kind for c, _, _ in await claim_all(db, _now()) if c.mdm_connection_id == connection.id}
     assert mine == {"device_sweep"}
 
 
@@ -1077,9 +1088,8 @@ async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
 ) -> None:
     """The run looks again before it acquires anything.
 
-    A tick runs its claims one after another, so a connection can be made inactive after
-    its collection was claimed and before the run reaches it — behind another connection's
-    hour-long sweep. The session does not expire on commit, so the connection the run
+    A connection can be made inactive after its collection was claimed and before the run
+    reaches it. The session does not expire on commit, so the connection the run
     holds can still read active; the change here is written beside the session, as
     another process's request would be. Nothing is asked of Jamf, the claim is handed
     back, and the next tick records why.
@@ -1092,8 +1102,8 @@ async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
     assert held.is_active
     real_claim = collections.claim_due
 
-    async def claim_then_deactivate(session, now=None):
-        claimed = await real_claim(session, now)
+    async def claim_then_deactivate(session, now=None, **kwargs):
+        claimed = await real_claim(session, now, **kwargs)
         await session.execute(text("UPDATE mdm_connections SET is_active = false WHERE id = :id"), {"id": connection.id})
         await session.commit()
         return claimed

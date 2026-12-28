@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§60, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -111,6 +111,7 @@ they were written — §9 ends by saying the paths continue at §10.
   still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
 - **§59** ["The sign-in page says *The server did not confirm the
   sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
+- **§60** ["Needs Attention says *Nothing started it*, or that collections came due and nothing started them"](#60-needs-attention-says-nothing-started-it-or-that-collections-came-due-and-nothing-started-them)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -213,6 +214,7 @@ words nobody sees.
 | An application record's *Judged* column reading *Not judged yet* | §5 step 3 |
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
+| Needs Attention saying *Nothing started it*, or *… collections came due and nothing started them* | §60 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *Needs attention:* and a sentence under a connection's name | §12 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
@@ -6290,7 +6292,7 @@ skipped with the reason instead of running, and its next due time moves on as us
    `curl -s -b jar $BASE/api/mdm/connections/<id>/collections`: a collection that came due
    carries `lastRunStatus: "skipped"`, and its `lastRunSummary.reason` reads *Not run: this
    collection's connection is inactive, so its schedule is paused and Jamf Pro is not
-   contacted…*. A `reason` of `within rate floor` is a different skip: the collection ran a
+   contacted…*. A `reason` of `within rate floor`, or `already run since it was due`, is a different skip: the collection ran a
    short while ago, and its next occurrence runs. `docker compose logs app | grep 'connection
    is inactive'` has one line for each occurrence skipped.
 2. **Who turned it off.** There is no switch on the page; the API's `isActive` is the only
@@ -7580,3 +7582,21 @@ LoonInspect tab that was already open stays signed in until it is reloaded, so c
    takes when its last one is busy), or the browser could not remember, most often because its storage for
    this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
    for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.
+
+## 60. "Needs Attention says *Nothing started it*, or that collections came due and nothing started them"
+
+A collection is more than an hour past its due time and no run has started for it. It is still due:
+it runs once when its turn comes, for the latest time it was due. Changing when it runs, or switching
+it off, gives up that turn.
+
+1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
+   those ahead of it. If a connection in **Settings › Connections** reads *Syncing...*, this message goes
+   away as the queue reaches each collection. A server with more than one organization runs them in turn too,
+   and another organization's sync does not show here.
+2. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
+   `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
+3. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
+   line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
+   (**LoonInspect › Show Logs in Finder**).
+4. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
+   `GET /api/mdm/connections/<id>/collections`.

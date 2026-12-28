@@ -1,3 +1,11 @@
+"""A connection's collections over HTTP: list, create, read, edit, delete, and run one now.
+
+Owns what an operator may save, which is a scope the provider can read and a schedule its kind may
+keep, and that saving leaves a collection waiting its turn where it stands. The rows, the minute
+tick and the run itself are app.mdm.collections, the schedule arithmetic is app.core.scheduling, the
+shapes are app.schemas.collections, and the connection they hang from is app.api.connections.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -16,7 +24,15 @@ from app.core.database import get_db, session_for_tenant
 from app.core.diagnostics import error_text
 from app.core.permissions import Permission
 from app.core.runs import STATUS_RUNNING, RunReclaimed, acquire, ends_at_stop, entered, finish
-from app.core.scheduling import KIND_CATALOG, KIND_DEVICE_SWEEP, KIND_RECENT, KIND_WEBHOOK, ScheduleError, stale_after
+from app.core.scheduling import (
+    KIND_CATALOG,
+    KIND_DEVICE_SWEEP,
+    KIND_RECENT,
+    KIND_WEBHOOK,
+    ScheduleError,
+    next_due,
+    stale_after,
+)
 from app.core.tenancy import reset_tenant_id, set_tenant_id
 from app.mdm.addigy.contract import SECTIONS as ADDIGY_SECTIONS
 from app.mdm.collections import (
@@ -277,6 +293,15 @@ async def get_collection(collection_id: int, db: AsyncSession = Depends(get_db))
     return _to_out(await _collection_or_404(collection_id, db))
 
 
+def _next_time(row: Collection, now: datetime) -> datetime | None:
+    """When the schedule the row holds would next run it, or None when this server cannot read
+    that schedule: a zone its files lack, or a frequency from a newer version."""
+    try:
+        return next_due(schedule_of(row), now, anchor=row.next_due_at)
+    except (ValueError, KeyError):  # ScheduleError is the first, ZoneInfoNotFoundError the second
+        return None
+
+
 @router.patch(
     "/collections/{collection_id}",
     response_model=CollectionOut,
@@ -286,6 +311,9 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
     row = await _collection_or_404(collection_id, db)
     connection = await _connection_or_404(row.mdm_connection_id, db)
     data = payload.model_dump(exclude_unset=True, mode="json")
+    now, due, enabled = datetime.now(UTC), row.next_due_at, row.enabled
+    waiting = due is not None and due <= now
+    otherwise = _next_time(row, now) if waiting else None
 
     for key in (
         "name",
@@ -305,6 +333,10 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
             setattr(row, key, data[key])
 
     _finalize(row, connection.provider)
+    if waiting and (row.enabled, row.next_due_at) == (enabled, otherwise):
+        # It waits its turn, and when it runs has not changed: the time just worked out from now
+        # is the one its schedule already gave. Written, it would take that turn.
+        row.next_due_at = due
     try:
         await db.commit()
     except IntegrityError as exc:

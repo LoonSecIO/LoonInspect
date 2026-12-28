@@ -1153,6 +1153,12 @@ _cancelled: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
 # From the first `stop_held_runs` until the application's own shutdown has made the last.
 _stopping = False
 
+
+def stopping() -> bool:
+    """Whether this process has begun to stop: a run entered from now on ends at once."""
+    return _stopping
+
+
 # How long the stop waits for the tasks it cancelled to unwind, and how long one tenant's
 # closing statements may take. Each is a bound, not a pause: a sweep waiting on Jamf unwinds
 # at once, and both together stay well inside the Mac shell's 15 seconds and Docker's 10.
