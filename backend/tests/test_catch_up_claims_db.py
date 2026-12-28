@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.api import collections as collections_api
-from app.api.collections import update_collection
+from app.api.collections import list_connection_collections, update_collection
 from app.core import runs
 from app.core.database import session_for_tenant
 from app.core.runs import LOCK_CATALOG, AcquisitionBusy
@@ -382,13 +382,25 @@ async def test_a_stop_that_begins_before_a_run_does_spends_no_turn(db, connectio
     assert [await untouched(db, row) for row in rows] == [True, True]
 
 
-@pytest.mark.parametrize("paused", [False, True])
-async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, monkeypatch, paused):
+async def test_a_stop_that_begins_as_a_skip_is_recorded_spends_no_turn(db, connection, monkeypatch):
+    rows, real = await due_rows(db, connection, 2), collections._record_skip
+    connection.is_active = False
+    await db.commit()
+
+    async def record(*args):
+        written = await real(*args)
+        monkeypatch.setattr(runs, "_stopping", True)
+        return written
+
+    monkeypatch.setattr(collections, "_record_skip", record)
+    assert await collections.tick_tenant(db, NOW) == []
+    assert [await untouched(db, row) for row in rows] == [True, True]
+    assert rows[0].last_run_status is None
+
+
+async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, monkeypatch):
     """The UPDATE can wait for the row, and the server be told to stop meanwhile. The commit is next."""
     rows, real = await due_rows(db, connection, 2), db.scalar
-    if paused:  # claimed without a run, to be marked skipped
-        connection.is_active = False
-        await db.commit()
 
     async def scalar(statement, *args, **kwargs):
         value = await real(statement, *args, **kwargs)
@@ -404,13 +416,24 @@ async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, mo
     assert [await untouched(db, row) for row in rows] == [True, True]
 
 
-@pytest.mark.parametrize("cut", ["commit", "log"])
-async def test_a_stop_that_cancels_the_start_of_a_run_closes_it(db, connection, monkeypatch, cut):
+@pytest.mark.parametrize("comes", ["before the commit lands", "before its answer", "in the first log line"])
+async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monkeypatch, comes):
     """Committed with its claim, and entered by nobody yet: left running, it would hold its connection for five minutes."""
     (row,) = await due_rows(db, connection)
-    reached = asyncio.Event()
+    reached, claimed, entries, real, enter = asyncio.Event(), [], [], collections.acquire, collections.entered
 
-    async def wait(*args, **kwargs):
+    async def acquire(session, holder, *, claim, **kwargs):
+        async def noted():
+            await claim()
+            claimed.append(True)
+
+        return await real(session, holder, claim=noted, **kwargs)
+
+    def entered(run):
+        entries.append(run)
+        return enter(run)
+
+    async def forever(*args, **kwargs):
         reached.set()
         await asyncio.Event().wait()
 
@@ -419,26 +442,46 @@ async def test_a_stop_that_cancels_the_start_of_a_run_closes_it(db, connection, 
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as session:
             commit = session.commit
 
-            async def commit_then_wait():
-                claimed = bool(runs._held)
-                await commit()
-                if claimed:
-                    await wait()
+            async def slow():
+                if not claimed or reached.is_set():
+                    return await commit()
+                if comes == "before its answer":
+                    await commit()
+                reached.set()
+                await asyncio.sleep(0.1)
+                if comes != "before its answer":
+                    await commit()
 
-            if cut == "commit":
-                monkeypatch.setattr(session, "commit", commit_then_wait)
+            if comes != "in the first log line":
+                monkeypatch.setattr(session, "commit", slow)
             await collections.tick_tenant(session, NOW)
 
-    if cut == "log":
-        monkeypatch.setattr(runs, "log", wait)
+    monkeypatch.setattr(collections, "acquire", acquire)
+    monkeypatch.setattr(collections, "entered", entered)
+    if comes == "in the first log line":
+        monkeypatch.setattr(runs, "log", forever)
     ticking = asyncio.create_task(tick())
     await asyncio.wait_for(reached.wait(), 10)
     assert await runs.stop_held_runs() == 1
-    runs.allow_runs()
     await asyncio.wait_for(ticking, 5)
+    runs.allow_runs()
+    assert entries == []
     ended = select(Run.status, Run.window_start).where(Run.collection_id == row.id)
     assert (await db.execute(ended)).all() == [("interrupted", datetime(2026, 10, 7, 2, tzinfo=UTC))]
-    assert not runs._held and not runs.stopping()
+
+
+async def test_a_run_whose_start_fails_is_not_held(db, connection, monkeypatch):
+    """The failure is the one to hear of, though the row can no longer be read."""
+    await due_rows(db, connection)
+
+    async def fails(session, run, *args, **kwargs):
+        await session.rollback()
+        raise RuntimeError("no room for the log line")
+
+    monkeypatch.setattr(runs, "log", fails)
+    with pytest.raises(RuntimeError, match="no room"):
+        await collections.tick_tenant(db, NOW)
+    assert not runs._held
 
 
 @pytest.mark.parametrize("answered", ["before the scheduler stops", "after"])
@@ -548,6 +591,28 @@ async def test_a_run_reads_its_connection_as_it_stands_once_it_has_the_lock(db, 
     assert asked == ["https://new.example"]
 
 
+async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db, connection, monkeypatch, read):
+    """With a new address in the same save. The run closes with the reason; its collection records no attempt."""
+    (row,) = await due_rows(db, connection)
+    real = collections.acquire
+
+    async def then_inactive(session, holder, **kwargs):
+        acquisition = await real(session, holder, **kwargs)
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            new = {"is_active": False, "base_url": "https://new.example"}
+            await other.execute(update(MdmConnection).where(MdmConnection.id == holder.id).values(**new))
+            await other.commit()
+        return acquisition
+
+    monkeypatch.setattr(collections, "acquire", then_inactive)
+    assert [result.ok for result in await collections.tick_tenant(db, NOW)] == [False]
+    assert read == []
+    ((status, error),) = (await db.execute(select(Run.status, Run.error).where(Run.collection_id == row.id))).all()
+    assert status == "failed" and "is inactive" in error
+    await db.refresh(row)
+    assert (row.last_run_at, row.last_run_status) == (None, None)
+
+
 async def test_a_connection_retired_as_a_run_starts_is_not_read(db, connection, monkeypatch, read):
     """The retirement holds the connection's row, sees no run, and commits while the INSERT waits for it."""
     (row,) = await due_rows(db, connection)
@@ -618,7 +683,11 @@ async def test_a_lost_turn_holds_nothing_while_the_next_is_judged(db, connection
 
 
 # A zone its files lack, a frequency from a newer version, and a run after the last date there is.
-UNREADABLE = [{"timezone": "Nowhere/Zone"}, {"frequency": "fortnightly"}, {"frequency": "every_n_days", "interval_n": 3_000_000}]
+UNREADABLE = [
+    {"timezone": "Nowhere/Zone"},
+    {"frequency": "fortnightly"},
+    {"frequency": "every_n_days", "interval_n": 500_000_000},
+]
 
 
 @pytest.mark.parametrize("held", [False, True])
@@ -675,6 +744,9 @@ async def test_a_schedule_this_server_cannot_read_is_put_right_by_saving_one_it_
     await db.execute(update(Collection).where(Collection.id == row.id).values(**unreadable))
     await db.commit()
     await db.refresh(row)
+    if unreadable.get("frequency") != "fortnightly":  # which the list cannot answer with
+        (listed,) = await list_connection_collections(connection.id, db)
+        assert listed.id == row.id, "the page lists it, to be edited there"
     good = {"frequency": "daily", "timezone": "UTC", "at_hour": 2, "at_minute": 0}
     saved = await update_collection(row.id, CollectionUpdate(**good), db)
     assert saved.next_due_at > datetime.now(UTC)

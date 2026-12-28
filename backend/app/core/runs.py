@@ -38,7 +38,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -1040,6 +1040,17 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
             )
 
 
+async def _whole(work: Coroutine[object, object, None]) -> None:
+    """Await `work` to its end, and only then a cancellation that came meanwhile. A commit cancelled on its way can still
+    land, after the stop has looked for its run and found none."""
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])
+        raise
+
+
 def broken_constraint(exc: IntegrityError) -> str | None:
     return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
 
@@ -1124,16 +1135,17 @@ async def acquire(
         # reload just this row after rollback, without ever closing a joined holder.
         if on_acquired is not None:
             on_acquired(run)
+        run_id = run.id  # a failed commit expires the row
         if claim is not None:
             await claim()
-            # Held from before the commit, not from its entry: a stop that cancels the commit or the
+            # Held from before the commit, not from its entry: a stop that comes during the commit or the
             # line below leaves a run nobody entered, with the claim made, and has to find it.
-            _held[run.id] = _Held(run.tenant_id, lock_class, asyncio.current_task())
+            _held[run_id] = _Held(run.tenant_id, lock_class, asyncio.current_task())
         try:
-            await db.commit()
+            await (db.commit() if claim is None else _whole(db.commit()))
             await log(db, run, "info", "run started", trigger=trigger, comparison=run.comparison, lockClass=lock_class)
         except Exception:  # not a cancellation
-            _held.pop(run.id, None)
+            _held.pop(run_id, None)
             raise
         return Acquisition(run=run, started=True)
 

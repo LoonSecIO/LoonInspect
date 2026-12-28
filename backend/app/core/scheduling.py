@@ -233,8 +233,11 @@ def stale_after(schedule: Schedule) -> timedelta | None:
     render nothing for None; a webhook collection that has never fired is not overdue,
     it is waiting.
     """
-    occurrence = cadence(schedule)
-    return None if occurrence is None else STALE_OCCURRENCES * occurrence
+    try:
+        occurrence = cadence(schedule)
+        return None if occurrence is None else STALE_OCCURRENCES * occurrence
+    except OverflowError:  # an interval of a million years, saved before one was refused
+        return None
 
 
 def within_rate_floor(kind: str, last_run_at: datetime | None, now: datetime) -> bool:

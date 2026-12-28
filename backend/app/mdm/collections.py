@@ -369,10 +369,14 @@ async def run_one_collection(
         try:
             # A task can begin after its run was reclaimed. It has then attempted nothing.
             await hold_run(db)
-            await db.refresh(connection)  # the run can have waited for an edit of it, and of its credentials
+            # As it stands now: the run can have waited for an edit of it, or one can have landed since.
+            await db.refresh(connection)
             await db.commit()
-            attempted = True
-            if collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
+            paused = _paused_reason(connection.id, connection.provider, connection.is_active, connection.retired_at)
+            attempted = not paused
+            if paused:
+                result = ConnectionSyncResult(connection_id=connection.id, ok=False, error=paused, collection_id=collection.id)
+            elif collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
                 poll = collection.kind == KIND_RECENT
                 if poll or (collection.frequency == "daily" and run.collection_id == collection.id):
                     run.coverage_scope = await collection_scope(db, collection, started)
@@ -410,7 +414,8 @@ async def run_one_collection(
                 # Reload the run too — finishing it reads it — or the bookkeeping
                 # below raises MissingGreenlet and the run sits 'running' until reclaim.
                 await db.refresh(run)
-            if await _hold_collection(db, collection_id) is not None:  # deleted while it ran: only the run is left to close
+            # Deleted while it ran, or nothing was asked for it: only the run is left to close.
+            if attempted and await _hold_collection(db, collection_id) is not None:
                 collection.last_run_at = started
                 collection.last_run_status = "ok" if result.ok else "failed"
                 if result.ok:
@@ -653,11 +658,12 @@ async def claim_due(
             skip = "within rate floor"
     if not skip:
         return collection, due_at, claim
-    if not await advance() or stopping():
+    advanced = await advance()
+    # False when the row was left as it was, recording a failure or the run by hand.
+    written = advanced and record and await _record_skip(db, collection_id, skip)
+    if not advanced or stopping():
         await db.rollback()
         return None
-    # False when the row was left as it was, recording a failure or the run by hand.
-    written = record and await _record_skip(db, collection_id, skip)
     await db.commit()
     logger.info(
         "collection skipped: %s",

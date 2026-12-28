@@ -195,6 +195,10 @@ class TestStaleAfter:
         # …and would call a weekly one stale while it was still six days from due.
         assert stale_after(weekly) > timedelta(hours=24)
 
+    @pytest.mark.parametrize("days", [500_000_000, 2_000_000_000])
+    def test_an_interval_too_long_to_double_makes_no_staleness_claim(self, days: int) -> None:
+        assert stale_after(Schedule(frequency="every_n_days", timezone="UTC", interval_n=days)) is None
+
     def test_event_driven_makes_no_staleness_claim(self) -> None:
         """A webhook collection that has not fired is waiting, not stale. None means the
         caller renders nothing — never a zero threshold, which would be "always stale"."""
