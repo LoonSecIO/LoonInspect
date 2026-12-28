@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.ai.providers import HostReach, Provider, Wire
@@ -201,6 +201,10 @@ class AIConfigIn(BaseModel):
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
+    expected_updated_at: AwareDatetime | None = Field(
+        default=None,
+        description="Send the original updatedAt, or null to create only. Omission keeps the legacy unconditional write.",
+    )
     verified_window: VerifiedWindow | None = None
     ollama_policy: OllamaPolicy | None = None
     service_label: str | None = Field(default=None, max_length=64, pattern=r"^$|^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$")

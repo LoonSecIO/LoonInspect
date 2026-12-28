@@ -119,6 +119,7 @@ export interface SavedConfigsResponse {
 
 /** `apiKey` omitted or null keeps the stored key; `clearKey` removes it. */
 export interface SaveConfigRequest {
+  expectedUpdatedAt: string | null;
   verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string;
   serviceKind?: "auto" | "openai" | "ollama" | "compatible" | null;
@@ -166,8 +167,10 @@ export function saveConfig(provider: Provider, body: SaveConfigRequest): Promise
   return apiRequest<SavedConfig>(`/system/ai/configs/${provider}`, { method: "PUT", json: body });
 }
 
-export function deleteConfig(provider: Provider): Promise<void> {
-  return apiRequest<void>(`/system/ai/configs/${provider}`, { method: "DELETE" });
+export function deleteConfig(provider: Provider, revision: string): Promise<void> {
+  return apiRequest<void>(`/system/ai/configs/${provider}`, {
+    method: "DELETE", headers: { "X-Expected-Updated-At": revision }
+  });
 }
 
 /** One of the Apple card's three requirements (#1185): the server's verdict as a code, which
