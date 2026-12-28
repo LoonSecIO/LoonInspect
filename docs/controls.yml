@@ -189,6 +189,10 @@ controls:
     #             the event; each matches no tracked file, and moves to `patterns` the day one is added.
     #             They include the file a tool reads in place of a listed one when both are there
     #             (`npm-shrinkwrap.json` over `package-lock.json`, `pytest.ini` over `pyproject.toml`).
+    # `.github/outside-review-policy.json` is this entry as JSON, for a tool that does not read YAML.
+    # A change here is made there in the same commit, by
+    # `.github/scripts/check_outside_review.py --policy > .github/outside-review-policy.json`;
+    # the tests fail until it is, and so does the check for an outside pull request.
     paths:
       - group: the checks and the repository's settings
         patterns: ['^\.github/', '^docs/controls\.yml$', '^\.githooks/']

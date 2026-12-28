@@ -9,6 +9,7 @@ given on, so a later push needs its own.
 
     Usage:  GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
             .github/scripts/check_outside_review.py --self-test
+            .github/scripts/check_outside_review.py --policy > .github/outside-review-policy.json
 
 It is a list of where to look, not a judgement of the change: most outside pull requests touch none of it and never see more
 than a pass. It reads the pull request and never runs it. The job starts on `pull_request_target`, so the workflow, this
@@ -19,10 +20,15 @@ Two things follow from running `main`'s copy. A pull request cannot change the l
 takes effect when it merges. And no pull request can repair this check for itself, so a pull request from this repository
 passes before the register is opened: a register this script cannot read holds back outside pull requests only, never the
 change that would mend it. What cannot be read fails, and the message says what could not be read.
+
+The list has a second form, `.github/outside-review-policy.json`: the register entry as JSON, for a tool that reads JSON and
+not YAML. `--policy` writes it from the register and nothing else does. The register stays the one place the list is
+edited, and an outside pull request fails while the two differ, so neither is ever read as the list without the other.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,6 +38,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "docs" / "controls.yml"
+POLICY = ROOT / ".github" / "outside-review-policy.json"
+POLICY_SCHEMA = 1  # the shape of that file; a reader that does not know the number it finds does not read on
+REWRITE = ".github/scripts/check_outside_review.py --policy > .github/outside-review-policy.json"
 CHECK = "outside-review"
 OK, FAIL, STUCK = "ok", "fail", "stuck"
 STATES = {"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"}  # every state GitHub gives a review
@@ -52,7 +61,20 @@ class Superseded(Exception):
 # ---- the register ----------------------------------------------------------------------
 
 
-def load_control(path: Path = MANIFEST) -> dict:
+def load_control(path: Path = MANIFEST, copy: Path | None = None) -> dict:
+    """The list an outside pull request is held to: the register entry, with its machine-readable copy in step.
+
+    A copy that is missing or differs is a list in two versions, and no reader can say which one was agreed. That is
+    something this check cannot read, so it fails the outside pull request and names the command that writes the copy.
+    """
+    control = read_control(path)
+    differs = policy_problem(control, copy)
+    if differs:
+        raise Unreadable(differs)
+    return control
+
+
+def read_control(path: Path = MANIFEST) -> dict:
     """The register's one `check: outside-review` entry, held to the shape this script reads."""
     try:
         import yaml  # here, not at the top: a pull request from this repository passes without it
@@ -76,6 +98,8 @@ def load_control(path: Path = MANIFEST) -> dict:
 
 def _shape_problems(control: dict) -> list[str]:
     wrong = []
+    if not isinstance(control.get("id"), str) or not control["id"]:
+        wrong.append("it has no `id`")
     if control.get("severity") != "block":
         wrong.append("`severity` is not block, and this check has no other mode")
     approvers = control.get("approvers")
@@ -104,6 +128,62 @@ def _shape_problems(control: dict) -> list[str]:
                 except re.error as exc:
                     wrong.append(f"group `{name}`: `{line}` is not a regular expression ({exc})")
     return wrong
+
+
+def policy(control: dict) -> dict:
+    """The register entry as its machine-readable copy holds it.
+
+    Every group in the register's order, each with all three kinds of line (an empty list where the register has none),
+    and the approvers. `counts` and `digest` are of that content, so a reader holding only this file can tell a whole
+    copy from a cut or altered one: it counts again, and hashes `approvers` and `paths` again in the form `_canonical`
+    writes. An expression is a `patterns` or an `absent` line, read with Python's `re.search` over the path.
+    """
+    paths = [
+        {
+            "group": g["group"],
+            "patterns": list(g.get("patterns", [])),
+            "files": list(g.get("files", [])),
+            "absent": list(g.get("absent", [])),
+        }
+        for g in control["paths"]
+    ]
+    held = {"approvers": [{"login": a["login"], "id": a["id"]} for a in control["approvers"]], "paths": paths}
+    return {
+        "schema": POLICY_SCHEMA,
+        "control": control["id"],
+        "source": "docs/controls.yml",
+        "counts": {
+            "groups": len(paths),
+            "expressions": sum(len(g["patterns"]) + len(g["absent"]) for g in paths),
+            "files": sum(len(g["files"]) for g in paths),
+        },
+        "digest": hashlib.sha256(_canonical(held)).hexdigest(),
+        **held,
+    }
+
+
+def _canonical(held: dict) -> bytes:
+    """One spelling of the content for the digest: keys sorted, no spaces, ASCII."""
+    return json.dumps(held, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+def policy_text(control: dict) -> str:
+    """The exact text of `.github/outside-review-policy.json` for this register entry."""
+    return json.dumps(policy(control), indent=2, ensure_ascii=True) + "\n"
+
+
+def policy_problem(control: dict, path: Path | None = None) -> str | None:
+    """Why the machine-readable copy cannot stand for the register entry, or None when it is that entry word for word."""
+    try:
+        text = (path or POLICY).read_text()
+    except (OSError, UnicodeDecodeError):
+        return f"the machine-readable copy of the list, .github/outside-review-policy.json, is missing; `{REWRITE}` writes it"
+    if text != policy_text(control):
+        return (
+            "the machine-readable copy of the list, .github/outside-review-policy.json, does not match docs/controls.yml; "
+            f"`{REWRITE}` writes it again"
+        )
+    return None
 
 
 def group_of(control: dict, path: str) -> str | None:
@@ -404,15 +484,18 @@ def run(event: dict) -> int:
 
 
 def self_test() -> int:
-    """The register against the tree, from a checkout. The pull request's own test job runs the same through pytest."""
+    """The register against the tree and against its copy, from a checkout. The pull request's tests run the same."""
     try:
-        control = load_control()
+        control = read_control()
         listing = subprocess.run(["git", "ls-files", "-z"], check=True, capture_output=True, text=True, cwd=ROOT).stdout
     except (Unreadable, OSError, subprocess.CalledProcessError) as exc:
         print(f"self-test: {exc}")
         return 1
     tracked = [path for path in listing.split("\0") if path]
     wrong = register_problems(control, tracked)
+    differs = policy_problem(control)
+    if differs:
+        wrong.append(differs)
     for line in wrong:
         print(f"self-test: {line}")
     if not wrong:
@@ -436,6 +519,13 @@ def _event(path: str | None) -> dict:
 def main(argv: list[str]) -> int:
     if "--self-test" in argv:
         return self_test()
+    if "--policy" in argv:
+        try:
+            sys.stdout.write(policy_text(read_control()))
+        except Unreadable as exc:
+            print(f"--policy: {exc}", file=sys.stderr)
+            return 1
+        return 0
     try:
         event = _event(os.environ.get("GITHUB_EVENT_PATH"))
     except (KeyError, TypeError, ValueError, OSError) as exc:

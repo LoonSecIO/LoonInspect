@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "control": "PR-11",
+  "source": "docs/controls.yml",
+  "counts": {
+    "groups": 9,
+    "expressions": 36,
+    "files": 19
+  },
+  "digest": "9c7d15320df91c20242d326c63b210ec6364cd10e663577b97e69465979c3cc2",
+  "approvers": [
+    {
+      "login": "PazDak",
+      "id": 18309415
+    }
+  ],
+  "paths": [
+    {
+      "group": "the checks and the repository's settings",
+      "patterns": [
+        "^\\.github/",
+        "^docs/controls\\.yml$",
+        "^\\.githooks/"
+      ],
+      "files": [],
+      "absent": [
+        "(^|/)\\.gitattributes$",
+        "^\\.gitmodules$",
+        "^(docs/)?CODEOWNERS$"
+      ]
+    },
+    {
+      "group": "instructions agents read, and the project's rules",
+      "patterns": [
+        "(^|/)(CLAUDE|AGENTS)\\.md$",
+        "^(CONTRIBUTING|SECURITY)\\.md$",
+        "^LICENSE$"
+      ],
+      "files": [],
+      "absent": [
+        "^\\.(claude|codex|cursor|gemini|agents)/",
+        "(^|/)GEMINI\\.md$",
+        "(^|/)\\.mcp\\.json$"
+      ]
+    },
+    {
+      "group": "the Mac app, its build, signing and update feed",
+      "patterns": [
+        "^macos/"
+      ],
+      "files": [],
+      "absent": []
+    },
+    {
+      "group": "images and deployment",
+      "patterns": [
+        "^ops/",
+        "(^|/)Dockerfile[^/]*$",
+        "^\\.dockerignore$",
+        "(^|/)(docker-)?compose[^/]*\\.ya?ml$"
+      ],
+      "files": [],
+      "absent": []
+    },
+    {
+      "group": "dependencies and their lockfiles",
+      "patterns": [
+        "(^|/)package(-lock)?\\.json$",
+        "^backend/(pyproject\\.toml|uv\\.lock|\\.python-version)$"
+      ],
+      "files": [],
+      "absent": [
+        "(^|/)npm-shrinkwrap\\.json$",
+        "^backend/(\\.?pytest\\.ini|tox\\.ini|setup\\.cfg|\\.?ruff\\.toml)$",
+        "(^|/)\\.npmrc$",
+        "(^|/)\\.yarnrc(\\.yml)?$",
+        "(^|/)(yarn\\.lock|pnpm-lock\\.yaml)$",
+        "(^|/)uv\\.toml$",
+        "(^|/)pip\\.conf$",
+        "(^|/)requirements[^/]*\\.txt$"
+      ]
+    },
+    {
+      "group": "the frontend's build configuration",
+      "patterns": [
+        "^frontend/(vite|vitest|eslint)\\.config\\.[cm]?[jt]s$",
+        "^frontend/tsconfig[^/]*\\.json$",
+        "^frontend/index\\.html$"
+      ],
+      "files": [],
+      "absent": [
+        "^frontend/vitest\\.workspace\\.[^/]+$",
+        "^frontend/(postcss\\.config\\.[cm]?[jt]s|\\.postcssrc[^/]*)$"
+      ]
+    },
+    {
+      "group": "database migrations",
+      "patterns": [
+        "^backend/migrations/",
+        "^backend/alembic\\.ini$"
+      ],
+      "files": [],
+      "absent": []
+    },
+    {
+      "group": "scripts",
+      "patterns": [
+        "(^|/)scripts/"
+      ],
+      "files": [],
+      "absent": []
+    },
+    {
+      "group": "the server's sign-in, permissions, secrets and outbound connections",
+      "patterns": [
+        "^backend/(app|tests)/.*(auth|egress|credential|secret|crypto|token|passkey|permission|security|tls|rekey|mfa)[^/]*$"
+      ],
+      "files": [
+        "backend/app/main.py",
+        "backend/app/serve.py",
+        "backend/app/api/accounts.py",
+        "backend/app/api/shell.py",
+        "backend/app/api/webhooks.py",
+        "backend/app/core/bootstrap.py",
+        "backend/app/core/config.py",
+        "backend/app/core/database.py",
+        "backend/app/core/local_inference.py",
+        "backend/app/core/middleware.py",
+        "backend/app/core/redact.py",
+        "backend/app/core/run_grant.py",
+        "backend/app/core/sensitive_text.py",
+        "backend/app/core/sharing.py",
+        "backend/app/core/tenancy.py",
+        "backend/app/core/update_check.py",
+        "backend/app/mcp/access.py",
+        "backend/app/mcp/policy.py",
+        "backend/app/mcp/server.py"
+      ],
+      "absent": []
+    }
+  ]
+}

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -118,7 +120,8 @@ def test_a_tracked_name_in_a_report_on_the_list_is_printed_as_one_plain_line(mon
     def listing(command, **_):
         return SimpleNamespace(stdout="\0".join(["kept.py", hostile]) + "\0")
 
-    monkeypatch.setattr(review, "load_control", lambda: control)
+    monkeypatch.setattr(review, "read_control", lambda: control)
+    monkeypatch.setattr(review, "policy_problem", lambda control, path=None: None)  # this test plants a list, not its copy
     monkeypatch.setattr(review.subprocess, "run", listing)
     assert review.self_test() == 1
     (printed,) = capsys.readouterr().out.splitlines()
@@ -216,6 +219,7 @@ def test_the_register_is_refused_in_words_when_it_is_not_in_shape(tmp_path):
     good = {"id": "PR-11", "check": "outside-review", "severity": "block", "approvers": [OWNER]}
     paths = [{"group": "g", "patterns": [r"^x/"]}]
     assert "holds 0 `check: outside-review` entries" in refused(None)
+    assert "it has no `id`" in refused({**good, "id": "", "paths": paths})
     assert "`approvers` names nobody" in refused({**good, "approvers": [], "paths": paths})
     assert "numeric account id" in refused({**good, "approvers": [{"login": "PazDak"}], "paths": paths})
     assert "numeric account id" in refused({**good, "approvers": [{"login": "PazDak", "id": True}], "paths": paths})
@@ -599,3 +603,175 @@ def test_a_file_name_arrives_whole_through_the_reader_that_asks_github(monkeypat
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"read: 2 changed files, 1 reviews, at commit {HEAD[:12]}"
     _one_plain_line_each(lines, name)
+
+
+# ---- the list as JSON, for a tool that does not read YAML -----------------------------------
+
+POLICY = json.loads(review.POLICY.read_text())
+# One path for every expression in the list, so each of them is read once from the register and once from the copy.
+# The first twenty are files the repository has. The last sixteen are the `absent` ones: files it does not have, as one
+# would arrive.
+SAMPLE = {
+    r"^\.github/": ".github/workflows/ci.yml",
+    r"^docs/controls\.yml$": "docs/controls.yml",
+    r"^\.githooks/": ".githooks/pre-commit",
+    r"(^|/)(CLAUDE|AGENTS)\.md$": "AGENTS.md",
+    r"^(CONTRIBUTING|SECURITY)\.md$": "SECURITY.md",
+    r"^LICENSE$": "LICENSE",
+    r"^macos/": "macos/scripts/notarize.sh",
+    r"^ops/": "ops/aws/pod.template.yml",
+    r"(^|/)Dockerfile[^/]*$": "tests/browser/Dockerfile",
+    r"^\.dockerignore$": ".dockerignore",
+    r"(^|/)(docker-)?compose[^/]*\.ya?ml$": "docker-compose.pull.yml",
+    r"(^|/)package(-lock)?\.json$": "frontend/package-lock.json",
+    r"^backend/(pyproject\.toml|uv\.lock|\.python-version)$": "backend/uv.lock",
+    r"^frontend/(vite|vitest|eslint)\.config\.[cm]?[jt]s$": "frontend/vite.config.ts",
+    r"^frontend/tsconfig[^/]*\.json$": "frontend/tsconfig.json",
+    r"^frontend/index\.html$": "frontend/index.html",
+    r"^backend/migrations/": "backend/migrations/env.py",
+    r"^backend/alembic\.ini$": "backend/alembic.ini",
+    r"(^|/)scripts/": "backend/scripts/splunk_stand_in.py",
+    r"^backend/(app|tests)/.*(auth|egress|credential|secret|crypto|token|passkey|permission|security|tls|rekey|mfa)[^/]*$": (
+        "backend/app/core/egress.py"
+    ),
+    r"(^|/)\.gitattributes$": "frontend/.gitattributes",
+    r"^\.gitmodules$": ".gitmodules",
+    r"^(docs/)?CODEOWNERS$": "docs/CODEOWNERS",
+    r"^\.(claude|codex|cursor|gemini|agents)/": ".claude/settings.json",
+    r"(^|/)GEMINI\.md$": "GEMINI.md",
+    r"(^|/)\.mcp\.json$": ".mcp.json",
+    r"(^|/)npm-shrinkwrap\.json$": "frontend/npm-shrinkwrap.json",
+    r"^backend/(\.?pytest\.ini|tox\.ini|setup\.cfg|\.?ruff\.toml)$": "backend/pytest.ini",
+    r"(^|/)\.npmrc$": "frontend/.npmrc",
+    r"(^|/)\.yarnrc(\.yml)?$": ".yarnrc.yml",
+    r"(^|/)(yarn\.lock|pnpm-lock\.yaml)$": "frontend/pnpm-lock.yaml",
+    r"(^|/)uv\.toml$": "backend/uv.toml",
+    r"(^|/)pip\.conf$": "pip.conf",
+    r"(^|/)requirements[^/]*\.txt$": "backend/requirements-dev.txt",
+    r"^frontend/vitest\.workspace\.[^/]+$": "frontend/vitest.workspace.ts",
+    r"^frontend/(postcss\.config\.[cm]?[jt]s|\.postcssrc[^/]*)$": "frontend/.postcssrc.json",
+}
+
+
+def _group_by_the_copy_alone(policy: dict, path: str) -> str | None:
+    """How a tool holding only the JSON reads a path: nothing of the script and nothing of the register."""
+    for group in policy["paths"]:
+        if path in group["files"] or any(re.search(expression, path) for expression in group["patterns"] + group["absent"]):
+            return group["group"]
+    return None
+
+
+def _whole(policy: dict) -> bool:
+    """The copy's test of itself, as a reader with only the standard library runs it: count again, hash again."""
+    held = {"approvers": policy["approvers"], "paths": policy["paths"]}
+    spelled = json.dumps(held, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    counted = {
+        "groups": len(policy["paths"]),
+        "expressions": sum(len(group["patterns"]) + len(group["absent"]) for group in policy["paths"]),
+        "files": sum(len(group["files"]) for group in policy["paths"]),
+    }
+    return policy["schema"] == 1 and policy["counts"] == counted and policy["digest"] == hashlib.sha256(spelled).hexdigest()
+
+
+def test_the_copy_is_the_register_entry_word_for_word(capsys):
+    assert review.POLICY.read_text() == review.policy_text(review.read_control())
+    assert review.policy_problem(CONTROL) is None
+    assert review.main(["--policy"]) == 0  # the command that writes it writes exactly this
+    assert capsys.readouterr().out == review.POLICY.read_text()
+
+
+def test_the_copy_holds_all_nine_groups_and_thirty_six_expressions():
+    """Pinned, so a group or an expression cannot leave both files at once unnoticed: a change to the list changes these."""
+    assert POLICY["schema"] == 1 and POLICY["control"] == "PR-11" and POLICY["source"] == "docs/controls.yml"
+    assert POLICY["counts"] == {"groups": 9, "expressions": 36, "files": 19}
+    assert sum(len(group["patterns"]) for group in POLICY["paths"]) == 20
+    assert sum(len(group["absent"]) for group in POLICY["paths"]) == 16
+    assert POLICY["approvers"] == CONTROL["approvers"] == [OWNER]
+    assert [group["group"] for group in POLICY["paths"]] == [group["group"] for group in CONTROL["paths"]]
+    for copied, registered in zip(POLICY["paths"], CONTROL["paths"], strict=True):
+        assert set(copied) == {"group", "patterns", "files", "absent"}
+        for kind in ("patterns", "files", "absent"):  # line for line and in the register's order
+            assert copied[kind] == registered.get(kind, []), (copied["group"], kind)
+    assert _whole(POLICY)
+
+
+def test_every_expression_reads_the_same_from_the_copy_as_from_the_register():
+    """All thirty-six, the sixteen for absent files among them, each on a path of its own."""
+    listed = {expression: group["group"] for group in POLICY["paths"] for expression in group["patterns"] + group["absent"]}
+    assert len(listed) == 36 and set(SAMPLE) == set(listed)  # a new expression needs its path here, and a dropped one leaves
+    absent = {expression for group in POLICY["paths"] for expression in group["absent"]}
+    for expression, path in SAMPLE.items():
+        assert re.search(expression, path), (expression, path)
+        assert _group_by_the_copy_alone(POLICY, path) == review.group_of(CONTROL, path) == listed[expression], path
+        if TRACKED and not TRACKED.returncode:  # an `absent` path is one the repository does not have, and the others it does
+            assert (path in TRACKED.stdout.split("\0")) is (expression not in absent), path
+    for group in POLICY["paths"]:
+        for path in group["files"]:
+            assert _group_by_the_copy_alone(POLICY, path) == review.group_of(CONTROL, path) == group["group"], path
+
+
+@pytest.mark.skipif(not TRACKED or TRACKED.returncode, reason="lists the tracked files with git")
+def test_every_tracked_path_reads_the_same_from_the_copy_as_from_the_register():
+    tracked = [path for path in TRACKED.stdout.split("\0") if path]
+    different = [path for path in tracked if _group_by_the_copy_alone(POLICY, path) != review.group_of(CONTROL, path)]
+    assert different == []
+    assert sum(1 for path in tracked if _group_by_the_copy_alone(POLICY, path)) == sum(
+        1 for path in tracked if review.group_of(CONTROL, path)
+    )
+
+
+def _altered(change) -> str:
+    policy = json.loads(review.POLICY.read_text())
+    change(policy)
+    return json.dumps(policy, indent=2, ensure_ascii=True) + "\n"
+
+
+ALTERED = {
+    "a group gone": lambda policy: policy["paths"].pop(),
+    "an expression loosened": lambda policy: policy["paths"][0]["patterns"].__setitem__(0, r"^\.github/workflows/"),
+    "an absent expression gone": lambda policy: policy["paths"][4]["absent"].pop(0),
+    "an exact file gone": lambda policy: policy["paths"][8]["files"].pop(),
+    "another approver": lambda policy: policy["approvers"].append({"login": "someone", "id": 7}),
+    "a count changed": lambda policy: policy["counts"].__setitem__("expressions", 35),
+    "another schema": lambda policy: policy.__setitem__("schema", 2),
+}
+
+
+@pytest.mark.parametrize("what", ALTERED)
+def test_a_copy_that_differs_from_the_register_holds_an_outside_pull_request(monkeypatch, tmp_path, github, capsys, what):
+    """Two versions of the list is no list: the check cannot say which was agreed, so it reads neither."""
+    (tmp_path / "policy.json").write_text(_altered(ALTERED[what]))
+    monkeypatch.setattr(review, "POLICY", tmp_path / "policy.json")
+    assert "does not match docs/controls.yml" in review.policy_problem(CONTROL)
+    github["files"] = [_file("README.md")]  # nothing listed, and still not passed: the list it would be held to is in doubt
+    assert review.run(_event()) == 1
+    said = _refused(capsys)
+    assert (
+        "so it does not pass: the machine-readable copy of the list, .github/outside-review-policy.json, does not match" in said
+    )
+    assert "`.github/scripts/check_outside_review.py --policy > .github/outside-review-policy.json` writes it again" in said
+    assert review.run(_event(head_repo=HERE)) == 0  # the pull request that mends it comes from here, and is not held
+
+
+@pytest.mark.parametrize(
+    "text", [None, "", "not json", "{}", review.POLICY.read_text().rstrip("\n"), review.POLICY.read_text() + "\n"]
+)
+def test_a_copy_that_is_missing_or_not_the_exact_text_holds_too(monkeypatch, tmp_path, github, capsys, text):
+    if text is not None:
+        (tmp_path / "policy.json").write_text(text)
+    monkeypatch.setattr(review, "POLICY", tmp_path / "policy.json")
+    github["files"] = [_file("README.md")]
+    assert review.run(_event()) == 1
+    said = _refused(capsys)
+    assert ("is missing; `" if text is None else "does not match docs/controls.yml; `") in said
+    assert review.self_test() == 1  # and the self-test says the same from a checkout
+    assert ".github/outside-review-policy.json" in capsys.readouterr().out
+    with pytest.raises(review.Unreadable):
+        review.load_control()
+
+
+@pytest.mark.parametrize("what", ALTERED)
+def test_a_reader_holding_only_the_copy_can_tell_it_is_not_whole(what):
+    """What the copy's own counts and digest are for: a tool without the register still knows a cut or altered copy."""
+    assert _whole(json.loads(review.POLICY.read_text()))
+    assert not _whole(json.loads(_altered(ALTERED[what])))

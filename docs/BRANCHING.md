@@ -686,6 +686,14 @@ other severity is one it refuses to read.
   not both; and a pull request that changed while it was being read, by a new push or by
   being pointed at another branch. A review that cannot be read never leaves an earlier
   approval standing.
+- **The list as JSON.** `.github/outside-review-policy.json` is the same entry for a tool
+  that reads JSON and not YAML: every group in the register's order with its three kinds of
+  line, the approvers, and a count and a digest of that content, so a reader holding only
+  that file can tell a whole copy from a cut or altered one. `check_outside_review.py
+  --policy` writes it from the register and nothing else does. The tests hold it to the
+  register word for word, expression by expression. While the copy is missing or differs,
+  the check fails an outside pull request and names the command that writes it again:
+  two versions of the list is no list.
 - **What it is not.** It does not read the diff, and a listed path is not a finding. It
   marks where a small change runs with the repository's keys, runs on every install, or
   decides what a later reader is shown. Everything else is still read in review.
