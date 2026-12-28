@@ -372,6 +372,33 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     expect(asked).toContain(bookmark.slice(bookmark.indexOf("?") + 1, bookmark.indexOf("#")));
   });
 
+  it.each([["From", () => aiActivityEnglish.history.from], ["Through", () => aiActivityEnglish.history.through]])(
+    "clearing the %s date the report falls back to anyway leaves the address whole and adds no entry", async (_name, label) => {
+      const at = `/settings/ai?start=${utcDay(-29)}&end=${utcDay()}#ai-activity`;
+      render(<MemoryRouter initialEntries={["/settings/connections", at]} initialIndex={1}><Address /><OnThePage setup={HERE} /></MemoryRouter>);
+      await waitFor(() => expect(historyReads()).toBe(1));
+      fireEvent.change(screen.getByLabelText(label()), { target: { value: "" } });
+      await act(async () => { await Promise.resolve(); });
+      // The report is the one it was, so nothing was read, and the address still names both of its days.
+      expect(address()).toBe(at);
+      expect(historyReads()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect(address()).toBe("/settings/connections");
+    });
+
+  it("an edit that changes nothing, made where the address names another section, adds an entry: Back returns to that section", async () => {
+    const setup = "/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-endpoint";
+    section(setup);
+    await waitFor(() => expect(historyReads()).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Apple Foundation Models" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity");
+    expect(historyReads()).toBe(1);
+    // The entry that named the provider setup is still there to go back to.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(address()).toBe(setup);
+  });
+
   it("an edit that changes nothing reads nothing either where the address did not yet name the section, and a real edit still reads", async () => {
     section("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original");
     await waitFor(() => expect(historyReads()).toBe(1));

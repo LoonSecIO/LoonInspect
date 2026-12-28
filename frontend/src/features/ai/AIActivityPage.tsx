@@ -55,15 +55,20 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   const queryString = query.toString();
   // Every change of a filter goes through here. As a page of its own the search changes and nothing else
   // does. As a section the address also comes to name the section, whatever it named before, and the move
-  // is marked as made in place: the page takes nobody to the heading for it. An edit that leaves what is
-  // read as it is, such as a drilldown that is already selected, takes the place of the entry it was
-  // made on and adds none, so going back never lands on a copy of the entry just left. The address is
-  // still written in full: the dates a person chose go into an address that held none, so a bookmark
-  // of it opens the same days on another day, and the section is named.
+  // is marked as made in place: the page takes nobody to the heading for it.
+  //
+  // The address is always written in full, as the report will be read: a date that was cleared is the
+  // date the report falls back to, and dates a person chose go into an address that held none, so a
+  // bookmark of it opens the same days on another day. An edit that leaves the report as it is, such
+  // as a drilldown that is already selected, takes the place of the entry it was made on where that
+  // entry is already this section's, so going back never lands on a copy of the entry just left. Made
+  // from an entry that names another section or none, it adds one like any other edit, and going back
+  // returns to that entry.
   const setParams = (next: URLSearchParams) => {
-    const search = next.toString();
+    const search = activityQuery(next).toString();
+    const here = !section || location.hash === `#${section}`;
     void navigate({ search, hash: section ? `#${section}` : location.hash },
-      { replace: search === queryString, ...(section ? { state: { ...IN_PLACE, visit } } : {}) });
+      { replace: here && search === queryString, ...(section ? { state: { ...IN_PLACE, visit } } : {}) });
   };
   const start = query.get("start")!, end = query.get("end")!;
   const invalid = rangeError(start, end, c);

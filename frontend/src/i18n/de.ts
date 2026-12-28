@@ -195,7 +195,7 @@ export const de: Translations = {
       sendRequestFailed:
         "Der Austausch konnte nicht gestartet werden. Laden Sie die Seite neu und versuchen Sie es erneut; schlägt es weiter fehl, nennt docker compose logs app den Grund.",
       sendOutcomeUnknown:
-        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. Warten Sie eine Minute und nutzen Sie dann „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“: Eine Zeile mit dem Auslöser (trigger) manual und einer Zeit nach diesem Klick bedeutet, dass er lief. Fehlt eine solche Zeile noch, bedeutet das nicht, dass er nicht lief. Tritt es weiter auf, nennt docker compose logs app den Grund.",
+        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“ listet die abgeschlossenen Austausche auf, jeden mit Zeit und Auslöser (trigger). docker compose logs app enthält die Zeile dieser Anfrage.",
       resultSent: (when: string, host: string) =>
         `Um ${when} an ${host} gesendet. Das ist die Zeile, die der Austausch ins Freigabeprotokoll geschrieben hat: Die Payload unten hat diese Instanz verlassen — keine Vorschau.`,
       resultFailed: (when: string, host: string) =>

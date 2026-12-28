@@ -1156,13 +1156,15 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    can be proved fixed in a click instead of a day. Where it says *No answer that could be
    read came back, so whether the exchange was sent is not known* instead, the app answered
    with an error of its own (HTTP 5xx), with a body that was cut short, or not at all. The
-   exchange may have run all the same, or still be running. Wait a minute, then use
-   **Download (NDJSON)** under *Share log* and look for a row whose `trigger` is `manual`
-   and whose `occurredAt` is after the press: that row is this exchange. *Last exchange* on
+   exchange may have run all the same, or still be running. **Download (NDJSON)** under
+   *Share log* lists the exchanges that have finished. A row whose `trigger` is `manual` and
+   whose `occurredAt` is after the press is a manual exchange since then: this one, or one
+   another administrator sent. The row does not say whose it is. The request's own line
+   does, and gives its time to compare:
+   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'` names the
+   account, and no line there means the request never reached the app. *Last exchange* on
    the page shows the newest exchange of either kind, a scheduled one included, so one that
-   has not changed proves nothing. Then
-   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'` for the
-   request's own line. To see who answers at that address
+   has not changed proves nothing. To see who answers at that address
    from inside the container — it sends `{}`, nothing of the fleet:
 
    ```bash
