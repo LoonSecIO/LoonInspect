@@ -39,6 +39,7 @@ from app.core.runs import (
     LOCK_RE_EMIT,
     STATUS_RUNNING,
     TRIGGER_MANUAL,
+    AcquisitionBusy,
     RunReclaimed,
     acquire,
     ends_at_stop,
@@ -802,7 +803,12 @@ async def trigger_sync(
     # The connection-level status the Connections list renders. Derived from the run
     # now rather than being the lock itself — kept because the UI reads it, and set
     # here so it flips the moment the lock is taken rather than when the task starts.
-    await set_sync_status(db, connection, SyncStatus.syncing)
+    try:
+        await set_sync_status(db, connection, SyncStatus.syncing, run_id=acquisition.run.id)
+    except RunReclaimed:
+        # This request stalled past the stale window, and its run was ended before it began.
+        await db.rollback()
+        raise AcquisitionBusy(connection_id, LOCK_DEVICE_SWEEP) from None
 
     audit(
         AuditAction.CONNECTION_SYNC_TRIGGERED,

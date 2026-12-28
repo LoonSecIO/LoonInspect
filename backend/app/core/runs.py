@@ -661,29 +661,55 @@ async def _reclaim_stale(db: AsyncSession) -> int:
     return len(reclaimed)
 
 
+async def _last_sweeps(db: AsyncSession, connection_ids: Sequence[int]) -> dict[int, str]:
+    """The status of each connection's device sweep: of the one running, or else of the newest."""
+    newest = (
+        select(Run.mdm_connection_id, Run.status)
+        .where(Run.lock_class == LOCK_DEVICE_SWEEP, Run.mdm_connection_id.in_(connection_ids))
+        .distinct(Run.mdm_connection_id)
+        .order_by(Run.mdm_connection_id, (Run.status == STATUS_RUNNING).desc(), Run.started_at.desc())
+    )
+    return dict((await db.execute(newest)).tuples().all())
+
+
 async def free_orphaned_syncing(db: AsyncSession) -> None:
     """Take each connection off `syncing` when no device sweep is running on it.
 
     A sweep whose process died never wrote how it ended, and the Connections page holds Sync now
     disabled while a connection reads `syncing`. Asked of the run table on every tick, not only
-    where a run is reclaimed, so one that was missed is put right by the next.
+    where a run is reclaimed, so one that was missed is put right by the next. The connection
+    reads as its last sweep ended: `failed`, or `idle` after one that succeeded or that a stop
+    interrupted.
 
     The rows are locked before the runs are read. A sweep acquires its run before it writes
     `syncing`, so the run behind each row held here is already visible, and one that starts now
     waits for this to commit before it writes (`app.mdm.service.set_sync_status` holds the row
-    too). A row being written this moment is left for the next tick.
+    too). A row being written this moment is left for the next tick, and so is everything when
+    this fails: a label is not worth the schedule.
     """
-    reads_syncing = select(MdmSyncState.mdm_connection_id).where(MdmSyncState.status == SyncStatus.syncing.value)
-    syncing = set((await db.scalars(reads_syncing.with_for_update(skip_locked=True))).all())
-    if syncing and (orphaned := syncing - await active_connection_ids(db, LOCK_DEVICE_SWEEP)):
-        await db.execute(
-            update(MdmSyncState).where(MdmSyncState.mdm_connection_id.in_(orphaned)).values(status=SyncStatus.failed.value)
+    freed: dict[int, str] = {}
+    try:
+        reads_syncing = select(MdmSyncState.mdm_connection_id).where(MdmSyncState.status == SyncStatus.syncing.value)
+        syncing = (await db.scalars(reads_syncing.with_for_update(skip_locked=True))).all()
+        last = await _last_sweeps(db, syncing) if syncing else {}
+        for connection_id in syncing:
+            if (ended := last.get(connection_id)) == STATUS_RUNNING:
+                continue
+            quiet = ended in (STATUS_SUCCEEDED, STATUS_INTERRUPTED)
+            freed[connection_id] = (SyncStatus.idle if quiet else SyncStatus.failed).value
+            await db.execute(
+                update(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id).values(status=freed[connection_id])
+            )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.exception(
+            "connections left reading as syncing could not be freed; Sync now stays unavailable on them until the next "
+            "tick tries again. Check database connectivity."
         )
-        logger.warning(
-            "connections read as syncing with no sweep running; marked failed, so Sync now is available again",
-            extra={"connection_ids": sorted(orphaned)},
-        )
-    await db.commit()
+        return
+    if freed:
+        logger.warning("connections read as syncing with no sweep running; Sync now is available again", extra={"freed": freed})
 
 
 async def _mark_collections_reclaimed(db: AsyncSession, reclaimed, *, error: str) -> None:
@@ -954,11 +980,12 @@ class AcquisitionBusy(RuntimeError):
         )
 
 
-def fence_write(db: AsyncSession) -> None:
-    """Require this run to still own its observations when their transaction commits."""
+def fence_write(db: AsyncSession, run_id: uuid.UUID | None = None) -> None:
+    """Require this run to still own its observations when their transaction commits. The run in
+    context, or `run_id` where one was acquired and is not entered."""
     context = get_run()
-    if context is not None:
-        db.info["run_write"] = context.id
+    if context is not None or run_id is not None:
+        db.info["run_write"] = run_id or context.id
 
 
 @event.listens_for(Session, "before_commit")
@@ -976,8 +1003,8 @@ def _fence_run_commit(session: Session) -> None:
 
 async def hold_run(db: AsyncSession) -> None:
     """`fence_write`, its lock taken now rather than at the commit. For a transaction that also
-    locks a collection: a reclaim takes the run and then the collection, and in the other order
-    each could hold what the other waits for."""
+    locks a collection: a reclaim takes the run and then the collection, as a delete does, and in
+    the other order each could hold what the other waits for."""
     fence_write(db)
     await db.run_sync(_fence_run_commit)
 
