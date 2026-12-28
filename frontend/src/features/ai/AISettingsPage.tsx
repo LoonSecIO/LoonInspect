@@ -1,4 +1,5 @@
 import { previewSelection, type Selection } from "./api";
+import { conflictText } from "./configConcurrency";
 import { ActionResult } from "./ActionResult";
 import { BUSY, came, failed, type Result } from "./pressResult";
 import { ExplainSettingsCard } from "./ExplainSettingsCard";
@@ -305,7 +306,13 @@ export function AISettingsPage() {
   const [statusReading, setStatusReading] = useState<StatusReading>(null);
   const [savingConfig, setSavingConfig] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [configResult, setConfigResult] = useState<Result | null>(null);
+  // Background reads can refresh the Saved pill without replacing the draft. Only a fill or our
+  // own successful write may advance the revision used by that draft.
+  const draftRevision = useRef<string | null | undefined>(undefined);
+  const [reloadingCard, setReloadingCard] = useState(false);
+  // A conflict and its reload action belong to the same card. A late opening read can fill
+  // that card after a Remove, and a consent read can move the page off it altogether.
+  const [configResult, setConfigResult] = useState<(Result & { conflict?: boolean }) | null>(null);
   // The buttons' row stays while the buttons in it change, so it holds the keyboard's place between
   // them: Remove gives way to its question, and the question to what is left (#1195).
   const buttons = useRef<HTMLDivElement>(null);
@@ -476,6 +483,8 @@ export function AISettingsPage() {
     const entry = loaded.entries.find((e) => e.provider === next);
     if (!entry) return false;
     const kept = savedLatest.current[next];
+    draftRevision.current = kept?.updatedAt ?? null;
+    if (next !== providerLatest.current) setConfigResult(line => line?.conflict ? null : line);
     const defaults = providerDefaults(entry, seen);
     clearModelListing();
     providerLatest.current = next;
@@ -533,6 +542,30 @@ export function AISettingsPage() {
     setWindowTokens("");
   }
 
+  function reportConflict(error: unknown) {
+    const message = conflictText(error, locale);
+    if (!message) return false;
+    if (providerLatest.current === provider) setConfigResult({ ...failed(message), conflict: true });
+    return true;
+  }
+
+  async function reloadCard() {
+    if (!providers || savingConfig) return;
+    setSavingConfig(true);
+    setReloadingCard(true);
+    try {
+      const latest = await readSaved();
+      if (!latest || latest !== savedLatest.current) return;
+      followOffer();
+      selectCard(providers, detectionLatest.current, providerLatest.current);
+      setConfigResult(came(de ? "Karte neu geladen." : "Card reloaded."));
+      saveButton.current?.focus();
+    } finally {
+      setReloadingCard(false);
+      setSavingConfig(false);
+    }
+  }
+
   async function handleSave() {
     if (!providers || !cardsRead || savingConfig || appleMeasuring) return;
     const entry = providers.entries.find((e) => e.provider === provider);
@@ -542,6 +575,7 @@ export function AISettingsPage() {
     try {
       const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
       const config = await saveConfig(provider, {
+        expectedUpdatedAt: draftRevision.current ?? null,
         verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
@@ -554,6 +588,7 @@ export function AISettingsPage() {
         // Blank keeps the stored key; the server never sends it back to compare.
         apiKey: apiKey.trim() ? apiKey.trim() : null
       });
+      draftRevision.current = config.updatedAt;
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
@@ -562,6 +597,10 @@ export function AISettingsPage() {
       appleSavedNow = provider === "apple_fm";
       await reloadSaved();
     } catch (error) {
+      if (reportConflict(error)) {
+        setSavingConfig(false);
+        return;
+      }
       // reloadSaved() reports its own failures, so this catch is the save's.
       setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
     }
@@ -582,13 +621,32 @@ export function AISettingsPage() {
   async function handleRemove() {
     if (savingConfig || appleMeasuring) return;
     const target = provider;
+    // Remove can be offered while the opening provider read is still pending.
+    const revision = draftRevision.current === undefined ? saved[target]?.updatedAt : draftRevision.current;
+    if (!revision) {
+      holdPlace("beside");
+      setConfirmRemove(false);
+      const message = de
+        ? "Die gespeicherte Karte fehlt in Ihrem Entwurf. Kopieren Sie Ihre Änderungen und laden Sie die Karte neu."
+        : "Your draft did not include this saved card. Copy your changes and reload the card.";
+      setConfigResult({ ...failed(message), conflict: true });
+      return;
+    }
     setSavingConfig(true);
     setConfigResult(null);
     try {
-      const answer: RemoveAnswer = await deleteConfig(target).then(
-        () => REMOVED,
-        (error: unknown) => removeAnswer(error, t.ai.configRemoveFailed)
-      );
+      let answer: RemoveAnswer;
+      try {
+        await deleteConfig(target, revision);
+        answer = REMOVED;
+      } catch (error) {
+        if (reportConflict(error)) {
+          holdPlace("beside");
+          return;
+        }
+        answer = removeAnswer(error, t.ai.configRemoveFailed);
+      }
+      if (answer.kind !== "failed") draftRevision.current = null;
       holdPlace(answer.kind === "failed" ? "beside" : "save");
       // A 204 or a 404 is the server saying the card is gone: its pill and its Remove go
       // now, and a status line naming it with them, whatever the re-reads do.
@@ -768,7 +826,7 @@ export function AISettingsPage() {
   );
   const cardComplete = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
   const canSave = cardsRead && cardComplete;
-  const canRemove = canWrite && !savingConfig && stored !== undefined;
+  const canRemove = canWrite && !savingConfig && Boolean(stored?.updatedAt);
   // A Save's or a Remove's line is about the card it was pressed on, and lands under
   // whichever card is showing; so the cards hold still until it has landed — the operator's
   // hand, at least. A Remove that takes its own card off the row still moves the page
@@ -963,7 +1021,7 @@ export function AISettingsPage() {
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input value={baseUrl} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
+          <Input value={baseUrl} disabled={reloadingCard} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
@@ -992,7 +1050,7 @@ export function AISettingsPage() {
               <label>
                 {de ? "Modellauswahl" : "Model selection"}{" "}
                 <select
-                  value={preferLoaded ? "loaded" : "pinned"}
+                  disabled={reloadingCard} value={preferLoaded ? "loaded" : "pinned"}
                   onChange={(e) => setPreferLoaded(e.target.value === "loaded")}
                 >
                   <option value="pinned">{de ? "Festes Modell" : "Pinned model"}</option>
@@ -1005,11 +1063,11 @@ export function AISettingsPage() {
                 <>
                   <label className="block">
                     {de ? "Reihenfolge (kommagetrennt)" : "Preference order (comma-separated)"}{" "}
-                    <Input value={preferences} onChange={(e) => setPreferences(e.target.value)} />
+                    <Input disabled={reloadingCard} value={preferences} onChange={(e) => setPreferences(e.target.value)} />
                   </label>
                   <label className="block">
                     {de ? "Ersatzmodell (optional)" : "Fallback model (optional)"}{" "}
-                    <Input value={fallback} onChange={(e) => setFallback(e.target.value)} />
+                    <Input disabled={reloadingCard} value={fallback} onChange={(e) => setFallback(e.target.value)} />
                   </label>
                   <Button type="button" className={BUSY} disabled={!switchesOn || !model || !baseUrl} aria-disabled={previewBusy || undefined}
                     onClick={() => void handlePreview()}>
@@ -1032,7 +1090,7 @@ export function AISettingsPage() {
           )}
           <Input
             id="ai-model"
-            value={model}
+            disabled={reloadingCard} value={model}
             onChange={(e) => editEndpoint(setModel, e.target.value)}
             list={loaded ? undefined : "ai-models"}
             spellCheck={false}
@@ -1045,7 +1103,7 @@ export function AISettingsPage() {
           {loaded && !loaded.error && loaded.models.length > 0 && (
             <label className="block space-y-1">
               <span>{t.ai.listedModels}</span>
-              <select className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
+              <select disabled={reloadingCard} className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
                 onChange={event => editEndpoint(setModel, event.target.value)}>
                 <option value="" disabled>{t.ai.chooseListedModel}</option>
                 {loaded.models.map(m => <option key={m.id} value={m.id}>{m.id}</option>)}
@@ -1072,7 +1130,7 @@ export function AISettingsPage() {
             </span>
             <Input
               type="password"
-              value={apiKey}
+              disabled={reloadingCard} value={apiKey}
               onChange={(e) => {
                 clearModelListing();
                 changeKey(e.target.value);
@@ -1089,7 +1147,7 @@ export function AISettingsPage() {
             <span className="font-medium">{t.ai.reasoningEffort}</span>
             <select
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              value={reasoningEffort}
+              disabled={reloadingCard} value={reasoningEffort}
               onChange={(e) => setReasoningEffort(e.target.value)}
             >
               <option value="">{t.ai.reasoningDefault}</option>
@@ -1155,6 +1213,11 @@ export function AISettingsPage() {
         </div>
         <div className="-mt-2 space-y-1 md:col-span-2">
           <ActionResult result={configResult} />
+          {configResult?.conflict && (
+            <Button variant="outline" className={BUSY} aria-disabled={cardsLocked || undefined} onClick={() => void reloadCard()}>
+              {de ? "Karte neu laden und Entwurf verwerfen" : "Reload card and discard draft"}
+            </Button>
+          )}
           <ActionResult result={sendResult} />
         </div>
         {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
