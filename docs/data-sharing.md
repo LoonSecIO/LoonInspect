@@ -595,6 +595,11 @@ around them.
 - **It refuses in words and writes nothing** when nothing can be attempted:
   `COMMUNITY_SHARING=false` (the day's `skipped_env` row stays the only record of the
   override), an `off` tier, or an exchange already running for the tenant.
+- **It waits for the exclusions.** The exchange is built from the stored list, never from
+  what the page shows, so the button is off while a change of tier, exclusions or submission
+  UUID is still being saved, while the box holds a list that is not stored, and while the
+  page could not confirm what is stored. The scheduled exchange does not wait for a person:
+  at its slot it uses the list that is stored then.
 - **One at a time.** The scheduler and the button share a lock per tenant and neither
   waits on it: the scheduler skips a tenant whose send is in flight, and the button
   answers busy. Both would otherwise post, and both could reach the corpus import, which

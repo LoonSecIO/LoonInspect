@@ -205,9 +205,17 @@ export const en = {
       sendBlockedOff: "Sharing is off, so there is nothing to send. Choose a tier under Participation first.",
       sendRequestFailed:
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
-      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be running.
+      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be at work.
       sendOutcomeUnknown:
-        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists the exchanges that have finished, each with its time and its trigger. Check docker compose logs app for a matching entry, if there is one.",
+        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists each exchange's upload with its time, trigger and outcome; an exchange can still be at work after its row appears. Check docker compose logs app for a matching entry, if there is one.",
+      // #1396: an exchange is built from what the instance holds, so Send now waits until the page knows what that is.
+      sendWaitsExclusions: "Send now waits until the exclusions in the box are saved, so that nothing they cover is sent.",
+      sendWaitsStatus: "Send now waits until this page has confirmed what this instance holds.",
+      exclusionsUnsaved: "These exclusions are not saved, so they do not apply yet. They are saved when you leave the box.",
+      exclusionsSave: "Save the exclusions",
+      statusUnconfirmed:
+        "This page could not read what this instance holds after the last change or exchange. The choices shown here may be out of date, and sharing may be on. Read the status again, or choose a tier to set it.",
+      statusReadAgain: "Read again",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>

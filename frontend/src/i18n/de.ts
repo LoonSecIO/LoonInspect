@@ -195,7 +195,14 @@ export const de: Translations = {
       sendRequestFailed:
         "Der Austausch konnte nicht gestartet werden. Laden Sie die Seite neu und versuchen Sie es erneut; schlägt es weiter fehl, nennt docker compose logs app den Grund.",
       sendOutcomeUnknown:
-        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“ listet die abgeschlossenen Austausche auf, jeden mit Zeit und Auslöser (trigger). Prüfen Sie docker compose logs app auf einen passenden Eintrag, falls es einen gibt.",
+        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“ listet den Upload jedes Austauschs mit Zeit, Auslöser (trigger) und Ergebnis auf; ein Austausch kann noch arbeiten, nachdem seine Zeile erschienen ist. Prüfen Sie docker compose logs app auf einen passenden Eintrag, falls es einen gibt.",
+      sendWaitsExclusions: "„Jetzt senden“ wartet, bis die Ausschlüsse im Feld gespeichert sind, damit nichts gesendet wird, was sie abdecken.",
+      sendWaitsStatus: "„Jetzt senden“ wartet, bis diese Seite bestätigt hat, was diese Instanz gespeichert hat.",
+      exclusionsUnsaved: "Diese Ausschlüsse sind nicht gespeichert und gelten daher noch nicht. Sie werden gespeichert, wenn Sie das Feld verlassen.",
+      exclusionsSave: "Ausschlüsse speichern",
+      statusUnconfirmed:
+        "Diese Seite konnte nach der letzten Änderung oder dem letzten Austausch nicht lesen, was diese Instanz gespeichert hat. Die hier gezeigte Auswahl kann veraltet sein, und die Freigabe kann eingeschaltet sein. Lesen Sie den Stand erneut, oder wählen Sie eine Stufe, um ihn festzulegen.",
+      statusReadAgain: "Erneut lesen",
       resultSent: (when: string, host: string) =>
         `Um ${when} an ${host} gesendet. Das ist die Zeile, die der Austausch ins Freigabeprotokoll geschrieben hat: Die Payload unten hat diese Instanz verlassen — keine Vorschau.`,
       resultFailed: (when: string, host: string) =>

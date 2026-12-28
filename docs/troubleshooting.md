@@ -1157,13 +1157,17 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    read came back, so whether the exchange was sent is not known* instead, the app answered
    with an error of its own (HTTP 5xx), with a body that was cut short, or not at all. The
    exchange may have run all the same, or still be running. **Download (NDJSON)** under
-   *Share log* lists the exchanges that have finished. A row whose `trigger` is `manual` and
-   whose `occurredAt` is after the press is a manual exchange since then: this one, or one
-   another administrator sent. The row does not say whose it is. The app's log may hold a
+   *Share log* lists each exchange once its upload has been tried, with the time, the
+   `trigger` and how the upload went. A row whose `trigger` is `manual` and whose
+   `occurredAt` is after the press is a manual exchange since then: this one, or one another
+   administrator sent. The row does not say whose it is. The row is also written before the
+   rest of the exchange is done (the vulnerability data it brings, the receipt, the
+   patch-policy file), so an exchange can still be at work after its row appears, and
+   **Send now** pressed again then is refused as already running. The app's log may hold a
    matching entry for the request, which names the account and gives a time to compare:
    `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'`. That
-   entry is written only once the request has finished, so finding none does not mean the
-   request never arrived: it may still be running, or lie outside the window asked for.
+   entry is written only once the whole request has finished, so finding none does not mean
+   the request never arrived: it may still be running, or lie outside the window asked for.
    *Last exchange* on the page shows the newest exchange of either kind, a scheduled one
    included, so one that has not changed proves nothing either. Without a row and an entry
    that match, whether this press sent an exchange stays unknown. To see who answers at
@@ -3468,13 +3472,24 @@ inventory sharing.
   log (`docker compose logs app`), with `operation` (`activate`, `rotate` or
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies
   or bearer/capability values.
-- **"Could not load data-sharing settings." after a change made on the page:** two changes
-  were out together. Leaving the *Exclusions* box for a tier does that: the box saves as it
-  is left, and the tier saves on the click. Their answers can arrive in either order, so the
-  page shows neither and reads the status again once both are back, and this sentence means
-  that read failed. The cards still show the status from before both changes, and either
-  change may have been saved. Reload the page to see what the instance holds. Still there
-  after a reload: `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'`.
+- **"This page could not read what this instance holds after the last change or
+  exchange…":** the page takes a new sharing status only when the instance is known to hold
+  it: from a read, or from the answer to one change that was out alone. It does not take the
+  answers to two changes that were out together (leaving the *Excluded bundle IDs* box for a
+  tier makes two: the box saves as it is left, and the tier saves on the click), or go by a
+  change or a **Send now** that failed, which may have been carried out before its answer
+  was lost. After either it reads the status again, and this sentence means that read
+  failed. While it shows, no tier is marked as chosen and **Send now** waits. What the
+  instance holds may differ from the cards: sharing may be on. **Read again** repeats the
+  read, and choosing a tier, Off included, saves that tier and shows the answer. Still
+  failing: `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'`.
+- **"These exclusions are not saved, so they do not apply yet…":** the *Excluded bundle IDs*
+  box holds a list the instance does not. That is so while a list is being typed, after a save
+  that failed (*Could not save…* is shown too), and after two saves of the box that the
+  instance handled in the other order, which leaves the older list in force. An exchange is
+  built from the list the instance holds, so **Send now** waits (*Send now waits until the
+  exclusions in the box are saved…*) until **Save the exclusions**, or leaving the box,
+  saves this one.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
   panel's place. The panel reads its status once, when the page opens. A read that failed is not

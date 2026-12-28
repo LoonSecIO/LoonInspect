@@ -32,7 +32,7 @@ const exchanged = (settings: object) => ({ settings,
 
 /** What the stubbed server answers at once, by method and path; anything else waits for `release`. */
 let answers: Record<string, () => unknown>;
-let waiting: Array<{ key: string; answer: (value: unknown) => void; fail: (reason: unknown) => void }>;
+let waiting: Array<{ key: string; json: unknown; answer: (value: unknown) => void; fail: (reason: unknown) => void }>;
 const keyOf = (path: string, options?: { method?: string }) => `${options?.method ?? "GET"} ${path.split("?")[0]}`;
 const asked = (key: string) => request.mock.calls.filter(call => keyOf(call[0], call[1]) === key).length;
 /** Answer every request for `key` that still waits. */
@@ -69,11 +69,11 @@ beforeEach(() => {
   waiting = [];
   answers = { "GET /submissions": () => ({ enabled: true, cases: [] }) };
   request.mockReset();
-  request.mockImplementation((path: string, options?: { method?: string }) => {
+  request.mockImplementation((path: string, options?: { method?: string; json?: unknown }) => {
     const key = keyOf(path, options);
     // An answer that throws is a request that fails with what was thrown.
     if (key in answers) { try { return Promise.resolve(answers[key]()); } catch (failure) { return Promise.reject(failure); } }
-    return new Promise((resolve, reject) => { if (!NEVER.includes(key)) waiting.push({ key, answer: resolve, fail: reject }); });
+    return new Promise((resolve, reject) => { if (!NEVER.includes(key)) waiting.push({ key, json: options?.json, answer: resolve, fail: reject }); });
   });
   vi.setSystemTime(NOW);
 });
@@ -329,38 +329,22 @@ describe("two changes to the sharing status that were out together (#1396)", () 
     expect(off().checked).toBe(true);
   });
 
-  it("where that read fails the page says so, and shows the status from before both changes and not either answer", async () => {
+  it("where that read fails the page says the status is not confirmed, marks no tier as chosen, and reads again when asked", async () => {
     const reads = await leaveTheBoxForOff();
     await settle(SAVE, 1, { answer: asSaved() });
     await settle(SAVE, 0, { answer: beforeOff() });
     expect(asked(READ)).toBe(reads + 1);
     await settle(READ, 0, { fail: new TypeError("Failed to fetch") });
-    expect(screen.getByText(en.system.sharing.loadFailed)).toBeTruthy();
-    expect(off().checked).toBe(false);
-    expect(state()).toContain(words.states.contributing);
-  });
-
-  it("Send now pressed as the box is left is one of two as well: its row and its count stand, and the status is read again", async () => {
-    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
-    useIntelligenceStore.setState({ enabled: true, receipts: true, answering: OFFERED });
-    shown();
-    await release(READ, sharing());
-    await loaded();
-    const reads = asked(READ);
-    const box = screen.getByPlaceholderText("com.acme.*");
-    fireEvent.change(box, { target: { value: "com.acme.*" } });
-    fireEvent.blur(box);
-    send();
-    // The exchange answers first, with a receipt earned. What it sent counts at once; its status waits.
-    await settle("POST /system/data-sharing/send", 0, { answer: exchanged(sharing({ participation: held })) });
-    expect(screen.getByText(en.intelligence.sentSince)).toBeTruthy();
-    expect(state()).toContain(words.states.none);
-    expect(asked(READ)).toBe(reads);
-    await settle(SAVE, 0, { answer: sharing({ excludeGlobs: ["com.acme.*"] }) });
-    expect(asked(READ)).toBe(reads + 1);
-    await release(READ, sharing({ excludeGlobs: ["com.acme.*"], participation: held }));
-    expect(state()).toContain(words.states.contributing);
+    expect(screen.getByText(en.system.sharing.statusUnconfirmed)).toBeTruthy();
+    // Neither answer is shown, and the status from before them is not presented as the one in force.
+    expect(screen.getAllByRole("radio").map(radio => (radio as HTMLInputElement).checked)).toEqual([false, false, false]);
     expect(asked("GET /system/intelligence")).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.statusReadAgain }));
+    expect(asked(READ)).toBe(reads + 2);
+    await release(READ, asSaved());
+    expect(screen.queryByText(en.system.sharing.statusUnconfirmed)).toBeNull();
+    expect(off().checked).toBe(true);
+    expect(state()).toContain(words.states.withdrawal_pending);
   });
 
   it("the identity reset pressed as the box is left is one of two as well: the withdrawal it asks for is not undone by the save's late answer", async () => {
@@ -404,5 +388,270 @@ describe("two changes to the sharing status that were out together (#1396)", () 
     await release(READ, chosen);
     expect(reveal().checked).toBe(true);
     expect(state()).toContain(words.states.withdrawal_pending);
+  });
+});
+
+describe("an exchange is built from what the instance holds, so Send now waits until the page knows it (#1396)", () => {
+  const SAVE = "PUT /system/data-sharing", SEND = "POST /system/data-sharing/send", READ = "GET /system/data-sharing";
+  /** A stand-in for the instance: what it holds changes only when it handles a request, and an exchange
+   *  is built from what it holds at that moment, whatever a page shows. */
+  let instance: { tier: string; excludeGlobs: string[] };
+  /** The exclusions in force for each exchange the instance built. */
+  let builtWith: string[][];
+  const status = () => sharing({ tier: instance.tier, excludeGlobs: [...instance.excludeGlobs] });
+  /** The instance handles the `nth` request for `key` that waits. `lost`: it handles it, and the answer
+   *  never arrives. `refused`: it refuses before changing anything. */
+  const handle = (key: string, nth = 0, how: "answered" | "lost" | "refused" = "answered") => {
+    const due = waiting.filter(each => each.key === key)[nth];
+    expect(due).toBeTruthy();
+    if (how !== "refused") {
+      if (key === SAVE) Object.assign(instance, due.json);
+      if (key === SEND) builtWith.push([...instance.excludeGlobs]);
+    }
+    if (how === "lost") return settle(key, nth, { fail: new TypeError("Failed to fetch") });
+    if (how === "refused") return settle(key, nth, { fail: new ApiError(403, null) });
+    return settle(key, nth, { answer: key === SEND ? { ...exchanged(status()), exchange: { ...exchanged(status()).exchange, payload: { excluded: [...instance.excludeGlobs] } } } : status() });
+  };
+  const box = () => screen.getByPlaceholderText("com.acme.*") as HTMLTextAreaElement;
+  const sendButton = () => screen.getByRole("button", { name: en.system.sharing.sendButton }) as HTMLButtonElement;
+  const tier = (label: string) => screen.getByRole("radio", { name: name => name.startsWith(label) }) as HTMLInputElement;
+  /** Type a list into the box and leave it, which saves it. */
+  const leaveBoxWith = (text: string) => { fireEvent.change(box(), { target: { value: text } }); fireEvent.blur(box()); };
+  async function opened(holding: { tier: string; excludeGlobs: string[] }) {
+    instance = holding;
+    builtWith = [];
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    // Every read that waits: the page's, and the receipt panel's own while the page has none to hand it.
+    await release(READ, status());
+    await loaded();
+  }
+
+  it("is not asked for while the exclusions it was pressed over are being saved, and what it then sends is built with them", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("com.acme.*");
+    // The save is out. Send now cannot be pressed, and pressing it anyway asks for nothing.
+    expect(sendButton().disabled).toBe(true);
+    send();
+    expect(asked(SEND)).toBe(0);
+    await handle(SAVE);
+    expect(sendButton().disabled).toBe(false);
+    send();
+    await handle(SEND);
+    expect(builtWith).toEqual([["com.acme.*"]]);
+  });
+
+  it("is not asked for after that save was refused: nothing is built without the exclusion, and it goes once the list is saved", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("com.acme.*");
+    await handle(SAVE, 0, "refused");
+    expect(screen.getByText(en.system.sharing.saveFailed)).toBeTruthy();
+    // A change that failed is read after: the instance holds no exclusion, and the box holds one.
+    await handle(READ);
+    expect(box().value).toBe("com.acme.*");
+    expect(screen.getByText(en.system.sharing.exclusionsUnsaved)).toBeTruthy();
+    expect(screen.getByText(en.system.sharing.sendWaitsExclusions)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    send();
+    expect(asked(SEND)).toBe(0);
+    expect(builtWith).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.exclusionsSave }));
+    await handle(SAVE);
+    expect(screen.queryByText(en.system.sharing.exclusionsUnsaved)).toBeNull();
+    send();
+    await handle(SEND);
+    expect(builtWith).toEqual([["com.acme.*"]]);
+  });
+
+  it("goes after a save whose answer was lost, once the page has read that the instance does hold the list", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("com.acme.*");
+    await handle(SAVE, 0, "lost");
+    expect(screen.getByText(en.system.sharing.saveFailed)).toBeTruthy();
+    // Until the read is back the page does not know, and Send now waits.
+    expect(sendButton().disabled).toBe(true);
+    expect(screen.getByText(en.system.sharing.sendWaitsStatus)).toBeTruthy();
+    await handle(READ);
+    expect(screen.queryByText(en.system.sharing.exclusionsUnsaved)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    send();
+    await handle(SEND);
+    expect(builtWith).toEqual([["com.acme.*"]]);
+  });
+
+  it("two saves of the box handled in the other order leave the older list in force: the box keeps what was typed, says it is not saved, and Send now waits for it", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("one.*");
+    leaveBoxWith("one.*\ntwo.*");
+    expect(waiting.filter(each => each.key === SAVE).length).toBe(2);
+    // The instance handles the later save first and the earlier one last.
+    await handle(SAVE, 1);
+    await handle(SAVE, 0);
+    expect(instance.excludeGlobs).toEqual(["one.*"]);
+    await handle(READ);
+    expect(box().value).toBe("one.*\ntwo.*");
+    expect(screen.getByText(en.system.sharing.exclusionsUnsaved)).toBeTruthy();
+    send();
+    expect(asked(SEND)).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.exclusionsSave }));
+    await handle(SAVE);
+    send();
+    await handle(SEND);
+    expect(builtWith).toEqual([["one.*", "two.*"]]);
+  });
+
+  it("a list of the same length is not taken for the one in the box", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("one.*");
+    leaveBoxWith("two.*");
+    await handle(SAVE, 1);
+    await handle(SAVE, 0);
+    await handle(READ);
+    expect(instance.excludeGlobs).toEqual(["one.*"]);
+    expect(box().value).toBe("two.*");
+    expect(screen.getByText(en.system.sharing.exclusionsUnsaved)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("nor is a stored list that begins with the box's: an exclusion taken out of the box is in force until that is saved", async () => {
+    await opened({ tier: "keys", excludeGlobs: ["one.*", "two.*"] });
+    leaveBoxWith("one.*");
+    await handle(SAVE, 0, "refused");
+    await handle(READ);
+    expect(instance.excludeGlobs).toEqual(["one.*", "two.*"]);
+    expect(box().value).toBe("one.*");
+    expect(screen.getByText(en.system.sharing.exclusionsUnsaved)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("waits for a change of tier as it does for the exclusions", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    fireEvent.click(tier(en.system.sharing.tierReveal));
+    send();
+    expect(asked(SEND)).toBe(0);
+    expect(screen.getByText(en.system.sharing.sendWaitsStatus)).toBeTruthy();
+    await handle(SAVE);
+    expect(screen.queryByText(en.system.sharing.sendWaitsStatus)).toBeNull();
+    send();
+    expect(asked(SEND)).toBe(1);
+  });
+
+  it("a box nobody has edited follows the list the instance holds, and its counts with it; one being edited keeps the edit", async () => {
+    await opened({ tier: "keys", excludeGlobs: ["one.*"] });
+    const counted = () => String(request.mock.calls.filter(call => String(call[0]).startsWith("/system/data-sharing/exclusion-candidates")).at(-1)?.[0]);
+    expect(counted()).toContain("one.*");
+    // The list was changed from somewhere else. The answer to a change made here brings it.
+    instance.excludeGlobs = ["other.*"];
+    fireEvent.click(tier(en.system.sharing.tierReveal));
+    await handle(SAVE);
+    expect(box().value).toBe("other.*");
+    expect(counted()).toContain("other.*");
+    expect(screen.queryByText(en.system.sharing.exclusionsUnsaved)).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+    // With an edit in the box, the same leaves the edit and says it is not the list in force.
+    fireEvent.change(box(), { target: { value: "mine.*" } });
+    instance.excludeGlobs = ["third.*"];
+    fireEvent.click(tier(en.system.sharing.tierKeys));
+    await handle(SAVE);
+    expect(box().value).toBe("mine.*");
+    expect(screen.getByText(en.system.sharing.exclusionsUnsaved)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("the keyboard keeps its place: no button to land on as the box is left, and the two that go when pressed hand it to what stays", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    act(() => box().focus());
+    fireEvent.change(box(), { target: { value: "com.acme.*" } });
+    // Said while typing, with no button: the box saves as it is left.
+    expect(screen.getByText(en.system.sharing.exclusionsUnsaved)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.system.sharing.exclusionsSave })).toBeNull();
+    act(() => box().blur());
+    expect(screen.queryByRole("button", { name: en.system.sharing.exclusionsSave })).toBeNull();
+    await handle(SAVE, 0, "refused");
+    await handle(READ);
+    // The save failed, so there is a button now. Pressing it takes it away, and the keyboard goes to the box.
+    const save = screen.getByRole("button", { name: en.system.sharing.exclusionsSave });
+    act(() => save.focus());
+    fireEvent.click(save);
+    expect(document.activeElement).toBe(box());
+    // The person leaves the box again, which saves it once more. Both are lost, and so is the read after them.
+    act(() => box().blur());
+    expect(waiting.filter(each => each.key === SAVE).length).toBe(2);
+    await handle(SAVE, 0, "lost");
+    await handle(SAVE, 0, "lost");
+    await handle(READ, 0, "lost");
+    act(() => screen.getByRole("button", { name: en.system.sharing.statusReadAgain }).focus());
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.statusReadAgain }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: en.system.sharing.tierHeading }));
+    await handle(READ);
+    expect(screen.queryByText(en.system.sharing.statusUnconfirmed)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: en.system.sharing.tierHeading }));
+  });
+
+  it("with sharing switched on as the box is left and the read after both saves failing, Off is not shown as chosen, the warning stays, and Off can be chosen", async () => {
+    await opened({ tier: "off", excludeGlobs: [] });
+    leaveBoxWith("com.acme.*");
+    fireEvent.click(tier(en.system.sharing.tierKeys));
+    await handle(SAVE);
+    await handle(SAVE);
+    expect(instance).toEqual({ tier: "keys", excludeGlobs: ["com.acme.*"] });
+    await handle(READ, 0, "lost");
+    // Uploads are on at the instance. The page does not know, so it shows no tier as the one in force.
+    expect(screen.getByText(en.system.sharing.statusUnconfirmed)).toBeTruthy();
+    expect(tier(en.system.sharing.tierOff).checked).toBe(false);
+    expect(tier(en.system.sharing.tierKeys).checked).toBe(false);
+    // Nor does it give "sharing is off" as the reason Send now cannot go, or say the box is unsaved: it does not know either.
+    expect(screen.queryByText(en.system.sharing.sendBlockedOff)).toBeNull();
+    expect(screen.queryByText(en.system.sharing.exclusionsUnsaved)).toBeNull();
+    expect(screen.getByText(en.system.sharing.sendWaitsStatus)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    // Showing the payload is another request, and takes nothing away from the warning.
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.previewButton }));
+    await release("GET /system/data-sharing/preview", { tier: "keys" });
+    expect(screen.getByText(en.system.sharing.statusUnconfirmed)).toBeTruthy();
+    // Off is a choice to make, though the status before all this said Off: it is saved, and its answer is the status.
+    fireEvent.click(tier(en.system.sharing.tierOff));
+    await handle(SAVE);
+    expect(instance.tier).toBe("off");
+    expect(tier(en.system.sharing.tierOff).checked).toBe(true);
+    expect(screen.queryByText(en.system.sharing.statusUnconfirmed)).toBeNull();
+    expect(builtWith).toEqual([]);
+  });
+
+  it("holds Send now while the status is not confirmed, until Read again reads it", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("com.acme.*");
+    fireEvent.click(tier(en.system.sharing.tierReveal));
+    await handle(SAVE);
+    await handle(SAVE);
+    await handle(READ, 0, "lost");
+    expect(screen.getByText(en.system.sharing.statusUnconfirmed)).toBeTruthy();
+    expect(screen.getByText(en.system.sharing.sendWaitsStatus)).toBeTruthy();
+    send();
+    expect(asked(SEND)).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.statusReadAgain }));
+    await handle(READ);
+    expect(screen.queryByText(en.system.sharing.statusUnconfirmed)).toBeNull();
+    expect(tier(en.system.sharing.tierReveal).checked).toBe(true);
+    send();
+    await handle(SEND);
+    expect(builtWith).toEqual([["com.acme.*"]]);
+  });
+
+  it("a save that failed and the read after it that failed are both said, each in the language the page is in", async () => {
+    await opened({ tier: "keys", excludeGlobs: [] });
+    leaveBoxWith("com.acme.*");
+    fireEvent.click(tier(en.system.sharing.tierOff));
+    await handle(SAVE, 1);
+    await handle(SAVE, 0, "refused");
+    expect(screen.getByText(en.system.sharing.saveFailed)).toBeTruthy();
+    // The language changes while the read is still out.
+    fireEvent.click(screen.getByRole("button", { name: "to German" }));
+    await handle(READ, 0, "lost");
+    expect(screen.getByText(de.system.sharing.saveFailed)).toBeTruthy();
+    expect(screen.getByText(de.system.sharing.statusUnconfirmed)).toBeTruthy();
+    expect(screen.queryByText(en.system.sharing.saveFailed)).toBeNull();
+    expect(screen.queryByText(en.system.sharing.statusUnconfirmed)).toBeNull();
   });
 });
