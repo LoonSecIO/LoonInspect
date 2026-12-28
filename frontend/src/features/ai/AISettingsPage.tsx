@@ -597,7 +597,10 @@ export function AISettingsPage() {
       appleSavedNow = provider === "apple_fm";
       await reloadSaved();
     } catch (error) {
-      if (reportConflict(error)) return;
+      if (reportConflict(error)) {
+        setSavingConfig(false);
+        return;
+      }
       // reloadSaved() reports its own failures, so this catch is the save's.
       setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
     }
