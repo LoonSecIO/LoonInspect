@@ -1172,7 +1172,12 @@ async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes
     (await db.get(Collection, ids["device_sweep"])).kind = kind
     await db.commit()
     acquisition = await acquire(
-        db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP, collection_id=ids["device_sweep"]
+        db,
+        connection,
+        trigger=TRIGGER_MANUAL,
+        lock_class=LOCK_DEVICE_SWEEP,
+        collection_id=ids["device_sweep"],
+        poll=kind == "recent_activity",
     )
     assert acquisition.started
     job_id = acquisition.run.id

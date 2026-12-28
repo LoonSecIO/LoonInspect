@@ -1112,8 +1112,9 @@ def test_the_application_ends_the_runs_it_holds_when_it_stops() -> None:
     shutdown = inspect.getsource(main._application_lifespan).split("        yield\n", 1)[1]
     assert shutdown.index("await stop_held_runs()") < shutdown.index("await agent_runs.stop_all()")
     # Runs may start again last of all: a tick can go on until the scheduler has cancelled it.
-    assert shutdown.index("await stop_held_runs()") < shutdown.index("scheduler.shutdown()")
-    assert shutdown.index("scheduler.shutdown()") < shutdown.index("await SIGN_INS.close_all()") < shutdown.index("allow_runs()")
+    scheduler = shutdown.index("await cancel_for_stop(scheduler.shutdown)")
+    assert shutdown.index("await stop_held_runs()") < scheduler
+    assert scheduler < shutdown.index("await SIGN_INS.close_all()") < shutdown.index("allow_runs()")
     assert shutdown.index("await agent_runs.stop_all()") < shutdown.index("for task in (summary_task, history_task)")
 
 

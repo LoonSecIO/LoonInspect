@@ -525,8 +525,7 @@ async def test_a_tick_whose_commit_is_answered_after_the_whole_stop_ends_quietly
     monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.1)
     scheduler.pause()
     assert [await runs.stop_held_runs(), await runs.stop_held_runs()] == [1, 0]
-    scheduler.shutdown()
-    await asyncio.sleep(0.01)
+    await runs.cancel_for_stop(scheduler.shutdown)
     assert ticks[0].cancelling() == 3
     answer.set()
     await asyncio.wait_for(ticks[0], 5)
@@ -641,14 +640,16 @@ async def test_a_run_reads_its_connection_as_it_stands_once_it_has_the_lock(db, 
     assert asked == ["https://new.example"]
 
 
-@pytest.mark.parametrize("kind", ["catalog", "recent_activity"])
-async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db, connection, monkeypatch, read, kind):
+@pytest.mark.parametrize(
+    ("kind", "deleted"), [("catalog", False), ("recent_activity", False), ("recent_activity", True)], ids=str
+)
+async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db, connection, monkeypatch, read, kind, deleted):
     """With a new address in the same save. The run closes with the reason, and alarms nobody; its collection records no
     attempt, and the fleet's history no point: neither kind is a full sweep."""
     (row,) = await due_rows(db, connection)
     row.kind = kind
     await db.commit()
-    real = collections.acquire
+    real, finish, jobs = collections.acquire, collections.finish, []
 
     async def poll(session, holder, *, collection_id, **kwargs):
         read.append(collection_id)
@@ -660,19 +661,31 @@ async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db
             new = {"is_active": False, "base_url": "https://new.example"}
             await other.execute(update(MdmConnection).where(MdmConnection.id == holder.id).values(**new))
             await other.commit()
+        jobs.append(acquisition.run.id)
         return acquisition
 
+    async def after_its_deletion(*args, **kwargs):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+            await other.execute(delete(Collection).where(Collection.id == row.id))
+            await other.commit()
+        return await finish(*args, **kwargs)
+
+    if deleted:
+        monkeypatch.setattr(collections, "finish", after_its_deletion)
     monkeypatch.setattr(collections, "sweep_jamf_connection", poll)
     monkeypatch.setattr(collections, "acquire", then_inactive)
     assert [result.ok for result in await collections.tick_tenant(db, NOW)] == [False]
     assert read == []
-    ((job, status, error),) = (await db.execute(select(Run.id, Run.status, Run.error).where(Run.collection_id == row.id))).all()
-    assert status == "failed" and "is inactive" in error
+    (job,) = jobs
+    status, error, of = (await db.execute(select(Run.status, Run.error, Run.collection_id).where(Run.id == job))).one()
+    assert status == "failed" and "is inactive" in error and (of is None) is deleted
     alarms = EventOutbox.event_type == "run.failed", EventOutbox.payload["jobID"].astext == str(job)
     assert await db.scalar(select(func.count(EventOutbox.id)).where(*alarms)) == 0
     assert await db.scalar(select(func.count(PostureSnapshot.id)).where(PostureSnapshot.full_sweep_run_id == job)) == 0
-    # Nor is it a poll that failed: the daily report counts none, and the first one to be made reads the usual window.
-    assert await db.scalar(select(Run.coverage_scope).where(Run.id == job)) is None
+    if deleted:
+        return
+    # Nor is it a window that failed: the daily report counts none, and the first poll to be made reads the usual one.
+    assert await db.scalar(select(Run.coverage_scope["kind"].astext).where(Run.id == job)) is None
     if kind == "recent_activity":
         assert (await collections.collection_scope(db, row, NOW))["start"] == (NOW - timedelta(minutes=17)).isoformat()
     await db.refresh(row)

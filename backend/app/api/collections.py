@@ -484,6 +484,7 @@ async def run_collection_now(
         lock_class=LOCK_CLASS_FOR_KIND[row.kind],
         collection_id=row.id,
         actor_label=principal.account.email,
+        poll=row.kind == KIND_RECENT,
     )
     if not acquisition.started:
         return CollectionRunResult(collection_id=row.id, job_id=acquisition.run.id, status="running", started=False)

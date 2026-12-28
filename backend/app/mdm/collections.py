@@ -336,6 +336,7 @@ async def run_one_collection(
             collection_id=collection.id,
             due_at=due_at,
             claim=claim,
+            poll=collection.kind == KIND_RECENT,
         )
         if not acquisition.started:
             # Someone else holds this connection and class. Not an error and not a

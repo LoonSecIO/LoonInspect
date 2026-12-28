@@ -188,52 +188,59 @@ async def test_a_cancellation_that_is_not_the_stops_still_escapes() -> None:
         await sweeping
 
 
-@pytest.mark.parametrize("another", ["none", "after the stop's", "before the stop's"])
-async def test_a_task_that_outlasts_a_cancellation_reports_only_one_older_than_the_stop(
+@pytest.mark.parametrize("another", ["none", "before the stop's", "between its two", "after both"])
+async def test_a_task_cancelled_twice_by_the_stop_reports_only_another_cancellation(
     monkeypatch: pytest.MonkeyPatch, another: str
 ) -> None:
-    """The process stops twice, and then its scheduler and its loop cancel what is left: all of it is the process ending."""
-    reached, first = asyncio.Event(), asyncio.Event()
+    """The process stops twice, and a task that outlasts the first call's wait is cancelled by both."""
+    reached, release = asyncio.Event(), asyncio.Event()
 
     @runs.ends_at_stop
     async def stubborn() -> None:
         async with runs.entered(_run()):
             reached.set()
-            try:
-                await first.wait()
-            except asyncio.CancelledError:
-                await asyncio.Event().wait()
+            await runs._whole(release.wait())  # as the commit that starts a run is waited for
 
     holding = asyncio.create_task(stubborn())
     await reached.wait()
     monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
-    if another == "before the stop's":
-        holding.cancel()
-        await asyncio.sleep(0)
-    await runs.stop_held_runs()
-    assert holding.done() is (another == "before the stop's")
-    if another == "after the stop's":
-        holding.cancel()
-    await runs.stop_held_runs()
+    for now in ("before the stop's", "between its two", "after both"):
+        if another == now:
+            holding.cancel()
+            await asyncio.sleep(0)
+        if now != "after both":
+            await runs.stop_held_runs()
+    release.set()
     await asyncio.wait({holding}, timeout=5)
-    assert holding.done() and holding.cancelled() is (another == "before the stop's")
+    assert holding.done() and holding.cancelled() is (another != "none")
 
 
-async def test_a_timeout_that_runs_out_as_the_stop_comes_is_not_somebody_elses_cancellation() -> None:
+@pytest.mark.parametrize("stops", [1, 2])
+async def test_a_timeout_that_runs_out_as_the_stop_comes_is_not_another_cancellation(
+    monkeypatch: pytest.MonkeyPatch, stops: int
+) -> None:
     limits: list[asyncio.Timeout] = []
 
     @runs.ends_at_stop
     async def reading() -> None:
         async with runs.entered(_run()), asyncio.timeout(60) as limit:
             limits.append(limit)
-            await asyncio.Event().wait()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if stops == 2:
+                    await asyncio.Event().wait()
+                raise
 
     holding = asyncio.create_task(reading())
     await asyncio.sleep(0.01)
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
     limits[0].reschedule(asyncio.get_running_loop().time())
     await asyncio.sleep(0)
     assert holding.cancelling() == 1, "the timeout's, and the task has yet to hear of it"
-    await runs.stop_held_runs()
+    for _ in range(stops):
+        assert not holding.done()
+        await runs.stop_held_runs()
     assert holding.done() and not holding.cancelled() and holding.exception() is None
 
 

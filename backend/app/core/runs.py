@@ -1075,6 +1075,7 @@ async def acquire(
     actor_label: str | None = None,
     on_acquired: Callable[[Run], None] | None = None,
     claim: Callable[[], Awaitable[None]] | None = None,
+    poll: bool = False,
 ) -> Acquisition:
     """Take the run lock for this connection and class, or report who holds it.
 
@@ -1091,6 +1092,10 @@ async def acquire(
 
     `claim` is awaited with the lock taken, just before the commit, so what it writes stands or
     falls with the run. An exception from it gives up both, once the caller rolls back.
+
+    `poll` says the run is a recent-activity one, which takes a device sweep's lock and is no full
+    sweep. The row says so from its first moment: its collection can be deleted, and the run can end
+    before it has a window to record.
     """
     # A losing caller owns its transaction and must finish it promptly: a raced
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
@@ -1110,6 +1115,7 @@ async def acquire(
             heartbeat_at=now,
             started_at=now,
             actor_label=actor_label,
+            **({"coverage_scope": {"poll": True}} if poll else {}),
         )
 
         try:
@@ -1174,8 +1180,7 @@ _held: dict[uuid.UUID, _Held] = {}
 # The runs the stop has taken from their tasks and not yet closed. Apart from `_held`, because a
 # cancelled task leaves `entered` — and so `_held` — before the stop reaches its row.
 _ending: dict[uuid.UUID, _Held] = {}
-# The tasks the stop cancelled, and how often each had been cancelled before, so their frames can tell its cancellation
-# from anyone else's.
+# The tasks the stop cancelled, and how often, so their frames can tell its cancellations from anyone else's.
 _cancelled: weakref.WeakKeyDictionary[asyncio.Task, int] = weakref.WeakKeyDictionary()
 # From the first `stop_held_runs` until `allow_runs`, the last thing the application's shutdown does.
 _stopping = False
@@ -1199,7 +1204,7 @@ def _end_for_stop(run_id: uuid.UUID, held: _Held) -> None:
     """Hand one held run to the stop: its row is the stop's to close, and its task is cancelled."""
     _ending[run_id] = held
     if held.task is not None and not held.task.done():
-        _cancelled.setdefault(held.task, held.task.cancelling())
+        _cancelled[held.task] = _cancelled.get(held.task, 0) + 1
         held.task.cancel()
 
 
@@ -1422,23 +1427,30 @@ async def _close_interrupted(db: AsyncSession, ending: list[tuple[uuid.UUID, _He
     return len(closed)
 
 
+async def cancel_for_stop(cancel: Callable[[], None]) -> None:
+    """Call `cancel`, and count what it cancels, of the tasks the stop had cancelled already, as the stop's: the scheduler's
+    shutdown, which cancels a tick that outlasted both of the stop's waits, on the loop's next step."""
+    before = {task: task.cancelling() for task in _cancelled}
+    cancel()
+    await asyncio.sleep(0)
+    for task, count in before.items():
+        if task in _cancelled:
+            _cancelled[task] += task.cancelling() - count
+
+
 def stop_cancelled() -> bool:
-    """Whether the cancellation unwinding this task is the stop's, taken back if so (#1089).
+    """Whether the cancellation unwinding this task is the stop's alone, each one it made taken back (#1089).
 
     For the frame at the top of a task that performs runs. True: the stop is closing this
     task's run as interrupted, and the task ends here, quietly, rather than reporting a crash
     to uvicorn or the scheduler. False: someone else's cancellation, which the caller re-raises.
-    One that comes after the stop's is the process ending too: its second stop, the scheduler's
-    shutdown, or the loop's.
     """
     task = asyncio.current_task()
     if task is None or task not in _cancelled:
         return False
-    # The older ones that are still there: one can have been a timeout's, which takes its own back.
-    older = max(0, min(_cancelled.pop(task), task.cancelling() - 1))
-    while task.cancelling() > older:
+    for _ in range(_cancelled.pop(task)):
         task.uncancel()
-    return older == 0
+    return task.cancelling() == 0
 
 
 def ends_at_stop(work: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
@@ -1650,15 +1662,7 @@ async def finish(
                 error=error,
             )
             .returning(
-                Run.id,
-                Run.mdm_connection_id,
-                Run.trigger,
-                Run.comparison,
-                Run.lock_class,
-                Run.window_start,
-                Run.coverage_scope,
-                # A poll refused before it began has no scope to be told by.
-                select(Collection.kind).where(Collection.id == Run.collection_id).correlate(Run).scalar_subquery().label("kind"),
+                Run.id, Run.mdm_connection_id, Run.trigger, Run.comparison, Run.lock_class, Run.window_start, Run.coverage_scope
             )
         )
         row = closed.first()
@@ -1752,7 +1756,8 @@ async def finish(
             # has always been, and a non-zero count is the anomaly worth a field.
             **({"devicesFailed": devices_failed} if devices_failed else {}),
         )
-        if row.lock_class == LOCK_DEVICE_SWEEP and "recent_activity" not in (row.kind, (row.coverage_scope or {}).get("kind")):
+        scope = row.coverage_scope or {}
+        if row.lock_class == LOCK_DEVICE_SWEEP and not scope.get("poll") and scope.get("kind") != "recent_activity":
             # Deliberately narrower than RUN_COMPLETED_LOCK_CLASSES above: a posture snapshot
             # is a fleet-wide capture, and a webhook run touched exactly one device, so #224
             # widening run.completed did not widen this.

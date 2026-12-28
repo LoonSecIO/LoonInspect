@@ -109,7 +109,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, allow_runs, ends_at_stop, purge_runs, stop_held_runs
+from app.core.runs import AcquisitionBusy, allow_runs, cancel_for_stop, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -836,7 +836,7 @@ async def _application_lifespan(app: FastAPI):
         scheduler.pause()
     await stop_held_runs()
     if scheduler.running:
-        scheduler.shutdown()
+        await cancel_for_stop(scheduler.shutdown)
         logger.info("scheduler stopped")
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
