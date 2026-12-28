@@ -1159,12 +1159,15 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    exchange may have run all the same, or still be running. **Download (NDJSON)** under
    *Share log* lists the exchanges that have finished. A row whose `trigger` is `manual` and
    whose `occurredAt` is after the press is a manual exchange since then: this one, or one
-   another administrator sent. The row does not say whose it is. The request's own line
-   does, and gives its time to compare:
-   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'` names the
-   account, and no line there means the request never reached the app. *Last exchange* on
-   the page shows the newest exchange of either kind, a scheduled one included, so one that
-   has not changed proves nothing. To see who answers at that address
+   another administrator sent. The row does not say whose it is. The app's log may hold a
+   matching entry for the request, which names the account and gives a time to compare:
+   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'`. That
+   entry is written only once the request has finished, so finding none does not mean the
+   request never arrived: it may still be running, or lie outside the window asked for.
+   *Last exchange* on the page shows the newest exchange of either kind, a scheduled one
+   included, so one that has not changed proves nothing either. Without a row and an entry
+   that match, whether this press sent an exchange stays unknown. To see who answers at
+   that address
    from inside the container — it sends `{}`, nothing of the fleet:
 
    ```bash

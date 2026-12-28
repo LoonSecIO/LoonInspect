@@ -207,7 +207,7 @@ export const en = {
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
       // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be running.
       sendOutcomeUnknown:
-        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists the exchanges that have finished, each with its time and its trigger. docker compose logs app has this request's own line.",
+        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists the exchanges that have finished, each with its time and its trigger. Check docker compose logs app for a matching entry, if there is one.",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>
