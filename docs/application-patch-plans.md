@@ -143,11 +143,57 @@ A nested example is `{ "match": "all", "rules": [{ "field": "managed", "value": 
 { "match": "any", "rules": [{ "field": "contact", "operator": "within", "value": "14" },
 { "field": "ea", "key": "Update Ring", "value": "Pilot" }] }] }`.
 
+### Department and building IDs on more than one server
+
+Jamf assigns IDs separately on each server. For example, department 7 might
+mean Finance in London and Sales in Berlin. In a device condition, choose the
+Jamf connection and ID together. **Choose by name** uses the cached Jamf
+catalogs. If a name is missing, check the last sweep and the API client's
+Read Departments or Read Buildings privilege. With the correct ID from Jamf
+you can type it even without catalog access.
+
+A shared device filter can name one connection per condition. For example,
+this condition selects department 7 on Jamf connection 23.
+
+```json
+{"field":"department","operator":"is","unitConnectionId":23,"value":"7"}
+```
+
+- **Is** and **contains** use the selected connection. **Is not** excludes
+  that pair and includes known units on other servers, even when the numbers
+  match. Missing units match **unknown**, which takes no connection on the
+  condition. The filter's top-level connection still limits the entire result.
+- Old conditions without a connection still compare the ID across servers.
+  Check those links and saved plans. A server predating this field refuses a
+  qualified condition. On rollback, use a single top-level connection and
+  recheck counts before building a plan.
+- In **Devices**, choose **MDM connection** before entering a department or
+  building. The list, its URL and its CSV carry the same selection. On a
+  department or building **Attribute** chart, counts can combine equal IDs.
+  With several Jamf connections, select one before narrowing the chart by
+  value. A single Jamf connection is used automatically. **Not reported**
+  works across servers because it matches no ID.
+- In **Changes**, a historical department ID by itself still searches every
+  connection. A department name resolved by the prompt carries its connection
+  into the summary and filter. If the name is ambiguous or the connection
+  conflicts with the current selection, check the server in Jamf. Open
+  **Filter by field, time or device** and set **Connection ID** and
+  **Department ID** together. Removing a department supplied by the prompt
+  also removes the connection it added once no Mac needs it. A connection
+  you selected stays in place.
+
+Refresh old tabs after deployment. If a connection has disappeared or a
+filter is refused, copy your conditions first. Clear the applied filter and
+reload the connection list before rebuilding it. Check the selected server
+and the count again. Reading a saved plan shows the original snapshot.
+Generate a new plan to evaluate current inventory.
+
 ## AI group proposals
 
 **Propose a group with AI** sends the operator's request, draft scope and bounded observed
 connection/group/EA names and IDs through the existing saved-provider, consent, disclosure
 and usage-accounting gates. It adds no inventory device names, serial numbers or stored credentials.
+The service supplies no department or building catalog names to the model. It reserves space for connection IDs already used by nested conditions. A unit comparison can name only a Jamf connection supplied in that context.
 Each metadata category is limited to 100 entries and 3,500 serialized characters;
 matching names are preferred and truncation is disclosed. Group and EA references must
 be present in this supplied context. The selected connection and search mode cannot be changed by the model. Observed EA references are
