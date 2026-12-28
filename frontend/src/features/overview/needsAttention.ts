@@ -237,8 +237,8 @@ export interface AttentionResult {
  * collection up: a dead tick or a dead worker, or a queue. Collections run one after
  * another and each is claimed as its turn comes, so one behind an hour of other sweeps is
  * past due too, until it is reached. So is one the tick leaves due on purpose: its
- * connection has a run in flight, or a run by hand failed and its rate floor has not
- * passed. The grace absorbs a minute tick that was busy, a container restart, and a sweep
+ * connection has a run of its kind in flight, a run by hand failed and its rate floor has
+ * not passed, or this server cannot read its schedule. The grace absorbs a minute tick that was busy, a container restart, and a sweep
  * that claimed late.
  */
 export const OVERDUE_GRACE_MS = 3_600_000;

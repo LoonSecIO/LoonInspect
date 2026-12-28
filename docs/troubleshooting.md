@@ -375,7 +375,7 @@ sweeps nothing ([README §3](../README.md)).
       ```sh
       docker logs <container> 2>&1 | rg 'The scheduled collection will retry on the next tick' | rg 'collection_id|connection_id'
       ```
-      The tick restores only its own claim and retries next minute. Check active runs if
+      The collection was not claimed: it stays due, and the next minute tries it again. Check active runs if
       it repeats. Raising the stale timeout is a temporary workaround; repeated reclaim
       with a live worker is reportable state **A**.
 8. **The panel reads *Interrupted*, and under *More details* the run's error is
@@ -1773,8 +1773,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `Retry-After: 1`. Admission allows eight reactive events per worker, counted after
    authentication and event filtering; a computer write waits at most five seconds for its
    lock. Check active runs and Jamf response times, then retry. No inventory success is acknowledged for refused work.
-   A tick that exhausts run acquisition restores its own claim for retry on the next
-   tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
+   A collection whose tick exhausts run acquisition was not claimed, and stays due for the
+   next tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
 
 **L.** Callbacks that Jamf Pro sends never produce a request line while the address, the
 network and the webhook's event are right; or a refusal's `reason` names a state the
@@ -7591,7 +7591,8 @@ it off, gives up that turn. A run by hand counts only once it has succeeded, so 
 running, or after one that failed.
 
 1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
-   those ahead of it, and for any run its own connection has going. If a connection in **Settings ›
+   those ahead of it. A device sweep or recent activity also waits for either of the two running on its own
+   connection, and group definitions for a run of group definitions there. If a connection in **Settings ›
    Connections** reads *Syncing...*, this message goes away as the queue reaches each collection. A server with
    more than one organization runs them in turn too, and another organization's sync does not show here.
 2. **Did its last run just fail?** Then its *Last run* reads failed. The schedule tries it again at the

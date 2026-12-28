@@ -18,8 +18,8 @@ Target: V0
 > are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A device
 > sweep whose connection is mid-sync is left unclaimed and retried next minute. A collection
 > whose connection is inactive is claimed and marked skipped with the reason, never run, and
-> the run looks again before it acquires anything, so a connection made inactive after the
-> claim is not contacted either (corrected 2026-12: the tick had stopped reading the switch
+> the run looks again before it acquires anything, so a connection made inactive after its
+> collection's turn was judged is not contacted either (corrected 2026-12: the tick had stopped reading the switch
 > when it replaced the nightly cron).
 >
 > **Then #31 (2026-08-23), which took every correction §4 and §11 propose.** The mutex is
@@ -217,9 +217,9 @@ Two consequences worth stating, because both are counterintuitive:
 When more than one occurrence was missed, the tick coalesces them into one catch-up run
 for the most recent due occurrence at claim time. It advances to the first future
 occurrence using the schedule's timezone and interval anchor. Claim ownership stays an
-atomic conditional update. Rate floors and busy-run checks still apply. An exhausted
-acquisition returns `503` to API callers; the tick restores only its own unchanged claim
-and retries on a later tick. See [`runs.md`](runs.md) §3 for timestamp semantics.
+atomic conditional update, made in the transaction that takes the run. Rate floors and busy-run checks still apply. An exhausted
+acquisition returns `503` to API callers; the tick claims nothing without a run,
+so the collection stays due and a later tick retries it. See [`runs.md`](runs.md) §3 for timestamp semantics.
 
 ### 4.3 Concurrency cap — the guard the MSP case exposes
 
@@ -292,16 +292,14 @@ mutation, no cross-process coordination, identical behaviour on one process or s
 
 The reason this fits *here* specifically is that it composes with #31 rather than
 duplicating it. The claim is one conditional `UPDATE … WHERE next_due_at <= now()
-RETURNING` per due row (`claim_due` in `backend/app/mdm/collections.py`): two processes
-racing for the same due row both issue it, one changes the row and runs, the other
-changes nothing and moves on — no insert, no integrity error. The partial unique index of
-§4.1 is the *run* lock the claimed work then takes; a claim whose run is already held is
-left unclaimed rather than advanced. A row is claimed when its turn comes, in the
-transaction that takes its run (corrected 2026-12: the tick claimed every due row as it
-began, and a process that stopped during the first run lost the occurrence of all the
-others). Correct distributed
-scheduling falls out of work that is already a V0 blocker. (Corrected 2026-09-18, #559: this paragraph described the run
-lock as the claim.)
+RETURNING` per due row (`claim_due` in `backend/app/mdm/collections.py`), made as the row's
+turn comes and in the transaction that takes its run, so neither is there without the other.
+Of two processes racing for the same due row, one gets the run and claims; the other meets
+the partial unique index of §4.1, the *run* lock, and leaves the row alone, or, once that run
+has ended, issues an UPDATE that changes nothing. Correct distributed scheduling falls out of
+work that is already a V0 blocker. (Corrected 2026-09-18, #559: this paragraph described the
+run lock as the claim. Corrected 2026-12: the tick claimed every due row as it began, and a
+process that stopped during the first run lost the occurrence of all the others.)
 
 The cost is granularity bounded by the tick interval. For a nightly fleet sweep, nobody
 cares.

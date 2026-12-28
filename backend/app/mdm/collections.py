@@ -533,7 +533,7 @@ async def run_enabled_collections(
 
 class TurnLost(Exception):
     """This collection is not to be claimed after all: the server is stopping, or its row is no longer the one that was
-    judged. Nothing was written, and it stays due."""
+    judged. What the claim wrote is given up with the run, and the collection stays due."""
 
 
 async def due_now(db: AsyncSession, now: datetime) -> list[int]:
@@ -554,10 +554,10 @@ async def claim_due(
     nothing recorded. Claimed with its run, neither can be there without the other.
 
     The claim is one conditional UPDATE — `WHERE next_due_at <= now` — that
-    advances next_due_at to the following occurrence. Two processes racing on the same
-    row both issue it; one changes a row and runs, the other changes nothing and moves
-    on. It is conditional too on the row being the one judged here, so a save or a run by hand
-    that lands in between is judged by the next tick and not claimed past.
+    advances next_due_at to the following occurrence. Of two processes racing for the same
+    row, one takes the run and claims; the other finds the lock held, or its UPDATE changes
+    nothing, and moves on. It is conditional too on the row being the one judged here, so a save
+    or a run by hand that lands in between is judged by the next tick and not claimed past.
 
     Left due, for a later tick: one whose connection has a run of its class in flight, one whose
     schedule cannot be read here, and one that failed since it was due, until its rate floor
@@ -607,8 +607,6 @@ async def claim_due(
         return None
 
     async def claim() -> None:
-        if stopping():  # the run would end as it started, and the occurrence with it
-            raise TurnLost
         as_judged = Collection.id == collection_id, Collection.updated_at == collection.updated_at
         claimed = await db.scalar(
             update(Collection)
@@ -617,12 +615,13 @@ async def claim_due(
             .returning(Collection.id)
             .execution_options(synchronize_session=False)
         )
-        if claimed is None:
+        if claimed is None or stopping():  # a run started now would end at once, and the occurrence with it
             raise TurnLost
 
     skip, record = paused, True
     if not paused:
-        by_hand = (collection.last_run_summary or {}).get("trigger") == TRIGGER_MANUAL
+        # The newest run's outcome: a late scheduled one served an earlier occurrence.
+        by_hand = collection.last_run_status == "ok" and (collection.last_run_summary or {}).get("trigger") == TRIGGER_MANUAL
         if by_hand and collection.last_success_at is not None and due_at <= collection.last_success_at <= now:
             # A second pull would date newer readings before that run's, at the time this was due.
             skip, record = "already run since it was due", False
@@ -636,6 +635,7 @@ async def claim_due(
     try:
         await claim()
     except TurnLost:
+        await db.rollback()
         return None
     # False when the row was left as it was, recording a failure or the run by hand.
     written = record and await _record_skip(db, collection_id, skip)

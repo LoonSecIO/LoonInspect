@@ -60,7 +60,7 @@ acquisition — a `ComputerCheckIn` must still mint nothing and cost nothing (#7
 
 Acquisition makes at most two INSERT attempts. If a holder finishes before it can be
 read after both conflicts, API actions answer `503` with `Retry-After: 1`; a scheduled
-collection restores its own claim for the next tick. Other constraint failures propagate.
+collection was not claimed, so it stays due for the next tick. Other constraint failures propagate.
 A caller receiving `started=False` must promptly finish its transaction; it can still
 hold locks from checking a stale run. It must never perform work or finish the holder's run.
 

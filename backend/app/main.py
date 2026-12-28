@@ -185,8 +185,8 @@ async def sign_in_tick() -> None:
 @ends_at_stop
 async def collections_tick() -> None:
     """The minute tick that replaced the single nightly cron (#27, docs/ingest-scheduling.md
-    §5): ask the database which collections are due, claim each with a conditional
-    UPDATE, run it. Schedule changes are ordinary row writes; no live scheduler state,
+    §5): ask the database which collections are due, claim each with its run as its turn
+    comes, run it. Schedule changes are ordinary row writes; no live scheduler state,
     identical behaviour on one process or six. Runs sequentially within a tick, and
     APScheduler's max_instances=1 keeps ticks from overlapping, so a long sweep simply
     delays the next tick rather than doubling up. A tick the process's stop cancels mid-sweep
