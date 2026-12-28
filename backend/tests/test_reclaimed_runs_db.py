@@ -45,13 +45,13 @@ async def _a_session_waits() -> None:
 
 
 async def _stale(run_id) -> None:
-    async with another_session() as other:
+    async with asyncio.timeout(10), another_session() as other:
         await _kill_the_process(other, run_id)
 
 
 async def _replace(sweep_id: int):
     """Another process's sweep of the same collection, from its acquisition to its end: the row it leaves."""
-    async with another_session() as other:
+    async with asyncio.timeout(10), another_session() as other:
         await collections.run_one_collection(other, await other.get(Collection, sweep_id), trigger=TRIGGER_SWEEP)
     return await _outcome(sweep_id)
 
@@ -182,20 +182,65 @@ async def _acquired_and_reclaimed(db, connection, collection_id=None):
     return held
 
 
-async def test_a_worker_that_starts_after_its_run_was_reclaimed_attempts_nothing(db, connection, sweep, jamf, sweeping) -> None:
-    """Run now answers before its task begins. One that begins after the stale window says nothing of the connection,
-    widens no coverage, and leaves the time of the attempt where the reclaim put it: a later one would hold the next
-    scheduled sweep to the rate floor for a sweep that never was."""
-    sweep_id = sweep.id
+@pytest.mark.parametrize("asked", ["Run now", "Sync now"])
+async def test_a_worker_that_starts_after_its_run_was_reclaimed_attempts_nothing(
+    db, connection, sweep, jamf, sweeping, asked
+) -> None:
+    """The request answers before its task begins. One that begins after the stale window says nothing of the connection,
+    widens no coverage, and leaves the time of the last attempt alone: a later one would hold the next scheduled sweep to
+    the rate floor for a sweep that never was. The reclaim marks the collection its run names, and Sync now's names none."""
+    sweep_id, yesterday = sweep.id, datetime.now(UTC) - timedelta(days=1)
+    sweep.last_run_at = yesterday
+    await db.commit()
     await set_sync_status(db, connection, SyncStatus.idle)
-    held = await _acquired_and_reclaimed(db, connection, sweep_id)
-    held_id, held_from = held.id, held.started_at
+    held = await _acquired_and_reclaimed(db, connection, sweep_id if asked == "Run now" else None)
+    held_id, last_attempt = held.id, held.started_at if asked == "Run now" else yesterday
     with pytest.raises(RunReclaimed):
         await collections.run_one_collection(db, sweep, trigger=TRIGGER_MANUAL, run=held)
     await db.refresh(connection)
     assert await _sync_status(db, connection) == "idle"
-    assert (await _outcome(sweep_id))[:2] == (held_from, "failed")
+    assert (await _outcome(sweep_id))[:2] == (last_attempt, "failed")
     assert (await db.get(Run, held_id, populate_existing=True)).coverage_scope is None
+
+
+async def _reclaim_the_run_on(connection_id: int) -> None:
+    async with asyncio.timeout(10), another_session() as other:
+        mine = select(Run.id).where(Run.mdm_connection_id == connection_id, Run.status == "running")
+        await _kill_the_process(other, await other.scalar(mine))
+        assert await runs._reclaim_stale(other) == 1
+
+
+async def test_a_run_reclaimed_as_it_begins_records_no_coverage(db, connection, sweep, jamf, sweeping, monkeypatch) -> None:
+    connection_id, scope = connection.id, collections.collection_scope
+
+    async def reclaimed_meanwhile(*args):
+        await _reclaim_the_run_on(connection_id)
+        return await scope(*args)
+
+    monkeypatch.setattr(collections, "collection_scope", reclaimed_meanwhile)
+    assert not (await collections.run_one_collection(db, sweep, trigger=TRIGGER_SWEEP)).ok
+    async with another_session() as other:
+        (run,) = (await other.scalars(select(Run).where(Run.mdm_connection_id == connection_id))).all()
+        assert (run.status, run.coverage_scope) == ("failed", None)
+
+
+async def test_a_reclaimed_sweep_that_then_fails_does_not_say_so_of_the_connection(db, connection, jamf, monkeypatch) -> None:
+    """Through the real sweep, whose own handler would write `failed` over whatever the replacement left."""
+    connection_id = connection.id
+    ids = await _due_defaults(db, connection)
+
+    async def replaced_and_then_fails(session):
+        await _reclaim_the_run_on(connection_id)
+        async with another_session() as other:
+            await other.execute(update(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id).values(status="idle"))
+            await other.commit()
+        raise RuntimeError("the read failed")
+
+    monkeypatch.setattr(service, "read_tenant_tier", replaced_and_then_fails)
+    row = await db.get(Collection, ids["device_sweep"])
+    assert not (await collections.run_one_collection(db, row, trigger=TRIGGER_SWEEP)).ok
+    await db.refresh(connection)
+    assert await _sync_status(db, connection) == "idle"
 
 
 async def test_a_worker_that_starts_after_its_replacement_is_over_leaves_its_outcome(
@@ -292,10 +337,8 @@ async def test_a_reclaimed_worker_does_not_write_the_connections_last_counts(db,
     theirs = {"status": "idle", "device_count": 4321, "last_sync_at": datetime(2026, 1, 2, tzinfo=UTC)}
 
     async def replaced_first(session, conn):
+        await _reclaim_the_run_on(connection_id)
         async with another_session() as other:
-            mine = select(Run.id).where(Run.mdm_connection_id == connection_id, Run.status == "running")
-            await _kill_the_process(other, await other.scalar(mine))
-            assert await runs._reclaim_stale(other) == 1
             await other.execute(update(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id).values(**theirs))
             await other.commit()
         await sync_state(session, conn)
@@ -385,3 +428,25 @@ async def test_a_collection_deleted_as_its_sweep_ends_leaves_the_run_closed(
     async with another_session() as other:
         assert (await other.get(Run, ran[0])).status == "succeeded"
         assert await other.get(Collection, sweep_id) is None
+
+
+async def test_a_sync_now_whose_only_sweep_is_deleted_as_it_loses_a_mac_keeps_its_result(
+    db, connection, sweep, jamf, monkeypatch
+) -> None:
+    """A Mac that could not be recorded rolls the session back, and there is no row left to read the collection from."""
+    sweep_id, connection_id = sweep.id, connection.id
+    held = (await runs.acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)).run
+
+    async def deleted_and_rolled_back(session, conn, *, run, **kwargs):
+        async with asyncio.timeout(10), another_session() as other:
+            await collections_api.delete_collection(sweep_id, other)
+        await session.execute(
+            text("SELECT 1")
+        )  # a rollback expires what the session holds only where there is something to roll back
+        await session.rollback()
+        await session.refresh(conn)
+        return ConnectionSyncResult(connection_id=connection_id, ok=True, device_count=2, devices_failed=1)
+
+    monkeypatch.setattr(collections, "sweep_jamf_connection", deleted_and_rolled_back)
+    result = await collections.run_enabled_collections(db, connection, trigger=TRIGGER_MANUAL, run=held)
+    assert (result.ok, result.devices_failed, result.collection_id) == (True, 1, sweep_id)

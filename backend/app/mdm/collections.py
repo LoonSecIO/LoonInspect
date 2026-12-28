@@ -340,9 +340,8 @@ async def run_one_collection(
     # touching an expired attribute under asyncio raises instead of lazily refreshing,
     # which would turn the reclaim's orderly abort into a crash.
     job_id, connection_id, collection_id = str(run.id), connection.id, collection.id
-    # When this attempt began, for the record: its run's start, until the run is seen to be this
-    # process's still.
-    run_started = attempted = run.started_at
+    run_started = run.started_at
+    attempted = False
     # The success mark as it stands *before* this attempt, read here for the same reason
     # as the three above and one more: a sweep that tolerates an isolated device failure
     # rolls the session back mid-flight and returns ok, so by the time the accounting
@@ -354,7 +353,7 @@ async def run_one_collection(
             # A task can begin after its run was reclaimed. It has then attempted nothing.
             await hold_run(db)
             await db.commit()
-            attempted = started
+            attempted = True
             if collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
                 poll = collection.kind == KIND_RECENT
                 if poll or (collection.frequency == "daily" and run.collection_id == collection.id):
@@ -425,7 +424,8 @@ async def run_one_collection(
             # Not over a newer outcome: the run that replaced this one can be over before its
             # worker wakes. The reclaim's own mark is the run's start.
             if held is not None and (held.last_run_at is None or held.last_run_at <= run_started):
-                held.last_run_at = attempted
+                if attempted:  # else the rate floor would hold the next sweep to one that never was
+                    held.last_run_at = started
                 held.last_run_status = "failed"
                 held.last_run_summary = {
                     "jobId": job_id,
@@ -486,6 +486,7 @@ async def run_enabled_collections(
         logger.info("connection has no enabled device sweep", extra={"connection_id": connection.id})
         return ConnectionSyncResult(connection_id=connection.id, skipped=True)
 
+    only = sweeps[0].id if len(sweeps) == 1 else None  # read now: it can be deleted while it runs
     results: list[ConnectionSyncResult] = []
     for row in sweeps:
         if results:
@@ -515,7 +516,7 @@ async def run_enabled_collections(
         also_said_as=failed[0].also_said_as if len({r.error for r in failed}) == 1 else (),
         observations=observations,
         group_count=sum(r.group_count for r in results),
-        collection_id=sweeps[0].id if len(sweeps) == 1 else None,
+        collection_id=only,
     )
 
 
