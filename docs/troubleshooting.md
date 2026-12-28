@@ -2387,12 +2387,20 @@ nothing is retried.
 > client secret in its body, and http puts it on the wire in clear. Set
 > ALLOW_INSECURE_MDM_BASE_URL=true to accept that for a lab instance.
 
-A run uses a saved Base URL only if a save would accept its scheme, its form and any address
-written in it. (What a hostname resolves to is judged only by the save and by **Test connection**:
-a run still contacts a name that now leads to an address those two refuse.) So a connection saved
-as `http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off, and
-one saved before the address rules existed stops if its URL breaks them; the end of the sentence
-says which rule. The credential is fine → step 6.
+A run checks the saved Base URL's scheme, form and literal address. A connection saved as
+`http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off.
+The end of the sentence says which rule applies. The credential is fine → step 6.
+
+If the run says *the Base URL resolves to a blocked address*, go to step 7.
+This check happens when opening a network connection.
+The Settings page can still look healthy because loading the page does no DNS lookup.
+For a Jamf Pro sign-in kept ready between runs, look for *could not renew the Jamf Pro
+sign-in* in the backend log. The renewal retries automatically.
+
+If **Test connection** instead says *could not verify the Jamf Pro server address* or
+*could not reach Addigy*, the network connection may have dropped before the address
+could be read. Check network access from the server and retry. A dropped connection
+follows the usual network retries and does not count as a blocked address.
 
 An Addigy connection (preview) is held to the same rule. Its sentence ends *nothing is sent to
 Addigy*, and for `http://` it goes on: *The address must use https: Addigy's API token goes out with every
@@ -2461,6 +2469,18 @@ Read it against the two neighbours it is easy to confuse:
      LoonInspect.app the file is `~/Library/Application Support/LoonInspect/.env`, which is not
      there until you make it; then quit and reopen LoonInspect.
    - **Or stop using the connection** → step 4.
+7. **Check the server address.** Open **Settings › Connections**, edit the affected Jamf Pro
+   or Addigy connection and run **Test connection**. Check the spelling of the Base URL.
+   If it needs changing, follow step 6. If it is correct, keep the credential.
+   - Ask the network administrator to check all IPv4 and IPv6 answers and hosts file entries
+     on the machine or container running LoonInspect. One blocked answer stops the request,
+     even alongside a working one. Correct any stale or local-only entries for that server.
+     A private address for on-premises Jamf Pro is supported.
+   - If you use an outbound proxy, confirm the proxy can resolve and reach the MDM server.
+     Check whether `NO_PROXY` sends this host directly. For a direct connection LoonInspect
+     must also be able to verify the address at the other end.
+   - After correcting the address or network settings, repeat **Test connection** and **Sync now**.
+     If the address still cannot be verified, report the run ID and time using §8.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -2471,7 +2491,7 @@ this failure today*). **Sync now** and **Update this device** count as one more 
 either does not send the alert again: read the run it starts. A read that Jamf Pro refuses, such as
 one without **Read Computers** (§1 step 2), is held to the same one a day, for sweeps, webhooks and
 both buttons together. So the silence after the first alarm is not the problem clearing:
-the connection's row is what says whether it is fixed.
+check the next run to confirm recovery.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
 credential or the Base URL is unusable, a connection answers `503` to every callback it would

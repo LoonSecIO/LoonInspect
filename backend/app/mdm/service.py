@@ -332,12 +332,9 @@ async def sweep_jamf_connection(
         # rest of the work (app.mdm.collections.run_one_collection).
         raise
     except CredentialUnusable as exc:
-        # The stored credential is not a credential (#393). Its own clause, above the
-        # generic handler, for three reasons: the sentence is the whole diagnosis so
-        # there is no traceback worth logging, nothing was fetched so there is no
-        # accounting to report, and it will happen again on the next tick and every tick
-        # after — which is what `standing` tells `finish` about the outbox. A base URL no
-        # save would accept now (`BaseUrlRefused`) is refused here too.
+        # Standing refusals (#393) carry their whole diagnosis. A stored credential or URL can
+        # fail before a client exists. An address check can also stop a reconnect mid-sweep,
+        # after the client has counted requests for the recent-activity report.
         await db.rollback()
         logger.warning(
             "jamf sweep refused: %s",
@@ -347,7 +344,12 @@ async def sweep_jamf_connection(
         await db.refresh(connection)
         await set_sync_status(db, connection, SyncStatus.failed)
         return ConnectionSyncResult(
-            connection_id=connection_id, ok=False, error=str(exc), collection_id=collection_id, standing=True
+            connection_id=connection_id,
+            ok=False,
+            error=str(exc),
+            collection_id=collection_id,
+            observations={"requests": client.request_count} if client is not None else {},
+            standing=True,
         )
     except SweepFailureThresholdExceeded as exc:
         # No rollback here: the device loop rolled back the last failing device before
