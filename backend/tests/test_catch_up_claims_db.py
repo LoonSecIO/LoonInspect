@@ -498,6 +498,42 @@ async def test_a_run_whose_start_fails_is_not_held(db, connection, monkeypatch):
     assert not runs._held
 
 
+async def test_a_tick_whose_commit_is_answered_after_the_whole_stop_ends_quietly(db, connection, monkeypatch, caplog):
+    """The commit landed and its run was closed. The scheduler's shutdown cancels the tick that still waits for the answer."""
+    (row,) = await due_rows(db, connection)
+    ticks, reached, answer = [], asyncio.Event(), asyncio.Event()
+
+    @runs.ends_at_stop
+    async def tick():
+        ticks.append(asyncio.current_task())
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as session:
+            commit = session.commit
+
+            async def unanswered():
+                await commit()
+                if runs._held:
+                    reached.set()
+                    await answer.wait()
+
+            monkeypatch.setattr(session, "commit", unanswered)
+            await collections.tick_tenant(session, NOW)
+
+    scheduler = AsyncIOScheduler()
+    scheduler.add_job(tick, next_run_time=datetime.now(UTC))
+    scheduler.start()
+    await asyncio.wait_for(reached.wait(), 10)
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.1)
+    scheduler.pause()
+    assert [await runs.stop_held_runs(), await runs.stop_held_runs()] == [1, 0]
+    scheduler.shutdown()
+    await asyncio.sleep(0.01)
+    assert ticks[0].cancelling() == 3
+    answer.set()
+    await asyncio.wait_for(ticks[0], 5)
+    assert not [record for record in caplog.records if record.name.startswith("apscheduler") and record.levelname == "ERROR"]
+    assert (await db.scalars(select(Run.status).where(Run.collection_id == row.id))).all() == ["interrupted"]
+
+
 @pytest.mark.parametrize("answered", ["before the scheduler stops", "after"])
 async def test_the_applications_stop_spends_no_turn_of_a_tick_waiting_in_its_claim(db, connection, read, answered):
     """Its shutdown, step by step, with another session holding the row: the tick holds no run yet for the first stop to end."""
@@ -635,6 +671,10 @@ async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db
     alarms = EventOutbox.event_type == "run.failed", EventOutbox.payload["jobID"].astext == str(job)
     assert await db.scalar(select(func.count(EventOutbox.id)).where(*alarms)) == 0
     assert await db.scalar(select(func.count(PostureSnapshot.id)).where(PostureSnapshot.full_sweep_run_id == job)) == 0
+    # Nor is it a poll that failed: the daily report counts none, and the first one to be made reads the usual window.
+    assert await db.scalar(select(Run.coverage_scope).where(Run.id == job)) is None
+    if kind == "recent_activity":
+        assert (await collections.collection_scope(db, row, NOW))["start"] == (NOW - timedelta(minutes=17)).isoformat()
     await db.refresh(row)
     assert (row.last_run_at, row.last_run_status) == (None, None)
 
