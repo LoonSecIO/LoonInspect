@@ -2389,11 +2389,16 @@ A run checks the saved Base URL's scheme, form and literal address. A connection
 `http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off.
 The end of the sentence says which rule applies. The credential is fine → step 6.
 
-If the run says *the Base URL resolves to a blocked address* or *could not verify the
-… server address*, go to step 7. This check happens when opening a network connection.
+If the run says *the Base URL resolves to a blocked address*, go to step 7.
+This check happens when opening a network connection.
 The Settings page can still look healthy because loading the page does no DNS lookup.
 For a Jamf Pro sign-in kept ready between runs, look for *could not renew the Jamf Pro
 sign-in* in the backend log. The renewal retries automatically.
+
+If **Test connection** instead says *could not verify the Jamf Pro server address* or
+*could not reach Addigy*, the network connection may have dropped before the address
+could be read. Check network access from the server and retry. A dropped connection
+follows the usual network retries and does not count as a blocked address.
 
 An Addigy connection (preview) is held to the same rule. Its sentence ends *nothing is sent to
 Addigy*, and for `http://` it goes on: *The address must use https: Addigy's API token goes out with every
@@ -2466,7 +2471,8 @@ Read it against the two neighbours it is easy to confuse:
    or Addigy connection and run **Test connection**. Check the spelling of the Base URL.
    If it needs changing, follow step 6. If it is correct, keep the credential.
    - Ask the network administrator to check all IPv4 and IPv6 answers and hosts file entries
-     on the machine or container running LoonInspect. One blocked answer stops the request.
+     on the machine or container running LoonInspect. One blocked answer stops the request,
+     even alongside a working one. Correct any stale or local-only entries for that server.
      A private address for on-premises Jamf Pro is supported.
    - If you use an outbound proxy, confirm the proxy can resolve and reach the MDM server.
      Check whether `NO_PROXY` sends this host directly. For a direct connection LoonInspect

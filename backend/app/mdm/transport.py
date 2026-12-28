@@ -22,8 +22,11 @@ def connection_checks(provider: str) -> dict[str, list[Callable[[httpx.Request],
     A pooled socket already has a checked peer. A fresh socket, even for a retry on a held sign-in,
     needs a new decision. Keep the trace local to the request so concurrent connections cannot share it.
     """
-    check = "Check DNS and the Base URL in Settings › Connections, then run Test connection."
-    blocked = f"LoonInspect stopped the {provider} request because the Base URL resolves to a blocked address. {check}"
+    blocked = (
+        f"LoonInspect stopped the {provider} request because the Base URL resolves to a blocked address. "
+        "Every IPv4 and IPv6 answer must be allowed. Check DNS and the Base URL in Settings › Connections, "
+        "then run Test connection."
+    )
 
     async def on_request(request: httpx.Request) -> None:
         url = request.url
@@ -51,7 +54,11 @@ def connection_checks(provider: str) -> dict[str, list[Callable[[httpx.Request],
                 if address is None or blocked_address_reason(address):
                     await stream.aclose()
                     if address is None:
-                        raise MdmAddressRefused(f"LoonInspect could not verify the {provider} server address. {check}")
+                        # A reset can leave no peer to inspect. Treat it like any other dropped connection.
+                        raise httpx.ReadError(
+                            f"LoonInspect could not verify the {provider} server address. "
+                            "Check network access and retry Test connection."
+                        )
                     raise MdmAddressRefused(blocked)
 
         request.extensions["trace"] = trace

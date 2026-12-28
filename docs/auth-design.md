@@ -768,6 +768,11 @@ also check DNS. Each new TCP connection repeats that bounded check (`app/mdm/tra
 a reconnect during a run or a Jamf sign-in renewal. An open connection can serve another webhook
 without another lookup. Any blocked answer stops the request, including one among allowed answers.
 
+The 2026-12-28 decision replaces the 2026-12-24 default of checking DNS only on save and
+**Test connection**. Refusing a name with both allowed and blocked answers keeps the outcome
+independent of address selection. An operator must correct those records before syncing.
+Checking on connect limits the wait to new sockets.
+
 A direct connection also checks its actual peer before TLS or HTTP. The transport keeps the original
 hostname for certificate verification. With an outbound proxy, a missing local DNS answer is allowed
 and the proxy controls resolution and access at its end. The local check can add up to two seconds

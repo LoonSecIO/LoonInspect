@@ -13,12 +13,15 @@ import asyncio
 import json
 import socket
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpcore
 import pytest
 
 from app.core.config import Settings, settings
 from app.core.egress import refuse_blocked_resolution
+from app.mdm import service
+from app.mdm.addigy import client as addigy
 from app.mdm.addigy.connection import client_for_run as addigy_client
 from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import check_connection, get_mdm_client, keep_sign_in
@@ -136,6 +139,7 @@ async def test_a_run_checks_every_answer_before_connecting(network, provider):
             async with client.http() as http:
                 await client.identify(http)
     assert "Settings › Connections" in str(refused.value) and "DNS" in str(refused.value)
+    assert "Every IPv4 and IPv6 answer must be allowed" in str(refused.value)
     assert "secret" not in str(refused.value) and "not-a-real-token" not in str(refused.value)
     assert network.lookups == ["xn--fa-hia.example"] * 2
     assert not network.connects and not network.writes
@@ -201,15 +205,57 @@ async def test_cancelling_a_lookup_releases_the_shared_sign_in(network, monkeypa
 
 
 @pytest.mark.parametrize("provider", [MdmProvider.jamf, MdmProvider.addigy])
-@pytest.mark.parametrize("peer", ["127.0.0.1", None])
-async def test_test_connection_checks_the_actual_peer_before_writing(network, provider, peer):
-    network.peer = peer
+async def test_test_connection_checks_the_actual_peer_before_writing(network, provider):
+    network.peer = "127.0.0.1"
     url = "https://mdm.example"
     row = _row(url) if provider is MdmProvider.jamf else _addigy(url)
     result = await check_connection(provider, url, json.loads(row.credentials_encrypted), None)
     assert not result.success and "Check DNS" in result.message
     assert result.audit_fields == {"reason": "blocked_base_url"}
     assert network.closed and not network.tls and not network.writes
+
+
+@pytest.mark.parametrize("provider", [MdmProvider.jamf, MdmProvider.addigy])
+async def test_a_lost_peer_is_unreachable_and_never_receives_a_request(network, provider, monkeypatch):
+    monkeypatch.setattr(addigy, "_RETRY_BASE_SECONDS", 0)
+    monkeypatch.setattr(addigy, "_SECONDS_BETWEEN_REQUESTS", 0)
+    network.peer = None
+    url = "https://mdm.example"
+    row = _row(url) if provider is MdmProvider.jamf else _addigy(url)
+    result = await check_connection(provider, url, json.loads(row.credentials_encrypted), None)
+    assert not result.success and result.audit_fields == {"reason": "unreachable"}
+    assert network.closed == (1 if provider is MdmProvider.jamf else 3)
+    assert not network.tls and not network.writes
+
+
+async def test_a_lost_peer_gets_the_usual_jamf_retry(network):
+    from app.mdm.jamf.errors import JamfSignInError
+
+    network.peer = None
+    with pytest.raises(JamfSignInError):
+        await get_mdm_client(_row("https://jamf.example")).sign_in()
+    assert network.closed == 2 and not network.tls and not network.writes
+
+
+async def test_a_refused_reconnect_keeps_the_sweeps_request_count(network, monkeypatch):
+    # The sign-in and version read succeed. The next aperture read needs a fresh connection.
+    network.replies.append(_reply(version="11").replace(b"200 OK", b"200 OK\r\nConnection: close"))
+    row = _row("https://jamf.example")
+    monkeypatch.setattr(service, "read_tenant_tier", AsyncMock())
+    monkeypatch.setattr(service, "set_sync_status", AsyncMock())
+    lookup = asyncio.get_running_loop().getaddrinfo
+
+    async def answers(*args, **kwargs):
+        if network.lookups:
+            network.answers = ["::1"]
+        return await lookup(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", answers)
+    result = await service.sweep_jamf_connection(AsyncMock(), row, trigger="schedule")
+    assert not result.ok and result.standing and "blocked address" in result.error
+    assert result.observations == {"requests": 3}
+    assert b"GET /api/v1/jamf-pro-version" in b"".join(network.writes)
+    assert len(network.connects) == 1
 
 
 async def test_proxy_only_dns_and_a_local_proxy_are_supported(network, monkeypatch):
