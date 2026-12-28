@@ -215,6 +215,30 @@ async def test_a_task_cancelled_twice_by_the_stop_reports_only_another_cancellat
     assert holding.done() and holding.cancelled() is (another != "none")
 
 
+async def test_only_what_the_schedulers_shutdown_cancels_is_counted_as_the_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three tasks outlast the stop. It cancels one, and somebody else the others, just before it and after."""
+    release = {name: asyncio.Event() for name in ("cancelled", "before", "after")}
+
+    @runs.ends_at_stop
+    async def starting(name: str) -> None:
+        async with runs.entered(_run()):
+            await runs._whole(release[name].wait())
+
+    tasks = {name: asyncio.create_task(starting(name)) for name in release}
+    await asyncio.sleep(0.01)
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
+    await runs.stop_held_runs()
+    loop = asyncio.get_running_loop()
+    loop.call_soon(tasks["before"].cancel)
+    await runs.cancel_for_stop(lambda: loop.call_soon(tasks["cancelled"].cancel))
+    tasks["after"].cancel()
+    for event in release.values():
+        event.set()
+    await asyncio.wait(tasks.values(), timeout=5)
+    assert {name for name, task in tasks.items() if task.cancelled()} == {"before", "after"}
+    assert all(task.done() for task in tasks.values())
+
+
 @pytest.mark.parametrize("stops", [1, 2])
 async def test_a_timeout_that_runs_out_as_the_stop_comes_is_not_another_cancellation(
     monkeypatch: pytest.MonkeyPatch, stops: int

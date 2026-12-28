@@ -553,10 +553,9 @@ async def test_the_applications_stop_spends_no_turn_of_a_tick_waiting_in_its_cla
         if answered != "after":
             await other.commit()
             await asyncio.sleep(0.05)
-        scheduler.shutdown()
+        await runs.cancel_for_stop(scheduler.shutdown)
         await other.commit()
         await asyncio.sleep(0.05)
-    await runs.stop_held_runs()
     runs.allow_runs()
     assert read == [] and await untouched(db, row)
 

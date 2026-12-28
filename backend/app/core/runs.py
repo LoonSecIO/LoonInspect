@@ -1429,13 +1429,14 @@ async def _close_interrupted(db: AsyncSession, ending: list[tuple[uuid.UUID, _He
 
 async def cancel_for_stop(cancel: Callable[[], None]) -> None:
     """Call `cancel`, and count what it cancels, of the tasks the stop had cancelled already, as the stop's: the scheduler's
-    shutdown, which cancels a tick that outlasted both of the stop's waits, on the loop's next step."""
-    before = {task: task.cancelling() for task in _cancelled}
+    shutdown, which cancels a tick that outlasted both of the stop's waits. It does so in a callback of the loop's, so the
+    count before it is taken in the callback just ahead, and the one after it in the step just behind: no task runs in between."""
+    before: dict[asyncio.Task, int] = {}
+    asyncio.get_running_loop().call_soon(lambda: before.update({task: task.cancelling() for task in _cancelled}))
     cancel()
     await asyncio.sleep(0)
     for task, count in before.items():
-        if task in _cancelled:
-            _cancelled[task] += task.cancelling() - count
+        _cancelled[task] += task.cancelling() - count
 
 
 def stop_cancelled() -> bool:
