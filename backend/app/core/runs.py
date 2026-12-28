@@ -1050,6 +1050,7 @@ async def acquire(
     due_at: datetime | None = None,
     actor_label: str | None = None,
     on_acquired: Callable[[Run], None] | None = None,
+    claim: Callable[[], Awaitable[None]] | None = None,
 ) -> Acquisition:
     """Take the run lock for this connection and class, or report who holds it.
 
@@ -1063,6 +1064,9 @@ async def acquire(
     not `uuid.uuid4()`, since #225: `jobID` — this same value — is a correlation key on
     the wire now, and a fan-out sourcetype's `eventstats max(jobID) by serialNumber`
     needs an id that sorts by creation time to mean anything.
+
+    `claim` is awaited with the lock taken and nothing committed, so what it writes stands or
+    falls with the run. An exception from it gives up both.
     """
     # A losing caller owns its transaction and must finish it promptly: a raced
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
@@ -1091,6 +1095,8 @@ async def acquire(
             async with db.begin_nested():
                 db.add(run)
                 await db.flush()
+                if claim is not None:
+                    await claim()
         except IntegrityError as exc:
             cause = getattr(exc.orig, "__cause__", None)
             if getattr(cause, "constraint_name", None) != "uq_run_active_lock":

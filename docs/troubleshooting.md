@@ -7585,20 +7585,26 @@ LoonInspect tab that was already open stays signed in until it is reloaded, so c
 
 ## 60. "Needs Attention says *Nothing started it*, or that collections came due and nothing started them"
 
-A collection is more than an hour past its due time and no run has started for it. It is still due:
+A collection is more than an hour past its due time, and its scheduled run has not started. It is still due:
 it runs once when its turn comes, for the latest time it was due. Changing when it runs, or switching
-it off, gives up that turn.
+it off, gives up that turn. A run by hand counts only once it has succeeded, so this can show while one is
+running, or after one that failed.
 
 1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
-   those ahead of it. If a connection in **Settings › Connections** reads *Syncing...*, this message goes
-   away as the queue reaches each collection. A server with more than one organization runs them in turn too,
-   and another organization's sync does not show here.
-2. **Did someone just run it, and did that fail?** Then its *Last run* reads failed, a short while ago. The
-   schedule tries it again an hour after that attempt, or 15 minutes after for group definitions.
+   those ahead of it, and for any run its own connection has going. If a connection in **Settings ›
+   Connections** reads *Syncing...*, this message goes away as the queue reaches each collection. A server with
+   more than one organization runs them in turn too, and another organization's sync does not show here.
+2. **Did its last run just fail?** Then its *Last run* reads failed. The schedule tries it again at the
+   earliest an hour after that run began, 15 minutes after for group definitions, and at the next minute for
+   recent activity, once those ahead of it are done.
 3. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
    `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
-4. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
+4. **Can it read the schedule?** `docker compose logs app --since 2h | grep "cannot read its schedule"` has a
+   line each minute, with the collection's id, for one whose time zone or frequency this version does not
+   know, as after going back to an older version. Edit that collection under **Settings › Connections** and
+   save it with a frequency from the list and a time zone such as `America/Chicago`.
+5. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
    line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
    (**LoonInspect › Show Logs in Finder**).
-5. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
+6. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
    `GET /api/mdm/connections/<id>/collections`.

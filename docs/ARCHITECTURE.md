@@ -18,8 +18,9 @@ a second MDM plugs into.
    due; `app.mdm.collections.claim_due` claims each with one conditional UPDATE
    (`WHERE next_due_at <= now`) that advances `next_due_at`. Two processes both issue it;
    one changes a row and runs it, the other changes nothing and moves on. Each is claimed
-   when its turn comes, not when the tick begins, so one still waiting when the server stops
-   stays due. A collection whose connection is inactive is claimed and marked skipped, never run.
+   when its turn comes, not when the tick begins, and in the transaction that takes its run,
+   so one that has not started when the server stops stays due. A collection whose connection
+   is inactive is claimed and marked skipped, never run.
 4. **The run row is the mutex.** Acquiring a run *is* taking the lock: an INSERT against
    the partial unique index `uq_run_active_lock` on
    `(tenant_id, mdm_connection_id, lock_class)` where the run is `running` and its lock

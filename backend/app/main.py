@@ -835,6 +835,11 @@ async def _application_lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.pause()
     await stop_held_runs(last=True)
+    # At once: that was the last stop, and lets runs start again. This cancels a tick still waiting
+    # on the database, before it could claim a collection for a run nobody would end.
+    if scheduler.running:
+        scheduler.shutdown()
+        logger.info("scheduler stopped")
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
     await agent_runs.stop_all()
@@ -844,10 +849,6 @@ async def _application_lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-
-    if scheduler.running:
-        scheduler.shutdown()
-        logger.info("scheduler stopped")
 
     # Every Perpetual cache renewal stopped and every pooled connection to Jamf closed,
     # rather than left for the event loop to find mid-teardown (#412).
