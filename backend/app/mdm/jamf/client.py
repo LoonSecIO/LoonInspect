@@ -42,6 +42,7 @@ from app.mdm.jamf.contract import (
 )
 from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, json_object
 from app.mdm.jamf.sign_in import HeldSignIn, TokenState, clock
+from app.mdm.transport import MdmAddressRefused, connection_checks
 from app.schemas.payload import (
     MdmProvider,
     NormalizedApp,
@@ -290,7 +291,7 @@ class JamfClient:
         user_agent_override: str | None = None,
         held: HeldSignIn | None = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = base_url.strip().rstrip("/")
         self._client_id = client_id
         self._client_secret = client_secret
         self._user_agent_override = user_agent_override
@@ -344,7 +345,7 @@ class JamfClient:
             async with self._held.lease() as client:
                 yield client
         else:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, event_hooks=connection_checks("Jamf Pro")) as client:
                 yield client
 
     async def sign_in(self) -> None:
@@ -529,7 +530,7 @@ class JamfClient:
         confirm the exchange worked; `scope` is the one Jamf sometimes adds. A body that
         is not a JSON object is not a token response at all, and saying so is the
         caller's cue that the URL is wrong."""
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, event_hooks=connection_checks("Jamf Pro")) as client:
             response = await client.post(
                 f"{self._base_url}/api/oauth/token",
                 data={
@@ -602,6 +603,9 @@ class JamfClient:
             async with asyncio.TaskGroup() as group:
                 tasks = [group.create_task(coroutine) for coroutine in coroutines]
         except BaseExceptionGroup as eg:
+            # Several new connections in the same wave can meet the same address refusal.
+            if all(isinstance(exc, MdmAddressRefused) for exc in eg.exceptions):
+                raise eg.exceptions[0] from eg
             # The single real cause reads better on the run row than the group wrapper.
             if len(eg.exceptions) == 1 and isinstance(eg.exceptions[0], Exception):
                 raise eg.exceptions[0] from eg

@@ -24,6 +24,7 @@ from app.mdm.addigy.errors import (
     AddigyUnreachable,
     AddigyWrongOrganization,
 )
+from app.mdm.transport import connection_checks
 
 API_PATH = "/api/v2"
 _SECONDS_BETWEEN_REQUESTS = 0.1
@@ -74,7 +75,7 @@ class AddigyClient:
     @asynccontextmanager
     async def http(self) -> AsyncIterator[httpx.AsyncClient]:
         # Redirects stay off: following one would send the token to an address nobody saved.
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, event_hooks=connection_checks("Addigy")) as client:
             yield client
 
     async def _ask(self, http: httpx.AsyncClient, read: Read, method: str, path: str, body: Mapping | None = None) -> Any:
