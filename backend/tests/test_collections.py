@@ -1154,18 +1154,23 @@ async def test_a_connection_made_inactive_after_its_turn_was_judged_is_not_conta
     assert sweep.next_due_at > now
 
 
-async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes_with_why(db, connection, jamf: FakeJamf) -> None:
+@pytest.mark.parametrize("kind", ["device_sweep", "recent_activity"])
+async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes_with_why(
+    db, connection, jamf: FakeJamf, kind
+) -> None:
     """Run now took its run while the connection was active, then the connection was made
     inactive before the background task started. The task does not contact Jamf, and the
     run the person is watching closes failed with the reason rather than succeeding with
-    nothing in it."""
+    nothing in it. A failed full sweep is a point in the fleet's history, and a poll is not."""
     from app.api.collections import _run_collection_task
     from app.core.context import system_actor_for
     from app.core.runs import LOCK_DEVICE_SWEEP, STATUS_FAILED, TRIGGER_MANUAL, acquire
     from app.core.tenancy import OPERATIONAL_TENANT_ID
-    from app.models.schema import Run
+    from app.models.schema import Collection, PostureSnapshot, Run
 
     ids = await _due_defaults(db, connection)
+    (await db.get(Collection, ids["device_sweep"])).kind = kind
+    await db.commit()
     acquisition = await acquire(
         db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP, collection_id=ids["device_sweep"]
     )
@@ -1180,6 +1185,8 @@ async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes
     run = await db.get(Run, job_id, populate_existing=True)
     assert run.status == STATUS_FAILED, f"the run was left {run.status}"
     assert "inactive" in run.error and "Settings › Connections" in run.error
+    points = await db.scalar(select(func.count(PostureSnapshot.id)).where(PostureSnapshot.full_sweep_run_id == job_id))
+    assert bool(points) is (kind == "device_sweep")
 
 
 # --- GET /api/mdm/collections: the tenant-wide list (#106) -----------------------------

@@ -1042,17 +1042,15 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
 
 async def _whole(work: Coroutine[object, object, None]) -> None:
     """Await `work` to its end, and only then a cancellation that came meanwhile. A commit cancelled on its way can still
-    land, after the stop has looked for its run and found none. The process stops twice, and each time cancels and waits:
-    this holds out for as long as both do, and no longer."""
+    land, after the stop has looked for its run and found none. How long to wait for it is the stop's to say, each time it
+    is called; a loop that closes cancels `work` too, which ends this."""
     task = asyncio.create_task(work)
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
-        clock = asyncio.get_running_loop().time
-        until = clock() + 2 * _STOP_SETTLE_SECONDS
-        while not task.done() and clock() < until:
+        while not task.done():
             with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.wait([task], timeout=until - clock())
+                await asyncio.wait([task])
         raise
 
 
@@ -1170,8 +1168,8 @@ _held: dict[uuid.UUID, _Held] = {}
 # The runs the stop has taken from their tasks and not yet closed. Apart from `_held`, because a
 # cancelled task leaves `entered` — and so `_held` — before the stop reaches its row.
 _ending: dict[uuid.UUID, _Held] = {}
-# The tasks the stop cancelled, so their frames can tell its cancellation from anyone else's.
-_cancelled: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
+# The tasks the stop cancelled, and how often, so their frames can tell its cancellations from anyone else's.
+_cancelled: weakref.WeakKeyDictionary[asyncio.Task, int] = weakref.WeakKeyDictionary()
 # From the first `stop_held_runs` until `allow_runs`, the last thing the application's shutdown does.
 _stopping = False
 
@@ -1192,7 +1190,7 @@ def _end_for_stop(run_id: uuid.UUID, held: _Held) -> None:
     """Hand one held run to the stop: its row is the stop's to close, and its task is cancelled."""
     _ending[run_id] = held
     if held.task is not None and not held.task.done():
-        _cancelled.add(held.task)
+        _cancelled[held.task] = _cancelled.get(held.task, 0) + 1
         held.task.cancel()
 
 
@@ -1303,7 +1301,8 @@ async def stop_held_runs() -> int:
     the first call. Runs stay refused from the first call until `allow_runs`.
 
     Each held task is cancelled where it stands, but for the commit that takes a scheduled run, which
-    is finished first (`_whole`), and given a moment to unwind; what its run had committed stays.
+    is finished first (`_whole`), and given a moment to unwind; what its run had committed stays. A
+    commit that outlasts the first call's wait is waited for again, and its run looked for again, by the second.
     Then each row still `running` is closed `interrupted`, with its sentence on
     the row and in its log, and the release is committed before anything else is written — a
     finished row, not a stale one, so the next acquisition starts at once. Nothing reaches the
@@ -1312,7 +1311,8 @@ async def stop_held_runs() -> int:
     next sweep. The collection keeps its last outcome: an interruption is neither a failure for
     Needs Attention to raise nor a success, and its schedule decides when it runs again.
 
-    A row the stop cannot close stays `running`, and the next start reclaims it as before.
+    A row the stop cannot close, or one committed after the last look, stays `running`, and the next
+    start reclaims it as before.
     """
     global _stopping
     _stopping = True
@@ -1414,7 +1414,7 @@ async def _close_interrupted(db: AsyncSession, ending: list[tuple[uuid.UUID, _He
 
 
 def stop_cancelled() -> bool:
-    """Whether the cancellation unwinding this task is the stop's, taken back if so (#1089).
+    """Whether the cancellation unwinding this task is the stop's, taken back if so, each time it was made (#1089).
 
     For the frame at the top of a task that performs runs. True: the stop is closing this
     task's run as interrupted, and the task ends here, quietly, rather than reporting a crash
@@ -1423,8 +1423,9 @@ def stop_cancelled() -> bool:
     task = asyncio.current_task()
     if task is None or task not in _cancelled:
         return False
-    _cancelled.discard(task)
-    return task.uncancel() == 0
+    for _ in range(_cancelled.pop(task)):
+        task.uncancel()
+    return task.cancelling() == 0
 
 
 def ends_at_stop(work: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:

@@ -310,21 +310,17 @@ async def run_one_collection(
 
     # An inactive connection is not contacted: no run acquired, no sign-in, no request.
     # `claim_due` already leaves such a connection's collections out; this is the second
-    # look, for a connection made inactive since (or after Run now / Sync now
-    # answered 202) and before this frame reached it. The last is once the run has its lock.
-    if paused := await _paused_now(db, connection):
+    # look, for a connection made inactive since. The last is once the run has its lock, and
+    # is the only one a run handed in needs.
+    if run is None and (paused := await _paused_now(db, connection)):
         logger.info(
             "collection not run: %s",
             paused,
             extra={"collection_id": collection.id, "connection_id": connection.id, "trigger": trigger},
         )
-        if run is None:
-            # Nothing acquired and nothing claimed. The next tick records the reason on the
-            # row — or runs it, if the connection was made active again in between.
-            return ConnectionSyncResult(connection_id=connection.id, skipped=True, collection_id=collection.id)
-        # A run handed in was acquired for someone who asked while the connection was
-        # active, and is the jobID they are watching: it closes failed, with the reason.
-        return ConnectionSyncResult(connection_id=connection.id, ok=False, error=paused, collection_id=collection.id)
+        # Nothing acquired and nothing claimed. The next tick records the reason on the
+        # row — or runs it, if the connection was made active again in between.
+        return ConnectionSyncResult(connection_id=connection.id, skipped=True, collection_id=collection.id)
 
     owned = run is None
     if run is None:
@@ -374,19 +370,22 @@ async def run_one_collection(
             await db.commit()
             paused = _paused_reason(connection.id, connection.provider, connection.is_active, connection.retired_at)
             attempted = not paused
+            poll = collection.kind == KIND_RECENT
+            daily = collection.kind == KIND_DEVICE_SWEEP and collection.frequency == "daily"
+            if poll or (daily and run.collection_id == collection.id):
+                # For a refused run too: `finish` tells a poll from a full sweep by it.
+                run.coverage_scope = await collection_scope(db, collection, started)
+                if poll and due_at:
+                    run.coverage_scope = {
+                        **run.coverage_scope,
+                        "scheduleLagSeconds": max(0, (started - due_at).total_seconds()),
+                    }
+                fence_write(db)
+                await db.commit()
             if paused:
+                # The jobID a person who asked for it is watching: it closes failed, with the reason.
                 result = ConnectionSyncResult(connection_id=connection.id, ok=False, error=paused, collection_id=collection.id)
             elif collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
-                poll = collection.kind == KIND_RECENT
-                if poll or (collection.frequency == "daily" and run.collection_id == collection.id):
-                    run.coverage_scope = await collection_scope(db, collection, started)
-                    if poll and due_at:
-                        run.coverage_scope = {
-                            **run.coverage_scope,
-                            "scheduleLagSeconds": max(0, (started - due_at).total_seconds()),
-                        }
-                    fence_write(db)
-                    await db.commit()
                 await set_sync_status(db, connection, SyncStatus.syncing)
                 if connection.provider == MdmProvider.addigy.value:
                     result = await sweep_addigy_connection(db, connection, trigger=trigger, collection_id=collection.id, run=run)

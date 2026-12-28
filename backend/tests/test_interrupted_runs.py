@@ -187,6 +187,34 @@ async def test_a_cancellation_that_is_not_the_stops_still_escapes() -> None:
         await sweeping
 
 
+@pytest.mark.parametrize("another", [False, True])
+async def test_a_task_the_stop_cancels_twice_reports_nothing_but_another_cancellation(
+    monkeypatch: pytest.MonkeyPatch, another: bool
+) -> None:
+    """The process stops twice, and a task that outlasts the first call's wait is cancelled by both."""
+    reached, first = asyncio.Event(), asyncio.Event()
+
+    @runs.ends_at_stop
+    async def stubborn() -> None:
+        async with runs.entered(_run()):
+            reached.set()
+            try:
+                await first.wait()
+            except asyncio.CancelledError:
+                await asyncio.Event().wait()
+
+    holding = asyncio.create_task(stubborn())
+    await reached.wait()
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
+    await runs.stop_held_runs()
+    assert not holding.done()
+    if another:
+        holding.cancel()
+    await runs.stop_held_runs()
+    await asyncio.wait({holding}, timeout=5)
+    assert holding.done() and holding.cancelled() is another
+
+
 async def test_a_run_entered_while_the_process_stops_ends_before_its_work() -> None:
     """A Sync now the server answered a moment before it was told to stop enters its run afterwards; it must not
     start a sweep the drain would then wait on."""

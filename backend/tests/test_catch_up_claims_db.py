@@ -21,7 +21,7 @@ from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.mdm import collections
 from app.mdm.collections import apply_schedule, schedule_of
 from app.mdm.service import ConnectionSyncResult
-from app.models.schema import Collection, EventOutbox, MdmConnection, Run
+from app.models.schema import Collection, EventOutbox, MdmConnection, PostureSnapshot, Run
 from app.schemas.collections import CollectionUpdate
 from tests.test_collections import claim_all, connection, only_on, pytestmark  # noqa: F401
 from tests.test_reclaimed_runs_db import _a_session_waits
@@ -426,6 +426,7 @@ async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monke
     """Committed with its claim, and entered by nobody yet: left running, it would hold its connection for five minutes."""
     (row,) = await due_rows(db, connection)
     reached, claimed, entries, real, enter = asyncio.Event(), [], [], collections.acquire, collections.entered
+    landing = asyncio.Event()
 
     async def acquire(session, holder, *, claim, **kwargs):
         async def noted():
@@ -453,7 +454,7 @@ async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monke
                 if comes == "before its answer":
                     await commit()
                 reached.set()
-                await asyncio.sleep(0.45 if comes == "after the first stop gave up" else 0.1)
+                await landing.wait()
                 if comes != "before its answer":
                     await commit()
 
@@ -468,12 +469,16 @@ async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monke
     ticking = asyncio.create_task(tick())
     await asyncio.wait_for(reached.wait(), 10)
     if comes == "after the first stop gave up":
-        monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.3)
+        settle = runs._STOP_SETTLE_SECONDS
+        monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.2)
         assert await runs.stop_held_runs() == 0
+        await asyncio.sleep(0.4)  # the server finishes the requests it has, for as long as they take, and stops again
+        monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", settle)
+    asyncio.get_running_loop().call_later(0.1, landing.set)
     assert await runs.stop_held_runs() == 1
-    await asyncio.wait([ticking], timeout=5)
+    await asyncio.wait_for(ticking, 5)  # and reports nothing to the scheduler
     runs.allow_runs()
-    assert ticking.done() and entries == []
+    assert entries == []
     ended = select(Run.status, Run.window_start).where(Run.collection_id == row.id)
     assert (await db.execute(ended)).all() == [("interrupted", datetime(2026, 10, 7, 2, tzinfo=UTC))]
 
@@ -600,11 +605,18 @@ async def test_a_run_reads_its_connection_as_it_stands_once_it_has_the_lock(db, 
     assert asked == ["https://new.example"]
 
 
-async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db, connection, monkeypatch, read):
+@pytest.mark.parametrize("kind", ["catalog", "recent_activity"])
+async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db, connection, monkeypatch, read, kind):
     """With a new address in the same save. The run closes with the reason, and alarms nobody; its collection records no
-    attempt."""
+    attempt, and the fleet's history no point: neither kind is a full sweep."""
     (row,) = await due_rows(db, connection)
+    row.kind = kind
+    await db.commit()
     real = collections.acquire
+
+    async def poll(session, holder, *, collection_id, **kwargs):
+        read.append(collection_id)
+        return ConnectionSyncResult(connection_id=holder.id, ok=True, collection_id=collection_id)
 
     async def then_inactive(session, holder, **kwargs):
         acquisition = await real(session, holder, **kwargs)
@@ -614,6 +626,7 @@ async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db
             await other.commit()
         return acquisition
 
+    monkeypatch.setattr(collections, "sweep_jamf_connection", poll)
     monkeypatch.setattr(collections, "acquire", then_inactive)
     assert [result.ok for result in await collections.tick_tenant(db, NOW)] == [False]
     assert read == []
@@ -621,6 +634,7 @@ async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db
     assert status == "failed" and "is inactive" in error
     alarms = EventOutbox.event_type == "run.failed", EventOutbox.payload["jobID"].astext == str(job)
     assert await db.scalar(select(func.count(EventOutbox.id)).where(*alarms)) == 0
+    assert await db.scalar(select(func.count(PostureSnapshot.id)).where(PostureSnapshot.full_sweep_run_id == job)) == 0
     await db.refresh(row)
     assert (row.last_run_at, row.last_run_status) == (None, None)
 
