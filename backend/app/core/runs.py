@@ -1189,6 +1189,8 @@ def stopping() -> bool:
 # How long the stop waits for the tasks it cancelled to unwind, and how long one tenant's
 # closing statements may take. Each is a bound, not a pause: a sweep waiting on Jamf unwinds
 # at once, and both together stay well inside the Mac shell's 15 seconds and Docker's 10.
+# Both calls of the stop against a database that has stopped answering do not: the process is then
+# killed, with nothing it could still have written.
 _STOP_SETTLE_SECONDS = 3.0
 _STOP_CLOSE_SECONDS = 3.0
 
