@@ -241,9 +241,14 @@ async def test_a_collection_run_by_hand_while_it_waited(
     assert (second.last_run_status, second.last_run_summary) == (ended, {"jobId": "by hand"})
 
 
-async def test_one_that_just_failed_by_hand_keeps_its_turn_until_its_rate_floor_passes(db, connection, monkeypatch):
-    """Due at 02:00, tried by hand at 15:55: not at 16:00, when that is five minutes ago, and at 16:10 for 02:00."""
+@pytest.mark.parametrize(("frequency", "hour"), [("daily", 2), ("hourly", 16)])
+async def test_one_that_just_failed_by_hand_keeps_its_turn_until_its_rate_floor_passes(
+    db, connection, monkeypatch, frequency, hour
+):
+    """Tried by hand at 15:55: not at 16:00, when that is five minutes ago, and at 16:10 for the latest time it was due. An
+    hourly one is due again at 16:00, after that run, and had been waiting before it."""
     (row,) = await due_rows(db, connection)
+    row.frequency = frequency
     row.last_run_at, row.last_run_status = NOW - timedelta(minutes=5), "failed"
     await db.commit()
     due, ran = row.next_due_at, []
@@ -258,7 +263,7 @@ async def test_one_that_just_failed_by_hand_keeps_its_turn_until_its_rate_floor_
     await db.refresh(row)
     assert (ran, row.next_due_at, row.last_run_status) == ([], due, "failed")
     await collections.tick_tenant(db, NOW + timedelta(minutes=10))
-    assert ran == [datetime(2026, 10, 7, 2, tzinfo=UTC)]
+    assert ran == [datetime(2026, 10, 7, hour, tzinfo=UTC)]
 
 
 async def test_a_catalog_with_a_run_in_flight_stays_due(db, connection):

@@ -580,9 +580,6 @@ async def claim_due(db: AsyncSession, collection_id: int, now: datetime) -> tupl
     due_at = latest_due(schedule, collection.next_due_at, now)
     following = next_due(schedule, now, anchor=due_at)
 
-    def since_due(moment: datetime | None) -> bool:
-        return moment is not None and due_at <= moment <= now
-
     paused = _paused_reason(collection.mdm_connection_id, provider, connection_active, retired_at)
     skip, record = paused, True
     if not paused:
@@ -594,11 +591,12 @@ async def claim_due(db: AsyncSession, collection_id: int, now: datetime) -> tupl
         # outcome before it lets go, so one that has ended by now is in the row or changed it.
         if await active_run(db, collection.mdm_connection_id, LOCK_CLASS_FOR_KIND[collection.kind]) is not None:
             return None
-        if since_due(collection.last_success_at):
+        if collection.last_success_at is not None and due_at <= collection.last_success_at <= now:
             # A second pull would date newer readings before that run's, at the time this was due.
             skip, record = "already run since it was due", False
         elif collection.kind != KIND_RECENT and within_rate_floor(collection.kind, collection.last_run_at, now):
-            if since_due(collection.last_run_at):
+            # From when it became due, not from `due_at`: an hourly one's next occurrence can pass inside the floor.
+            if collection.last_run_status == "failed" and collection.next_due_at <= collection.last_run_at <= now:
                 return None
             skip = "within rate floor"
     claimed = await db.scalar(
