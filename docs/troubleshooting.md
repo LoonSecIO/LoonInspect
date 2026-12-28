@@ -323,8 +323,8 @@ sweeps nothing ([README §3](../README.md)).
    the cause, and retry; there is no heartbeat-staleness wait for a handled failure.
    A re-emit whose error counts devices did not stop part-way: step 10, before you retry it.
 7. **The panel reports `reclaimed: no heartbeat within 300s — progress was not observed`.**
-   Another acquisition released a stale run. An ordinary stop no longer leaves one: it ends
-   its runs as interrupted (step 8). What is left is a process that was killed first — a stop
+   The minute tick or another acquisition released a stale run. An ordinary stop no longer
+   leaves one: it ends its runs as interrupted (step 8). What is left is a process that was killed first — a stop
    that outlasted `docker stop`'s timeout, an out-of-memory kill, a crash — or a stalled live
    worker. Work through these checks in order; replace `<jobId>` with that run's id and
    `<container>` with the server container name.
@@ -360,13 +360,13 @@ sweeps nothing ([README §3](../README.md)).
       stale window. Inspect the last run line and Jamf connectivity. `The run heartbeat
       could not be saved` means the independent heartbeat write failed; check database
       availability and lock waits. The keeper stops inventing progress for a stuck worker.
-   4. Check whether late work was refused:
+   4. Check whether late work was refused; either line says so:
       ```sh
       docker logs <container> 2>&1 | rg '<jobId>' | rg 'was reclaimed before its observations could be saved'
       curl -s -H "Authorization: Bearer $LOON_API_TOKEN" "$LOON_URL/api/runs/<jobId>/log" | rg 'finish refused: this run was reclaimed; a late result was discarded'
       ```
-      `was reclaimed before its observations could be saved` means the inventory write
-      was rolled back. `finish refused: this run was reclaimed; a late result was discarded`
+      `was reclaimed before its observations could be saved` means the worker's next write,
+      of inventory or of how the sweep ended, was rolled back. `finish refused: this run was reclaimed; a late result was discarded`
       means the final close was refused; the reclaim verdict remains authoritative.
    5. Correct the identified connectivity or worker problem, then Run now. If a scheduled
       collection reports contention, inspect its collection and connection ids:
