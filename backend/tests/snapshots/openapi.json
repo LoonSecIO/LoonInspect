@@ -26,6 +26,19 @@
             "title": "Clearkey",
             "type": "boolean"
           },
+          "expectedUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send the original updatedAt, or null to create only. Omission keeps the legacy unconditional write.",
+            "title": "Expectedupdatedat"
+          },
           "hostReach": {
             "anyOf": [
               {
@@ -24610,6 +24623,23 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/Provider"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Updated-At",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Updated-At"
             }
           }
         ],
