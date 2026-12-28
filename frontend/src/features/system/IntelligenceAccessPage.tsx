@@ -22,18 +22,19 @@ export const INTELLIGENCE_ACCESS_SECTION = "intelligence-access";
  * (`intelligenceStore`), and under `HeadingsDown`, so its title is drawn one level under the page's.
  * `page` is what the Data sharing page knows that the section needs. For the receipt panel: the sharing
  * status the page holds and when it read it. Handed none, that panel reads for itself. For the paid
- * panel: how many exchanges the page has sent.
+ * panel: how many exchanges the page has sent, or may have.
  *
- * The paid panel reads its status once, when it is drawn, and takes a new one only from the answer to one
- * of its own operations; a refused or failed operation leaves what it showed. An exchange sent from the
- * controls above it can select another corpus. The panel does not read again for that (ruled 2026-12-27,
+ * The paid panel reads its status once, when it is drawn, and takes a new one only from an answer to one
+ * of its own operations that holds a status; a request that brings none leaves what it showed. An
+ * exchange sent from the controls above it can select another corpus. The panel does not read again for
+ * that (ruled 2026-12-27,
  * #1396): it says under its list that the corpus shown may be the one before, until a reload or a status
  * of its own that was asked for after that exchange.
  */
 export interface SharingPage {
   sharing: DataSharingSettings | null;
   readAt: number;
-  /** Exchanges this page has sent since it was opened. */
+  /** Exchanges this page has sent since it was opened, and those whose answer never came. */
   sends: number;
 }
 

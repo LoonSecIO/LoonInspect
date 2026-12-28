@@ -93,8 +93,8 @@ export const en = {
     disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the paid bearer credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
     recovery: "Stopping locally keeps downloaded intelligence and does not cancel your purchase. A lost activation or rotation response may require a new activation from support.",
     loadFailed: "Intelligence access could not be loaded. Reload or contact support.", failed: "The access operation failed. Retry or contact support.",
-    // #1396: this page sent an exchange after the status above was read, and the panel does not read again for it.
-    sentSince: "Send now has run on this page since the status above was read, and an exchange can select another corpus. The selected corpus and its source date shown here may be the ones before it. Reload the page to read them again.",
+    // #1396: this page sent an exchange after the status above was read, or may have, and the panel does not read again for it.
+    sentSince: "Since the status above was read, Send now on this page sent an exchange, or got no readable answer to one, and an exchange can select another corpus. The selected corpus and its source date shown here may be the ones before it. Reload the page to read them again.",
     states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", cancelled: "Cancelled; paid term remains",
       grace: "Renewal grace", extended: "Staff extension", expired: "Expired", revoked: "Revoked",
       credential_invalid: "Credential invalid or retired", disconnected: "Paid updates stopped locally", unknown: "Unknown" },
@@ -205,6 +205,9 @@ export const en = {
       sendBlockedOff: "Sharing is off, so there is nothing to send. Choose a tier under Participation first.",
       sendRequestFailed:
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
+      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same.
+      sendOutcomeUnknown:
+        "No answer that could be read came back, so whether the exchange was sent is not known. Reload the page: Last exchange under Share log says whether it ran. If it keeps happening, docker compose logs app says why.",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>

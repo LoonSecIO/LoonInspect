@@ -20,12 +20,15 @@ interface Access {
  * The paid-access panel. `sends` is how many exchanges the page it sits on has sent since that page was
  * opened: none on a page that sends none.
  *
- * The status is read once, when the panel is drawn, and after that it changes only with the answer to one
- * of the panel's own operations, when that answer holds a status. A refused or failed operation leaves
- * the status as it was. Nothing else reads: not the language, and not an exchange sent from the page
+ * The status is read once, when the panel is drawn, and after that it changes only with an answer to one
+ * of the panel's own operations that holds a status. The server answers a refresh the publisher refused
+ * that way too: with the status, the refusal's sentence in it, and a new state where the refusal means
+ * one. A request that fails or is refused outright brings no status and leaves the one shown. Nothing
+ * else reads: not the language, and not an exchange sent from the page
  * (ruled 2026-12-27, #1396). An exchange that was sent can select another corpus, so from then on the
- * panel says, under its list, that the corpus it shows may be the one before. It stops saying so with
- * a status that was asked for after that exchange.
+ * panel says, under its list, that the corpus it shows may be the one before. `sends` counts an exchange
+ * whose answer never came as well, since it may have been sent. The panel stops saying so with a status
+ * that was asked for after that exchange.
  */
 export function IntelligenceAccess({ canWrite, sends = 0 }: { canWrite: boolean; sends?: number }) {
   const { t, locale } = useLocale();

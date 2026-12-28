@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiBodyError, ApiError } from "@/config/api";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { DataSharingPage } from "./DataSharingPage";
@@ -57,7 +58,8 @@ beforeEach(() => {
   request.mockReset();
   request.mockImplementation((path: string, options?: { method?: string }) => {
     const key = keyOf(path, options);
-    if (key in answers) return Promise.resolve(answers[key]());
+    // An answer that throws is a request that fails with what was thrown.
+    if (key in answers) { try { return Promise.resolve(answers[key]()); } catch (failure) { return Promise.reject(failure); } }
     return new Promise(resolve => { if (!NEVER.includes(key)) waiting.push({ key, answer: resolve }); });
   });
   vi.setSystemTime(NOW);
@@ -133,6 +135,42 @@ describe("the real Intelligence Access section under the sharing controls (#1396
     expect(row(en.intelligence.selected)).toBe("release-2");
     expect(screen.queryByText(en.intelligence.sentSince)).toBeNull();
     expect(asked("GET /system/intelligence")).toBe(1);
+  });
+
+  it.each([
+    ["never came", () => new TypeError("Failed to fetch")],
+    ["was cut short", () => new ApiBodyError(200, new SyntaxError("Unexpected end of JSON input"))],
+    ["was the app's own error", () => new ApiError(502, null)]
+  ])("a Send now whose answer %s may have been sent: the page says it does not know, and the paid panel says its corpus may be the one before", async (_name, failure) => {
+    answers["GET /system/data-sharing"] = () => sharing();
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    answers["POST /system/data-sharing/send"] = () => { throw failure(); };
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    await loaded();
+    await screen.findByText("release-1");
+    send();
+    expect(await screen.findByText(en.system.sharing.sendOutcomeUnknown)).toBeTruthy();
+    expect(screen.queryByText(en.system.sharing.sendRequestFailed)).toBeNull();
+    expect(screen.getByText(en.intelligence.sentSince)).toBeTruthy();
+    expect(asked("GET /system/intelligence")).toBe(1);
+  });
+
+  it.each([
+    ["with its own sentence (409)", () => new ApiError(409, "An exchange is already running."), "An exchange is already running."],
+    ["without one (403)", () => new ApiError(403, null), en.system.sharing.sendRequestFailed]
+  ])("a Send now the app refused %s was not started: the page says so, and the paid panel says nothing more", async (_name, failure, sentence) => {
+    answers["GET /system/data-sharing"] = () => sharing();
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    answers["POST /system/data-sharing/send"] = () => { throw failure(); };
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    await loaded();
+    await screen.findByText("release-1");
+    send();
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.queryByText(en.system.sharing.sendOutcomeUnknown)).toBeNull();
+    expect(screen.queryByText(en.intelligence.sentSince)).toBeNull();
   });
 
   it("the real receipt panel follows the status the page holds, each judged when the page took it, and asks nothing more itself", async () => {

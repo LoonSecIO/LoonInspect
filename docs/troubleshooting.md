@@ -1153,7 +1153,13 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    unless `SHARING_ENDPOINT` is set, in `.env` or a hosted pod's template — and ends with
    how many times the run tried. **Send now**, in the same page's *Exactly what would be
    sent* box, runs an exchange on demand and shows the row it wrote, so each check below
-   can be proved fixed in a click instead of a day. To see who answers at that address
+   can be proved fixed in a click instead of a day. Where it says *No answer that could be
+   read came back, so whether the exchange was sent is not known* instead, the app answered
+   with an error of its own (HTTP 5xx), with a body that was cut short, or not at all, and
+   the exchange may have run all the same: reload the page and read *Last exchange* under
+   *Share log*, then
+   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'` for the
+   request's own line. To see who answers at that address
    from inside the container — it sends `{}`, nothing of the fleet:
 
    ```bash
@@ -3458,12 +3464,16 @@ inventory sharing.
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
   panel's place. The panel reads its status once, when the page opens. A read that failed is not
   tried again until the page is reloaded, and changing the language reads nothing. After that the
-  status changes only with the answer to one of the panel's own operations (activate, refresh,
-  rotate, stop) that succeeded: a refused or failed operation leaves the status that was shown.
+  status changes only with an answer to one of the panel's own operations (activate, refresh,
+  rotate, stop) that holds a status. A refresh the publisher refused is answered that way too: the
+  status comes back with the refusal's sentence in it, and with a new state where the refusal
+  means one (*Revoked*, for example). A request that brings no status, because the app refused it
+  outright or never answered, leaves the status that was shown.
   The panel does not read again after **Send now** above it. An exchange that was sent can select
-  another corpus, so from then on the panel says under its list *Send now has run on this page
-  since the status above was read…*, until one of its operations that was started after that
-  exchange succeeds, or the page is reloaded: reload the page to see the corpus named here. The rest
+  another corpus, so from then on the panel says under its list *Since the status above was read,
+  Send now on this page sent an exchange, or got no readable answer to one…*, until one of its own
+  operations that was started after that exchange answers with a status, or the page is reloaded:
+  reload the page to see the corpus named here. The rest
   of the section, *Community contribution* and the case list, reads its
   own routes and is not affected. Whether the page draws the section at all is a separate
   matter (the three conditions above). The page asks this same route once as it loads, so if a

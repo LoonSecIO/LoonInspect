@@ -69,8 +69,9 @@ export function DataSharingPage() {
   // Send now (#408): the row the last send wrote, which replaces the preview in the box,
   // and the server's refusal when a click meets one the page could not foresee.
   const [sent, setSent] = useState<ShareLogEntry | null>(null);
-  // How many exchanges this page has sent: the ones that left, not the ones refused or failed. For the
-  // paid panel in the section below (#1396), since an exchange that was sent can select another corpus.
+  // How many exchanges this page has sent, or may have: the ones that left and the ones whose answer
+  // never came, not the ones refused or failed. For the paid panel in the section below (#1396), since
+  // an exchange that was sent can select another corpus.
   const [sends, setSends] = useState(0);
   const [sending, setSending] = useState(false);
   const [sendRefusal, setSendRefusal] = useState<string | null>(null);
@@ -223,12 +224,17 @@ export function DataSharingPage() {
       setPreview(null);
       setSettings(result.settings);
     } catch (caught) {
-      // A 409 is a refusal before anything was attempted, and its detail is the
-      // sentence; anything else never reached the exchange at all.
+      // A 4xx is the app's own refusal before anything was attempted, and a 409's detail is the
+      // sentence. Anything else leaves it unknown whether the exchange ran: the app records an
+      // exchange before it answers, so no answer, one cut off, or a 5xx can follow one that was sent.
+      const refused = caught instanceof ApiError && caught.status >= 400 && caught.status < 500;
+      if (!refused) setSends((count) => count + 1);
       setSendRefusal(
         caught instanceof ApiError && caught.status === 409 && caught.detail
           ? caught.detail
-          : t.system.sharing.sendRequestFailed
+          : refused
+            ? t.system.sharing.sendRequestFailed
+            : t.system.sharing.sendOutcomeUnknown
       );
     } finally {
       setSending(false);

@@ -51,13 +51,17 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   // or reloading it, is a visit of its own, named by the entry: the settings can have changed since.
   const carried = useNavigationType() === "POP" ? undefined : (location.state as { visit?: unknown } | null)?.visit;
   const visit = !section || location.hash !== `#${section}` ? "" : typeof carried === "string" ? carried : location.key;
-  // Every change of a filter goes through here. As a page of its own the search changes and nothing else
-  // does. As a section the address also comes to name the section, whatever it named before, and the move
-  // is marked as made in place: the page takes nobody to the heading for it.
-  const setParams = (next: URLSearchParams) => void navigate(
-    { search: next.toString(), hash: section ? `#${section}` : location.hash }, section ? { state: { ...IN_PLACE, visit } } : undefined);
   const query = activityQuery(params);
   const queryString = query.toString();
+  // Every change of a filter goes through here. As a page of its own the search changes and nothing else
+  // does. As a section the address also comes to name the section, whatever it named before, and the move
+  // is marked as made in place: the page takes nobody to the heading for it. An edit that would leave
+  // both as they are, such as a drilldown that is already selected, is no move: it makes no entry, so
+  // going back never lands on a copy of the entry just left.
+  const setParams = (next: URLSearchParams) => {
+    if (next.toString() === queryString && (!section || location.hash === `#${section}`)) return;
+    void navigate({ search: next.toString(), hash: section ? `#${section}` : location.hash }, section ? { state: { ...IN_PLACE, visit } } : undefined);
+  };
   const start = query.get("start")!, end = query.get("end")!;
   const invalid = rangeError(start, end, c);
   const [refresh, setRefresh] = useState(0);

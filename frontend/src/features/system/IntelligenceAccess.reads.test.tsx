@@ -131,7 +131,20 @@ describe("after the page above has sent an exchange", () => {
     expect(note()).toBeTruthy();
   });
 
-  it("keeps saying so after an operation that was refused: that one brought no status", async () => {
+  it("stops saying so when a refresh the publisher refused answers with a status: the panel shows that status and its sentence", async () => {
+    // The server answers such a refresh with HTTP 200: the status, the refusal in it, and the state it means.
+    answers["POST /system/intelligence/refresh"] = () => status({ state: "revoked", updatesUntil: null, error: "The publisher revoked this credential." });
+    const drawn = render(panel(0));
+    await screen.findByText("release-1");
+    drawn.rerender(panel(1));
+    expect(note()).toBeTruthy();
+    await press(en.intelligence.refreshNow);
+    expect(row(en.intelligence.state)).toBe(en.intelligence.states.revoked);
+    expect(screen.getByRole("alert").textContent).toBe("The publisher revoked this credential.");
+    expect(note()).toBeNull();
+  });
+
+  it("keeps saying so after an operation whose request was refused outright: that one brought no status", async () => {
     answers["POST /system/intelligence/refresh"] = () => { throw new ApiError(409, "Refused."); };
     const drawn = render(panel(0));
     await screen.findByText("release-1");
