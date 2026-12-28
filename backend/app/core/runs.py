@@ -943,17 +943,6 @@ async def active_run(db: AsyncSession, connection_id: int, lock_class: str) -> R
     return result.scalars().first()
 
 
-async def active_connection_ids(db: AsyncSession, lock_class: str) -> set[int]:
-    """Connections currently holding a run of this class, for the tick's due check.
-
-    The tick uses this to leave a collection unclaimed rather than claim it and lose the
-    acquisition a moment later — claiming advances `next_due_at`, so a lost race would
-    push the next sweep a full day out instead of retrying next minute.
-    """
-    result = await db.execute(select(Run.mdm_connection_id).where(Run.lock_class == lock_class, Run.status == STATUS_RUNNING))
-    return set(result.scalars().all())
-
-
 @dataclass(frozen=True, slots=True)
 class Acquisition:
     """Either a run this caller started, or the one already holding the lock.

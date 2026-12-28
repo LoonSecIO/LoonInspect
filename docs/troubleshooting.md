@@ -6292,7 +6292,7 @@ skipped with the reason instead of running, and its next due time moves on as us
    `curl -s -b jar $BASE/api/mdm/connections/<id>/collections`: a collection that came due
    carries `lastRunStatus: "skipped"`, and its `lastRunSummary.reason` reads *Not run: this
    collection's connection is inactive, so its schedule is paused and Jamf Pro is not
-   contacted…*. A `reason` of `within rate floor`, or `already run since it was due`, is a different skip: the collection ran a
+   contacted…*. A `reason` of `within rate floor` is a different skip: the collection ran a
    short while ago, and its next occurrence runs. `docker compose logs app | grep 'connection
    is inactive'` has one line for each occurrence skipped.
 2. **Who turned it off.** There is no switch on the page; the API's `isActive` is the only
@@ -7593,10 +7593,12 @@ it off, gives up that turn.
    those ahead of it. If a connection in **Settings › Connections** reads *Syncing...*, this message goes
    away as the queue reaches each collection. A server with more than one organization runs them in turn too,
    and another organization's sync does not show here.
-2. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
+2. **Did someone just run it, and did that fail?** Then its *Last run* reads failed, a short while ago. The
+   schedule tries it again an hour after that attempt, or 15 minutes after for group definitions.
+3. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
    `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
-3. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
+4. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
    line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
    (**LoonInspect › Show Logs in Finder**).
-4. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
+5. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
    `GET /api/mdm/connections/<id>/collections`.

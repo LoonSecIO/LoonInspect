@@ -21,6 +21,7 @@ from app.core.scheduling import (
     Schedule,
     ScheduleError,
     cadence,
+    fires_at,
     next_due,
     stale_after,
     validate_schedule,
@@ -36,6 +37,29 @@ def _utc(*parts: int) -> datetime:
 
 def _local(zone: str, *parts: int) -> datetime:
     return datetime(*parts, tzinfo=ZoneInfo(zone))
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ({"frequency": "daily"}, {"frequency": "daily", "at_hour": 0, "at_minute": 0, "weekday": 3, "interval_n": 5}, True),
+        ({"frequency": "daily", "at_hour": 2}, {"frequency": "daily", "at_hour": 3}, False),
+        ({"frequency": "daily"}, {"frequency": "daily", "timezone": CHICAGO}, False),
+        ({"frequency": "daily"}, {"frequency": "weekly", "weekday": 0}, False),
+        ({"frequency": "weekly", "weekday": 0}, {"frequency": "weekly"}, True),
+        ({"frequency": "weekly", "weekday": 0}, {"frequency": "weekly", "weekday": 1}, False),
+        ({"frequency": "every_n_days", "interval_n": 2}, {"frequency": "every_n_days", "interval_n": 3}, False),
+        ({"frequency": "hourly"}, {"frequency": "hourly", "at_hour": 9, "timezone": CHICAGO}, True),
+        ({"frequency": "hourly"}, {"frequency": "hourly", "at_minute": 9}, False),
+        ({"frequency": "quarter_hourly"}, {"frequency": "quarter_hourly", "at_minute": 9}, True),
+    ],
+)
+def test_two_schedules_that_fire_together_have_the_same_parts(one: dict, other: dict, same: bool) -> None:
+    a, b = (Schedule(**{"timezone": "UTC", **fields}) for fields in (one, other))
+    assert (fires_at(a) == fires_at(b)) is same
+    if same:
+        moments = [_utc(2026, 8, 22) + timedelta(hours=7 * n) for n in range(60)]
+        assert [next_due(a, m) for m in moments] == [next_due(b, m) for m in moments]
 
 
 class TestNextDue:

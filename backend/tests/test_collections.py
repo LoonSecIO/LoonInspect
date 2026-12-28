@@ -181,11 +181,9 @@ async def claim_all(session, now=None):
     """Every claim a tick at `now` would make, one after another."""
     import app.mdm.collections as collections
 
-    claims, tried = [], set()
-    while claim := await collections.claim_due(session, now, tried=tried):
-        claims.append(claim)
-        tried.add(claim[0].id)
-    return claims
+    now = now or _now()
+    claims = [await collections.claim_due(session, due, now) for due in await collections.due_now(session, now)]
+    return [claim for claim in claims if claim]
 
 
 async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
@@ -1102,10 +1100,12 @@ async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
     assert held.is_active
     real_claim = collections.claim_due
 
-    async def claim_then_deactivate(session, now=None, **kwargs):
-        claimed = await real_claim(session, now, **kwargs)
-        await session.execute(text("UPDATE mdm_connections SET is_active = false WHERE id = :id"), {"id": connection.id})
-        await session.commit()
+    async def claim_then_deactivate(session, collection_id, now):
+        claimed = await real_claim(session, collection_id, now)
+        if collection_id == ids["device_sweep"]:
+            assert claimed, "made inactive before the claim, which is the other test's case"
+            await session.execute(text("UPDATE mdm_connections SET is_active = false WHERE id = :id"), {"id": connection.id})
+            await session.commit()
         return claimed
 
     monkeypatch.setattr(collections, "claim_due", claim_then_deactivate)
@@ -1115,8 +1115,7 @@ async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
     assert held.is_active, "the instance the run holds is stale; only the column read sees the change"
     assert jamf.requests == [], f"a connection made inactive after the claim was asked {sorted(set(jamf.requests))}"
     assert await _runs_on(db, connection.id) == 0
-    mine = [r for r in results if r.collection_id in ids.values()]
-    assert mine and all(r.skipped for r in mine)
+    assert [r.skipped for r in results if r.collection_id == ids["device_sweep"]] == [True]
     sweep = await db.get(Collection, ids["device_sweep"], populate_existing=True)
     assert sweep.next_due_at <= now and sweep.last_run_status is None, "the claim is handed back, not spent"
 

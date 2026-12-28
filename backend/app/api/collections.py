@@ -30,7 +30,7 @@ from app.core.scheduling import (
     KIND_RECENT,
     KIND_WEBHOOK,
     ScheduleError,
-    next_due,
+    fires_at,
     stale_after,
 )
 from app.core.tenancy import reset_tenant_id, set_tenant_id
@@ -149,7 +149,7 @@ def _validate_scope(collection: Collection) -> None:
     ]
 
 
-def _finalize(collection: Collection, provider: str) -> None:
+def _finalize(collection: Collection, provider: str, now: datetime) -> None:
     if provider == MdmProvider.addigy.value:
         # An Addigy sweep reads one fixed set, so the schedule is what there is to choose. A choice it would not honor is
         # refused rather than saved and ignored.
@@ -166,7 +166,7 @@ def _finalize(collection: Collection, provider: str) -> None:
     else:
         _validate_scope(collection)
     try:
-        apply_schedule(collection, datetime.now(UTC))
+        apply_schedule(collection, now)
     except ScheduleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -262,7 +262,7 @@ async def create_collection(connection_id: int, payload: CollectionCreate, db: A
         weekday=payload.weekday,
         timezone=payload.timezone,
     )
-    _finalize(row, connection.provider)
+    _finalize(row, connection.provider, datetime.now(UTC))
     db.add(row)
     try:
         await db.commit()
@@ -293,15 +293,6 @@ async def get_collection(collection_id: int, db: AsyncSession = Depends(get_db))
     return _to_out(await _collection_or_404(collection_id, db))
 
 
-def _next_time(row: Collection, now: datetime) -> datetime | None:
-    """When the schedule the row holds would next run it, or None when this server cannot read
-    that schedule: a zone its files lack, or a frequency from a newer version."""
-    try:
-        return next_due(schedule_of(row), now, anchor=row.next_due_at)
-    except (ValueError, KeyError):  # ScheduleError is the first, ZoneInfoNotFoundError the second
-        return None
-
-
 @router.patch(
     "/collections/{collection_id}",
     response_model=CollectionOut,
@@ -311,9 +302,7 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
     row = await _collection_or_404(collection_id, db)
     connection = await _connection_or_404(row.mdm_connection_id, db)
     data = payload.model_dump(exclude_unset=True, mode="json")
-    now, due, enabled = datetime.now(UTC), row.next_due_at, row.enabled
-    waiting = due is not None and due <= now
-    otherwise = _next_time(row, now) if waiting else None
+    now, due, terms = datetime.now(UTC), row.next_due_at, (row.enabled, fires_at(schedule_of(row)))
 
     for key in (
         "name",
@@ -332,10 +321,10 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
         if key in data:
             setattr(row, key, data[key])
 
-    _finalize(row, connection.provider)
-    if waiting and (row.enabled, row.next_due_at) == (enabled, otherwise):
-        # It waits its turn, and when it runs has not changed: the time just worked out from now
-        # is the one its schedule already gave. Written, it would take that turn.
+    _finalize(row, connection.provider, now)
+    if due is not None and due <= now and (row.enabled, fires_at(schedule_of(row))) == terms:
+        # It waits its turn, and when it runs has not changed: the next time, just worked out
+        # from now, would take that turn.
         row.next_due_at = due
     try:
         await db.commit()

@@ -149,6 +149,18 @@ def next_due(schedule: Schedule, after: datetime, anchor: datetime | None = None
     raise ScheduleError(f"unknown frequency {schedule.frequency!r}")
 
 
+def fires_at(schedule: Schedule) -> tuple:
+    """The parts of a schedule that decide when it fires, as `next_due` reads them. Equal parts
+    fire together always; two schedules with the same next occurrence need not."""
+    minute = schedule.at_minute or 0
+    if schedule.frequency is None or schedule.frequency == "quarter_hourly":
+        return (schedule.frequency,)
+    if schedule.frequency == "hourly":
+        return (schedule.frequency, minute)
+    day = {"weekly": schedule.weekday or 0, "every_n_days": schedule.interval_n or 2}.get(schedule.frequency)
+    return (schedule.frequency, day, schedule.timezone or "UTC", schedule.at_hour or 0, minute)
+
+
 def _same_wall_time(value: datetime, hour: int, minute: int) -> datetime:
     # timedelta arithmetic on an aware datetime is wall-clock arithmetic; re-pinning the
     # hour and minute keeps a daily 02:00 at 02:00 when the offset changed underneath.
