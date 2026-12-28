@@ -6,8 +6,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiBodyError, ApiError } from "@/config/api";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
-import { LocaleProvider } from "@/i18n/LocaleContext";
+import { LocaleProvider, useLocale } from "@/i18n/LocaleContext";
 import { DataSharingPage } from "./DataSharingPage";
 import { useIntelligenceStore } from "./intelligenceStore";
 
@@ -45,7 +46,11 @@ const release = (key: string, value: unknown) => act(async () => {
 const NEVER = ["GET /system/data-sharing/exclusion-candidates", "GET /system/data-sharing/exclusion-ranking"];
 
 const OFFERED = new Set(["intelligenceAccess"]);
-const shown = () => render(<MemoryRouter initialEntries={["/settings/data-sharing"]}><LocaleProvider><DataSharingPage /></LocaleProvider></MemoryRouter>);
+function Language() {
+  const { setLocale } = useLocale();
+  return <button onClick={() => setLocale("de")}>to German</button>;
+}
+const shown = () => render(<MemoryRouter initialEntries={["/settings/data-sharing"]}><LocaleProvider><Language /><DataSharingPage /></LocaleProvider></MemoryRouter>);
 const loaded = () => screen.findByRole("heading", { name: en.system.sharing.logHeading });
 const secret = () => screen.getByLabelText(en.intelligence.activation) as HTMLInputElement;
 /** The value beside one label in a panel's list. */
@@ -154,6 +159,41 @@ describe("the real Intelligence Access section under the sharing controls (#1396
     expect(screen.queryByText(en.system.sharing.sendRequestFailed)).toBeNull();
     expect(screen.getByText(en.intelligence.sentSince)).toBeTruthy();
     expect(asked("GET /system/intelligence")).toBe(1);
+  });
+
+  it("what a Send now left unknown is said in the language the page is in", async () => {
+    answers["GET /system/data-sharing"] = () => sharing();
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    answers["POST /system/data-sharing/send"] = () => { throw new TypeError("Failed to fetch"); };
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    await loaded();
+    send();
+    expect(await screen.findByText(en.system.sharing.sendOutcomeUnknown)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "to German" }));
+    expect(screen.getByText(de.system.sharing.sendOutcomeUnknown)).toBeTruthy();
+    expect(screen.queryByText(en.system.sharing.sendOutcomeUnknown)).toBeNull();
+    expect(screen.getByText(de.intelligence.sentSince)).toBeTruthy();
+  });
+
+  it("only one of Show the payload and Send now is out at a time, so a payload that lands late cannot clear what a send said", async () => {
+    answers["GET /system/data-sharing"] = () => sharing();
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: false, answering: OFFERED });
+    shown();
+    await loaded();
+    const sendButton = () => screen.getByRole("button", { name: en.system.sharing.sendButton }) as HTMLButtonElement;
+    expect(sendButton().disabled).toBe(false);
+    // The payload is still out: Send now waits for it.
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.previewButton }));
+    expect(sendButton().disabled).toBe(true);
+    await release("GET /system/data-sharing/preview", { tier: "keys" });
+    expect(sendButton().disabled).toBe(false);
+    // A send is out: the payload waits for it.
+    send();
+    expect((screen.getByRole("button", { name: en.system.sharing.previewButton }) as HTMLButtonElement).disabled).toBe(true);
+    await release("POST /system/data-sharing/send", exchanged(sharing({ lastExchangeAt: at(0), lastExchangeOutcome: "sent" })));
+    expect((screen.getByRole("button", { name: en.system.sharing.previewButton }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it.each([

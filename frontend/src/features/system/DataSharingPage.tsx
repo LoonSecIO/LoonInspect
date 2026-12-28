@@ -74,7 +74,9 @@ export function DataSharingPage() {
   // an exchange that was sent can select another corpus.
   const [sends, setSends] = useState(0);
   const [sending, setSending] = useState(false);
-  const [sendRefusal, setSendRefusal] = useState<string | null>(null);
+  // Why the last Send now gave no row: the server's own sentence, or which of the page's two sentences
+  // stands for it. Kept as that fact and worded when drawn, so it reads in the language the page is in.
+  const [sendRefusal, setSendRefusal] = useState<{ said: string } | { outcome: "notStarted" | "unknown" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What the fleet carries that no public source here knows, and what each pattern
   // matches (#483). Three states, never one: counting, counted, and could-not-count.
@@ -231,10 +233,8 @@ export function DataSharingPage() {
       if (!refused) setSends((count) => count + 1);
       setSendRefusal(
         caught instanceof ApiError && caught.status === 409 && caught.detail
-          ? caught.detail
-          : refused
-            ? t.system.sharing.sendRequestFailed
-            : t.system.sharing.sendOutcomeUnknown
+          ? { said: caught.detail }
+          : { outcome: refused ? "notStarted" : "unknown" }
       );
     } finally {
       setSending(false);
@@ -381,7 +381,7 @@ export function DataSharingPage() {
               type="button"
               variant="outline"
               onClick={handleSend}
-              disabled={sendAvailability !== "ready" || sending}
+              disabled={sendAvailability !== "ready" || sending || previewLoading}
             >
               <Send aria-hidden="true" className="mr-1.5 h-4 w-4" />
               {sending ? t.system.sharing.sending : t.system.sharing.sendButton}
@@ -397,7 +397,11 @@ export function DataSharingPage() {
         {sending && <p className="text-xs text-muted-foreground">{t.system.sharing.sendingHelp}</p>}
         {sendRefusal && (
           <p role="alert" className="text-sm text-destructive">
-            {sendRefusal}
+            {"said" in sendRefusal
+              ? sendRefusal.said
+              : sendRefusal.outcome === "unknown"
+                ? t.system.sharing.sendOutcomeUnknown
+                : t.system.sharing.sendRequestFailed}
           </p>
         )}
         {sent !== null ? (

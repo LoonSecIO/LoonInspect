@@ -205,9 +205,9 @@ export const en = {
       sendBlockedOff: "Sharing is off, so there is nothing to send. Choose a tier under Participation first.",
       sendRequestFailed:
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
-      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same.
+      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be running.
       sendOutcomeUnknown:
-        "No answer that could be read came back, so whether the exchange was sent is not known. Reload the page: Last exchange under Share log says whether it ran. If it keeps happening, docker compose logs app says why.",
+        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Wait a minute, then use Download (NDJSON) under Share log: a row whose trigger is manual and whose time is after this press means it ran. No such row yet does not mean it did not. If it keeps happening, docker compose logs app says why.",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>

@@ -55,12 +55,15 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   const queryString = query.toString();
   // Every change of a filter goes through here. As a page of its own the search changes and nothing else
   // does. As a section the address also comes to name the section, whatever it named before, and the move
-  // is marked as made in place: the page takes nobody to the heading for it. An edit that would leave
-  // both as they are, such as a drilldown that is already selected, is no move: it makes no entry, so
-  // going back never lands on a copy of the entry just left.
+  // is marked as made in place: the page takes nobody to the heading for it. An edit that leaves what is
+  // read as it is, such as a drilldown that is already selected, takes the place of the entry it was
+  // made on and adds none, so going back never lands on a copy of the entry just left. The address is
+  // still written in full: the dates a person chose go into an address that held none, so a bookmark
+  // of it opens the same days on another day, and the section is named.
   const setParams = (next: URLSearchParams) => {
-    if (next.toString() === queryString && (!section || location.hash === `#${section}`)) return;
-    void navigate({ search: next.toString(), hash: section ? `#${section}` : location.hash }, section ? { state: { ...IN_PLACE, visit } } : undefined);
+    const search = next.toString();
+    void navigate({ search, hash: section ? `#${section}` : location.hash },
+      { replace: search === queryString, ...(section ? { state: { ...IN_PLACE, visit } } : {}) });
   };
   const start = query.get("start")!, end = query.get("end")!;
   const invalid = rangeError(start, end, c);
