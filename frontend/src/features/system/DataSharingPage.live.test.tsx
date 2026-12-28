@@ -363,6 +363,28 @@ describe("two changes to the sharing status that were out together (#1396)", () 
     expect(asked("GET /system/intelligence")).toBe(1);
   });
 
+  it("the identity reset pressed as the box is left is one of two as well: the withdrawal it asks for is not undone by the save's late answer", async () => {
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: true, answering: OFFERED });
+    shown();
+    await release(READ, sharing({ participation: held }));
+    await loaded();
+    const reads = asked(READ);
+    const box = screen.getByPlaceholderText("com.acme.*");
+    fireEvent.change(box, { target: { value: "com.acme.*" } });
+    fireEvent.blur(box);
+    fireEvent.click(screen.getByRole("button", { name: en.system.sharing.resetUuid }));
+    const RESET = waiting.map(each => each.key).find(key => key.startsWith("POST /system/data-sharing/"))!;
+    expect(RESET).toBeTruthy();
+    await settle(RESET, 0, { answer: sharing({ submissionUuid: "new", excludeGlobs: ["com.acme.*"], participation: pending }) });
+    expect(state()).toContain(words.states.contributing);
+    await settle(SAVE, 0, { answer: sharing({ excludeGlobs: ["com.acme.*"], participation: held }) });
+    expect(asked(READ)).toBe(reads + 1);
+    await release(READ, sharing({ submissionUuid: "new", excludeGlobs: ["com.acme.*"], participation: pending }));
+    expect(state()).toContain(words.states.withdrawal_pending);
+    expect(state()).not.toContain(words.states.contributing);
+  });
+
   it("a change that goes out while the page is reading again makes for one more read after both", async () => {
     const reads = await leaveTheBoxForOff();
     await settle(SAVE, 1, { answer: asSaved() });
