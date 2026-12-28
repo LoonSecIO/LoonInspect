@@ -1,6 +1,7 @@
 import { ApiBodyError, ApiError } from "@/config/api";
 import type { Translations } from "@/i18n/en";
 import type { Provider } from "@/features/ai/api";
+import { readScope } from "@/features/catalog/deviceScope";
 import { CHANGE_KINDS } from "@/features/changes/render";
 import { HIDDEN_KEYS } from "@/features/changes/types";
 import type {
@@ -87,11 +88,22 @@ export function filtersFromPrompt(filters: PromptFilters): Partial<ChangeFilters
     fileVault: undefined,
     site: undefined,
     user: undefined,
-    connectionId: undefined,
+    connectionId: filters.connectionId ?? undefined,
     subjectId: undefined,
     subjectKind: undefined,
     page: 1
   };
+}
+
+/** A department must agree with the connection selected for the whole search.
+ *  A prompt replaces individual device conditions, including Jamf unit rules.
+ *  An unreadable scope could hide a connection selection. */
+export function departmentConflict(current: ChangeFilters, next: Partial<ChangeFilters>): boolean {
+  if (!next.department) return false;
+  if (!next.connectionId || (current.connectionId !== undefined && current.connectionId !== next.connectionId)) return true;
+  if (current.deviceScope === undefined) return false;
+  const scope = readScope(current.deviceScope);
+  return !scope || (scope.connectionId != null && scope.connectionId !== next.connectionId);
 }
 
 const COMPARED_KEYS = [
@@ -154,6 +166,7 @@ export function readback(
     department?: string | null;
     managed?: string | null;
     departmentName?: string | null;
+    connectionId?: number | null;
     since?: string | null;
   },
   strings: ChangesStrings,
@@ -171,7 +184,9 @@ export function readback(
   if (filters.model) bits.push(words.readbackModel(filters.model));
   if (filters.osVersion) bits.push(words.readbackOsVersion(filters.osVersion));
   if (filters.department) {
-    bits.push(filters.departmentName ? words.readbackDepartmentNamed(filters.departmentName) : words.readbackDepartment(filters.department));
+    const name = filters.connectionId && filters.departmentName;
+    bits.push(name ? words.readbackDepartmentNamed(name) : words.readbackDepartment(filters.department));
+    if (filters.connectionId) bits.push(`${strings.historical.connection} ${filters.connectionId}`);
   }
   if (filters.managed) bits.push(filters.managed === "false" ? words.readbackUnmanaged : words.readbackManaged);
   // Last, in the table's own format: the start the question's words asked for (#444). No control
@@ -190,14 +205,14 @@ export function readback(
  * moves nothing at all.
  */
 export function filtersOnArrival(result: PromptResult): Partial<ChangeFilters> | null {
-  return result.outcome === "applied" && result.filters ? filtersFromPrompt(result.filters) : null;
+  return result.outcome === "applied" && isFilters(result.filters) ? filtersFromPrompt(result.filters) : null;
 }
 
 /** The filters a proposal's Apply button moves the page to; null for anything that is not a
  *  proposal. The press is the operator's own, so it replaces whatever the page shows then,
  *  as a hand-set filter would: there is nothing for it to be stale against. */
 export function proposedFilters(result: PromptResult): Partial<ChangeFilters> | null {
-  return result.outcome === "proposed" && result.filters ? filtersFromPrompt(result.filters) : null;
+  return result.outcome === "proposed" && isFilters(result.filters) ? filtersFromPrompt(result.filters) : null;
 }
 
 function deviceLine(device: PromptDevice, words: PromptStrings): string {
@@ -351,9 +366,13 @@ const FILTER_KEYS = [
 ] as const satisfies readonly (keyof PromptFilters)[];
 
 function isFilters(value: unknown): value is PromptFilters {
-  // Strings only; which ones the page knows is its own business — the URL keeps a level or
-  // a kind it cannot read out of the query, and the readback names an unknown one by its key.
-  return isRecord(value) && FILTER_KEYS.every((key) => isTextOrNull(value[key]));
+  if (!isRecord(value) || !FILTER_KEYS.every((key) => isTextOrNull(value[key]))) return false;
+  // A legacy answer with no department is safe. Never turn a resolved name
+  // into an ID-only search across all Jamf servers.
+  if (value.department === null) return value.connectionId == null && value.departmentName === null;
+  return isText(value.department) && /^[1-9][0-9]*$/.test(value.department) && value.department.length <= 64 &&
+    isCount(value.connectionId) && Number.isInteger(value.connectionId) && value.connectionId > 0 && value.connectionId <= 2147483647 &&
+    (value.departmentName === null || (isText(value.departmentName) && !!value.departmentName.trim()));
 }
 
 function isDevice(value: unknown): value is PromptDevice {
@@ -395,6 +414,10 @@ function isSummary(value: unknown): value is PromptSummary {
   );
 }
 
+function matchesConnection(filters: PromptFilters | null, summary: PromptSummary) {
+  return filters?.connectionId == null || summary.devices.every(device => device.connectionId === filters.connectionId);
+}
+
 function isPromptError(value: unknown): value is PromptError {
   return isRecord(value) && isText(value.kind) && isText(value.message) && (value.status === null || isCount(value.status));
 }
@@ -417,7 +440,7 @@ export function isPromptResult(value: unknown): value is PromptResult {
     value.repairs.every(isText) &&
     Array.isArray(value.widening) &&
     value.widening.every(isText) &&
-    (value.summary === null || isSummary(value.summary)) &&
+    (value.summary === null || (isSummary(value.summary) && matchesConnection(value.filters, value.summary))) &&
     isText(value.provider) &&
     isText(value.model) &&
     isText(value.destination) &&
