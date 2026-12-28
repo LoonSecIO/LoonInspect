@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
@@ -48,6 +49,7 @@ from app.core.runs import (
     beat,
     entered,
     event_time,
+    fence_write,
     finish,
     get_run,
     note_progress,
@@ -242,13 +244,21 @@ def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
     }
 
 
-async def set_sync_status(db: AsyncSession, connection: MdmConnection, status: SyncStatus) -> None:
+async def set_sync_status(
+    db: AsyncSession, connection: MdmConnection, status: SyncStatus, *, run_id: uuid.UUID | None = None
+) -> None:
     """Upsert just the status field, leaving counts alone.
 
     Used to publish 'syncing' before a long pull starts and 'failed' after one dies, so
-    the UI can show something other than a stale 'idle'.
+    the UI can show something other than a stale 'idle'. Refused with RunReclaimed when the
+    run this is written for has been reclaimed: the connection may be another run's by now.
+    That run is the one in context, or `run_id` before it is entered.
     """
-    result = await db.execute(select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id))
+    fence_write(db, run_id)
+    # Held, and read as it stands: the tick can be taking the row off `syncing` at this moment
+    # (`free_orphaned_syncing`), and `syncing` over a remembered `syncing` would write nothing.
+    mine = select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id).with_for_update()
+    result = await db.execute(mine.execution_options(populate_existing=True))
     state = result.scalar_one_or_none()
 
     if state is None:
@@ -789,8 +799,6 @@ async def ingest_observation(
         # Take the tenant lock before observation/current-state writes. Reassessment
         # takes it before updating installed apps; the reverse order can deadlock.
         await lock_assessment(db)
-    from app.core.runs import fence_write
-
     fence_write(db)
     await lock_device(db, connection.id, platform, observation.subject_id)
     current = await current_span(
@@ -1034,6 +1042,7 @@ async def sync_state(db: AsyncSession, connection: MdmConnection) -> None:
     sweep quadratic in fleet size. The count is the *current fleet* (#183): a Mac past its
     seven-day tail is out of the number `/api/mdm/status` serves and the Overview's status strip
     shows. Deliberately not the posture recorder — that population is #135's open ruling."""
+    fence_write(db)
     result = await db.execute(select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id))
     state = result.scalar_one_or_none()
 

@@ -28,6 +28,7 @@ from app.core.device_scope_queries import (
     get_scope_vuln_read_db,
     prepare_scope,
     reported_versions_matching,
+    require_jamf_connections,
 )
 from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.core.permissions import Permission
@@ -362,6 +363,10 @@ async def device_selection(
         stmt = stmt.where(Device.os_version == any_(cast(matching, ARRAY(String))))
     if site:
         stmt = stmt.where(Device.site == site)
+    if (building or department) and mdm_connection_id is not None:
+        if not 1 <= mdm_connection_id <= 2147483647:
+            raise HTTPException(422, "Enter a valid Jamf connection ID for the department or building.")
+        await require_jamf_connections(db, {mdm_connection_id})
     if building:
         stmt = stmt.where(await _org_unit_where(db, BUILDING, Device.building_id, building))
     if department:

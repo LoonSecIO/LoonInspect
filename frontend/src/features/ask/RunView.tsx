@@ -6,7 +6,7 @@
 // taken apart, and is shown whole when its parts do not add up to it. The likely cause sits in a
 // dashed box under its own label. Every string of a run is drawn by `Untrusted`, and the only
 // links are the page's own.
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { RUN_SECONDS, type AgentFact, type AgentRun, type AgentTrailEntry, type FactValue, type Refused } from "@/features/ask/api";
@@ -339,7 +339,7 @@ function Trail({ run, shownCall, details }: { run: AgentRun; shownCall: number |
 
 // --- A run that has ended ------------------------------------------------------------------------
 
-function Ended({ run, stopHadFocus, keep }: { run: AgentRun; stopHadFocus: boolean; keep: ReactNode }) {
+function Ended({ run, stopHadFocus }: { run: AgentRun; stopHadFocus: boolean }) {
   const { t, locale } = useLocale();
   const copy = t.ask;
   const serverLanguage = useServerLanguage();
@@ -493,8 +493,6 @@ function Ended({ run, stopHadFocus, keep }: { run: AgentRun; stopHadFocus: boole
         </section>
       )}
 
-      {answer && keep}
-
       <Trail run={run} shownCall={shownCall} details={details} />
 
       <Link className="inline-block text-sm underline" to="/ask">
@@ -510,11 +508,9 @@ export interface RunViewProps {
   state: AgentRunState;
   /** The element the Ask press handed the keyboard's place to, if it did. */
   focusFrom?: RefObject<HTMLElement | null>;
-  /** What the page offers under a checked answer, and under no other ending. */
-  keep?: ReactNode;
 }
 
-export function RunView({ state, focusFrom, keep }: RunViewProps) {
+export function RunView({ state, focusFrom }: RunViewProps) {
   const { t } = useLocale();
   const copy = t.ask;
   const { watch } = state;
@@ -560,7 +556,7 @@ export function RunView({ state, focusFrom, keep }: RunViewProps) {
           <Asking run={run} state={state} focusFrom={focusFrom} />
         </div>
       ) : (
-        <Ended run={run} stopHadFocus={onStop} keep={keep} />
+        <Ended run={run} stopHadFocus={onStop} />
       )}
     </div>
   );

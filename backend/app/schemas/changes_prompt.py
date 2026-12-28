@@ -66,6 +66,8 @@ class PromptFiltersOut(_Base):
     # page has no control for any of them, so an applied one shows as a chip.
     model: str | None = None
     os_version: str | None = None
+    # A department resolved from a name is local to one Jamf Pro connection.
+    connection_id: int | None = Field(default=None, ge=1, le=2147483647)
     department: str | None = None
     managed: str | None = None
     # The department's name as Jamf's catalog holds it, when a repair set `department` — so the
