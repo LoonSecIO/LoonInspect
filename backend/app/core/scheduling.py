@@ -229,7 +229,8 @@ def stale_after(schedule: Schedule) -> timedelta | None:
     both ends, screaming about an hourly collection twenty-three hours after anyone could
     have acted and calling a weekly one stale while it is still on time.
 
-    None means "makes no staleness claim", propagated from `cadence`. A caller must
+    None means "makes no staleness claim", propagated from `cadence` or for an interval too
+    long to double. A caller must
     render nothing for None; a webhook collection that has never fired is not overdue,
     it is waiting.
     """

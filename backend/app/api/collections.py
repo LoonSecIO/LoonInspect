@@ -1,7 +1,8 @@
 """A connection's collections over HTTP: list, create, read, edit, delete, and run one now.
 
 Owns what an operator may save, which is a scope the provider can read and a schedule its kind may
-keep, and that saving leaves a collection waiting its turn where it stands. The rows, the minute
+keep, and that saving leaves a collection waiting its turn where it stands, unless it moves when the
+collection runs or switches it off. The rows, the minute
 tick and the run itself are app.mdm.collections, the schedule arithmetic is app.core.scheduling, the
 shapes are app.schemas.collections, and the connection they hang from is app.api.connections.
 """

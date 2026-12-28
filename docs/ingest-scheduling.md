@@ -15,11 +15,13 @@ Target: V0
 > tick (`collections_tick`) claims due rows with one conditional `UPDATE … WHERE
 > next_due_at <= now RETURNING` (§5 — correct across processes without the run row), runs
 > them sequentially, claiming each with its run as its turn comes, and advances `next_due_at` in the row's own zone. Rate floors (§4.2)
-> are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A device
-> sweep whose connection is mid-sync is left unclaimed and retried next minute. A collection
+> are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A
+> collection whose connection has a run of its lock class in flight is left unclaimed and retried next minute.
+> A run by hand that began since the due time and succeeded stands for the scheduled one; after one that failed,
+> the scheduled one waits for the rate floor. A collection
 > whose connection is inactive is claimed and marked skipped with the reason, never run, and
-> the run looks again before it acquires anything, so a connection made inactive after its
-> collection's turn was judged is not contacted either (corrected 2026-12: the tick had stopped reading the switch
+> the run looks again before it acquires anything, and once more when it has the lock, so a connection made
+> inactive after its collection's turn was judged is not contacted either (corrected 2026-12: the tick had stopped reading the switch
 > when it replaced the nightly cron).
 >
 > **Then #31 (2026-08-23), which took every correction §4 and §11 propose.** The mutex is
@@ -218,7 +220,7 @@ When more than one occurrence was missed, the tick coalesces them into one catch
 for the most recent due occurrence at claim time. It advances to the first future
 occurrence using the schedule's timezone and interval anchor. Claim ownership stays an
 atomic conditional update, made in the transaction that takes the run. Rate floors and busy-run checks still apply. An exhausted
-acquisition returns `503` to API callers; the tick claims nothing without a run,
+acquisition returns `503` to API callers; the tick makes its claim only with the run,
 so the collection stays due and a later tick retries it. See [`runs.md`](runs.md) §3 for timestamp semantics.
 
 ### 4.3 Concurrency cap — the guard the MSP case exposes

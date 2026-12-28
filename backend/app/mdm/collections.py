@@ -86,8 +86,8 @@ def inactive_reason(connection_id: int, provider: str = MdmProvider.jamf.value, 
     operator has: the Connections settings page, which lists the connection as Inactive, and
     the one switch that changes it (the API's `isActive`; the page has no toggle). A retired
     connection is listed as Retired, and only new credentials change that. Written on
-    the collection's row when the tick skips it, and onto a run that was requested and
-    then could not start."""
+    the collection's row when the tick skips it, and onto a run that was requested, or
+    acquired, before its connection was found inactive."""
     mdm = "Jamf Pro" if provider == MdmProvider.jamf.value else PROVIDER_NAMES[MdmProvider(provider)]
     if retired_at is not None:
         return (
@@ -311,7 +311,7 @@ async def run_one_collection(
     # An inactive connection is not contacted: no run acquired, no sign-in, no request.
     # `claim_due` already leaves such a connection's collections out; this is the second
     # look, for a connection made inactive since (or after Run now / Sync now
-    # answered 202) and before this frame reached it.
+    # answered 202) and before this frame reached it. The last is once the run has its lock.
     if paused := await _paused_now(db, connection):
         logger.info(
             "collection not run: %s",
@@ -466,7 +466,8 @@ async def run_one_collection(
             return ConnectionSyncResult(connection_id=connection_id, ok=False, error=str(exc), collection_id=collection_id)
 
         if owned:
-            closed = await finish(db, run, **sync_result_kwargs(result))
+            # Nobody is alarmed that a connection switched off was not read.
+            closed = await finish(db, run, alarm=attempted, **sync_result_kwargs(result))
             if not closed and (held := await _hold_collection(db, collection_id)) is not None:
                 # Reclaimed between the outcome above and here: the work completed,
                 # but the run's verdict is the reclaim's, and this row's cached outcome
@@ -547,8 +548,8 @@ async def run_enabled_collections(
 
 
 class TurnLost(Exception):
-    """This collection is not to be claimed after all: the server is stopping, or its row is no longer the one that was
-    judged. The caller rolls back, which gives up the run and the claim together, and the collection stays due."""
+    """This collection is not to be claimed after all: the server is stopping, or its row or its connection's switch is
+    no longer as it was judged. The caller rolls back, which gives up the run and the claim together."""
 
 
 async def due_now(db: AsyncSession, now: datetime) -> list[int]:
@@ -576,8 +577,8 @@ async def claim_due(
 
     Left due, for a later tick: one whose connection has a run of its class in flight, one whose
     schedule cannot be read here, and one that failed since it was due, until its rate floor
-    passes. Moved to its next occurrence without a run: one that succeeded by hand since it was
-    due, whose row keeps that run's outcome, and one inside its rate floor from a run before
+    passes. Moved to its next occurrence without a run: one that a run by hand, begun since it was
+    due, has read, whose row keeps that run's outcome, and one inside its rate floor from a run before
     that, marked skipped.
 
     A collection whose connection is inactive is claimed, marked skipped with the reason,

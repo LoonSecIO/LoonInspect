@@ -21,7 +21,7 @@ from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.mdm import collections
 from app.mdm.collections import apply_schedule, schedule_of
 from app.mdm.service import ConnectionSyncResult
-from app.models.schema import Collection, MdmConnection, Run
+from app.models.schema import Collection, EventOutbox, MdmConnection, Run
 from app.schemas.collections import CollectionUpdate
 from tests.test_collections import claim_all, connection, only_on, pytestmark  # noqa: F401
 from tests.test_reclaimed_runs_db import _a_session_waits
@@ -33,6 +33,9 @@ FIRST_DUE = datetime(2026, 10, 1, 2, tzinfo=UTC)
 
 @pytest.fixture(autouse=True)
 def mine(connection, monkeypatch):
+    # Whatever a test did, the process accepts runs again after it.
+    for name, lifted in (("_stopping", False), ("_held", {}), ("_ending", {})):
+        monkeypatch.setattr(runs, name, lifted)
     return only_on(monkeypatch, connection.id)
 
 
@@ -416,7 +419,9 @@ async def test_a_stop_that_begins_in_the_claim_spends_no_turn(db, connection, mo
     assert [await untouched(db, row) for row in rows] == [True, True]
 
 
-@pytest.mark.parametrize("comes", ["before the commit lands", "before its answer", "in the first log line"])
+@pytest.mark.parametrize(
+    "comes", ["before the commit lands", "after the first stop gave up", "before its answer", "in the first log line"]
+)
 async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monkeypatch, comes):
     """Committed with its claim, and entered by nobody yet: left running, it would hold its connection for five minutes."""
     (row,) = await due_rows(db, connection)
@@ -448,7 +453,7 @@ async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monke
                 if comes == "before its answer":
                     await commit()
                 reached.set()
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.45 if comes == "after the first stop gave up" else 0.1)
                 if comes != "before its answer":
                     await commit()
 
@@ -462,10 +467,13 @@ async def test_a_stop_that_comes_as_a_run_starts_closes_it(db, connection, monke
         monkeypatch.setattr(runs, "log", forever)
     ticking = asyncio.create_task(tick())
     await asyncio.wait_for(reached.wait(), 10)
+    if comes == "after the first stop gave up":
+        monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.3)
+        assert await runs.stop_held_runs() == 0
     assert await runs.stop_held_runs() == 1
-    await asyncio.wait_for(ticking, 5)
+    await asyncio.wait([ticking], timeout=5)
     runs.allow_runs()
-    assert entries == []
+    assert ticking.done() and entries == []
     ended = select(Run.status, Run.window_start).where(Run.collection_id == row.id)
     assert (await db.execute(ended)).all() == [("interrupted", datetime(2026, 10, 7, 2, tzinfo=UTC))]
 
@@ -475,7 +483,8 @@ async def test_a_run_whose_start_fails_is_not_held(db, connection, monkeypatch):
     await due_rows(db, connection)
 
     async def fails(session, run, *args, **kwargs):
-        await session.rollback()
+        await session.execute(select(1))
+        await session.rollback()  # which expires the run
         raise RuntimeError("no room for the log line")
 
     monkeypatch.setattr(runs, "log", fails)
@@ -592,7 +601,8 @@ async def test_a_run_reads_its_connection_as_it_stands_once_it_has_the_lock(db, 
 
 
 async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db, connection, monkeypatch, read):
-    """With a new address in the same save. The run closes with the reason; its collection records no attempt."""
+    """With a new address in the same save. The run closes with the reason, and alarms nobody; its collection records no
+    attempt."""
     (row,) = await due_rows(db, connection)
     real = collections.acquire
 
@@ -607,8 +617,10 @@ async def test_a_connection_made_inactive_once_a_run_has_the_lock_is_not_read(db
     monkeypatch.setattr(collections, "acquire", then_inactive)
     assert [result.ok for result in await collections.tick_tenant(db, NOW)] == [False]
     assert read == []
-    ((status, error),) = (await db.execute(select(Run.status, Run.error).where(Run.collection_id == row.id))).all()
+    ((job, status, error),) = (await db.execute(select(Run.id, Run.status, Run.error).where(Run.collection_id == row.id))).all()
     assert status == "failed" and "is inactive" in error
+    alarms = EventOutbox.event_type == "run.failed", EventOutbox.payload["jobID"].astext == str(job)
+    assert await db.scalar(select(func.count(EventOutbox.id)).where(*alarms)) == 0
     await db.refresh(row)
     assert (row.last_run_at, row.last_run_status) == (None, None)
 
@@ -739,7 +751,7 @@ async def test_a_save_as_the_time_comes_keeps_it(db, connection, monkeypatch):
 
 @pytest.mark.parametrize("unreadable", UNREADABLE)
 async def test_a_schedule_this_server_cannot_read_is_put_right_by_saving_one_it_can(db, connection, unreadable):
-    """A zone this server's files lack, or a frequency from a newer version. The tick cannot claim it, so it stays due."""
+    """The tick cannot claim it, so it stays due."""
     (row,) = await due_rows(db, connection)
     await db.execute(update(Collection).where(Collection.id == row.id).values(**unreadable))
     await db.commit()

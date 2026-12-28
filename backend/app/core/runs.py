@@ -1042,12 +1042,17 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
 
 async def _whole(work: Coroutine[object, object, None]) -> None:
     """Await `work` to its end, and only then a cancellation that came meanwhile. A commit cancelled on its way can still
-    land, after the stop has looked for its run and found none."""
+    land, after the stop has looked for its run and found none. The process stops twice, and each time cancels and waits:
+    this holds out for as long as both do, and no longer."""
     task = asyncio.create_task(work)
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
-        await asyncio.wait([task])
+        clock = asyncio.get_running_loop().time
+        until = clock() + 2 * _STOP_SETTLE_SECONDS
+        while not task.done() and clock() < until:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait([task], timeout=until - clock())
         raise
 
 
@@ -1199,8 +1204,9 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
     the background task behind run-now takes the run from the request that acquired it,
     and a fresh task has a fresh context to establish.
 
-    The outermost entry is also what makes the run one this process holds (#1089): from here
-    until it is left, `stop_held_runs` can end it. One entered after this process began to
+    The outermost entry is also what makes the run one this process holds (#1089), unless
+    `acquire` already did because it was given a claim: from here until it is left,
+    `stop_held_runs` can end it. One entered after this process began to
     stop — a Sync now the server answered a moment before — ends at once, before any work.
     """
     context = RunContext(
@@ -1244,7 +1250,7 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
 
 def held_collection_runs() -> dict[uuid.UUID, list[uuid.UUID]]:
     """The collection runs this process is performing, run ids by tenant (#1089): each device sweep
-    and catalog refresh entered and not yet left or taken by the stop. They are what a stop ends as
+    and catalog refresh entered, or acquired with a claim, and not yet left or taken by the stop. They are what a stop ends as
     interrupted and what then runs again on its schedule, so they are what LoonInspect.app's shell
     asks about before an update is installed (`app.api.shell`). A webhook run, one computer's
     update and a re-emit are not collection runs and are not here."""
@@ -1296,8 +1302,9 @@ async def stop_held_runs() -> int:
     drained, and for every held run under a server other than `app.serve`'s, which never made
     the first call. Runs stay refused from the first call until `allow_runs`.
 
-    Each held task is cancelled where it stands, and given a moment to unwind; what its run had
-    committed stays. Then each row still `running` is closed `interrupted`, with its sentence on
+    Each held task is cancelled where it stands, but for the commit that takes a scheduled run, which
+    is finished first (`_whole`), and given a moment to unwind; what its run had committed stays.
+    Then each row still `running` is closed `interrupted`, with its sentence on
     the row and in its log, and the release is committed before anything else is written — a
     finished row, not a stale one, so the next acquisition starts at once. Nothing reaches the
     wire: the run did not complete, and a quit pages nobody. A device sweep's connection stops

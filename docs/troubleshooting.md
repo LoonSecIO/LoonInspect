@@ -6308,10 +6308,11 @@ skipped with the reason instead of running, and its next due time moves on as us
    as stale, which is true, because nothing new has been read. Both clear when the
    connection is active again and the collection succeeds. A connection nobody means to keep
    is better deleted than left inactive.
-5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted
-   while the connection was active, and the connection was made inactive before the run
-   started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
-   record.
+5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted, or a
+   scheduled run had just started, while the connection was active, and the connection was made
+   inactive before the run read anything. The run did nothing and asked Jamf Pro for nothing; the
+   sentence is its whole record. A scheduled one has used its turn, sends no `run.failed`, and
+   leaves its collection's row as it was.
 6. **A red line above the collections.** It is about this browser asking LoonInspect, not
    about Jamf Pro: it neither stops a collection nor says that one has stopped.
    - ***This connection's collections could not be read, which is not the same as having none.
@@ -7587,8 +7588,8 @@ LoonInspect tab that was already open stays signed in until it is reloaded, so c
 
 A collection is more than an hour past its due time, and its scheduled run has not started. It is still due:
 it runs once when its turn comes, for the latest time it was due. Changing when it runs, or switching
-it off, gives up that turn. A run by hand counts only once it has succeeded, so this can show while one is
-running, or after one that failed.
+it off, gives up that turn. A run by hand counts only if it began after the due time, and once it has succeeded,
+so this can show while one is running, or after one that failed.
 
 1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
    those ahead of it. A device sweep or recent activity also waits for either of the two running on its own
