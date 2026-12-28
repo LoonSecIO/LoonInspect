@@ -3465,6 +3465,13 @@ inventory sharing.
   log (`docker compose logs app`), with `operation` (`activate`, `rotate` or
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies
   or bearer/capability values.
+- **"Could not load data-sharing settings." after a change made on the page:** two changes
+  were out together. Leaving the *Exclusions* box for a tier does that: the box saves as it
+  is left, and the tier saves on the click. Their answers can arrive in either order, so the
+  page shows neither and reads the status again once both are back, and this sentence means
+  that read failed. The cards still show the status from before both changes, and either
+  change may have been saved. Reload the page to see what the instance holds. Still there
+  after a reload: `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'`.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
   panel's place. The panel reads its status once, when the page opens. A read that failed is not

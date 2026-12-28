@@ -32,7 +32,7 @@ const exchanged = (settings: object) => ({ settings,
 
 /** What the stubbed server answers at once, by method and path; anything else waits for `release`. */
 let answers: Record<string, () => unknown>;
-let waiting: Array<{ key: string; answer: (value: unknown) => void }>;
+let waiting: Array<{ key: string; answer: (value: unknown) => void; fail: (reason: unknown) => void }>;
 const keyOf = (path: string, options?: { method?: string }) => `${options?.method ?? "GET"} ${path.split("?")[0]}`;
 const asked = (key: string) => request.mock.calls.filter(call => keyOf(call[0], call[1]) === key).length;
 /** Answer every request for `key` that still waits. */
@@ -42,6 +42,14 @@ const release = (key: string, value: unknown) => act(async () => {
   expect(due.length).toBeGreaterThan(0);
   for (const each of due) each.answer(value);
   await Promise.resolve();
+});
+/** Settle one request for `key` that still waits: the `nth` of them, in the order they were made. */
+const settle = (key: string, nth: number, how: { answer: unknown } | { fail: unknown }) => act(async () => {
+  const due = waiting.filter(each => each.key === key)[nth];
+  expect(due).toBeTruthy();
+  waiting = waiting.filter(each => each !== due);
+  if ("answer" in how) due.answer(how.answer); else due.fail(how.fail);
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
 });
 const NEVER = ["GET /system/data-sharing/exclusion-candidates", "GET /system/data-sharing/exclusion-ranking"];
 
@@ -65,7 +73,7 @@ beforeEach(() => {
     const key = keyOf(path, options);
     // An answer that throws is a request that fails with what was thrown.
     if (key in answers) { try { return Promise.resolve(answers[key]()); } catch (failure) { return Promise.reject(failure); } }
-    return new Promise(resolve => { if (!NEVER.includes(key)) waiting.push({ key, answer: resolve }); });
+    return new Promise((resolve, reject) => { if (!NEVER.includes(key)) waiting.push({ key, answer: resolve, fail: reject }); });
   });
   vi.setSystemTime(NOW);
 });
@@ -245,5 +253,134 @@ describe("the real Intelligence Access section under the sharing controls (#1396
     expect(row(words.state)).toContain(words.states.withdrawal_pending);
     expect(screen.getByRole("region", { name: words.title })).toBe(panel);
     expect(asked("GET /system/data-sharing")).toBe(reads);
+  });
+});
+
+describe("two changes to the sharing status that were out together (#1396)", () => {
+  const words = en.intelligence.contribution;
+  const pending = { ...held, state: "withdrawal_pending", withdrawalRequestedAt: at(0) };
+  const SAVE = "PUT /system/data-sharing", READ = "GET /system/data-sharing";
+  const off = () => screen.getByRole("radio", { name: new RegExp(`^${en.system.sharing.tierOff}`) }) as HTMLInputElement;
+  const state = () => row(words.state);
+  /** The page with a held receipt, then the gesture that makes two saves at once: the exclusions box
+   *  is left, which saves it, for the Off tier, which saves on the click. */
+  async function leaveTheBoxForOff() {
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: true, answering: OFFERED });
+    shown();
+    await release(READ, sharing({ participation: held }));
+    await loaded();
+    expect(state()).toContain(words.states.contributing);
+    const box = screen.getByPlaceholderText("com.acme.*");
+    fireEvent.change(box, { target: { value: "com.acme.*" } });
+    fireEvent.blur(box);
+    fireEvent.click(off());
+    expect(waiting.filter(each => each.key === SAVE).length).toBe(2);
+    return asked(READ);
+  }
+  const asSaved = (over: Record<string, unknown> = {}) => sharing({ tier: "off", excludeGlobs: ["com.acme.*"], participation: pending, ...over });
+  /** What the exclusion save answers when the server handled it before sharing was switched off. */
+  const beforeOff = () => sharing({ tier: "keys", excludeGlobs: ["com.acme.*"], participation: held });
+
+  it("an exclusion save that answers after sharing was switched off does not put the held receipt back: neither answer is shown, and the page reads again", async () => {
+    const reads = await leaveTheBoxForOff();
+    // The later save answers first. Its answer is not shown yet, and nothing is read while one is still out.
+    await settle(SAVE, 1, { answer: asSaved() });
+    expect(off().checked).toBe(false);
+    expect(state()).toContain(words.states.contributing);
+    expect(asked(READ)).toBe(reads);
+    // The earlier save answers last, with the status as it was before the switch. It is not shown either.
+    await settle(SAVE, 0, { answer: beforeOff() });
+    expect(asked(READ)).toBe(reads + 1);
+    await release(READ, asSaved());
+    expect(state()).toContain(words.states.withdrawal_pending);
+    expect(state()).not.toContain(words.states.contributing);
+    expect(off().checked).toBe(true);
+    // The paid panel was not asked again for any of it.
+    expect(asked("GET /system/intelligence")).toBe(1);
+
+    // A change made alone afterwards is its own answer again, with no read after it.
+    fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${en.system.sharing.tierKeys}`) }));
+    await release(SAVE, sharing({ tier: "keys", excludeGlobs: ["com.acme.*"], participation: pending }));
+    expect(off().checked).toBe(false);
+    expect(asked(READ)).toBe(reads + 1);
+  });
+
+  it("the same holds when the answers come back in the order the saves were made", async () => {
+    const reads = await leaveTheBoxForOff();
+    await settle(SAVE, 0, { answer: beforeOff() });
+    expect(asked(READ)).toBe(reads);
+    await settle(SAVE, 0, { answer: asSaved() });
+    expect(asked(READ)).toBe(reads + 1);
+    expect(state()).toContain(words.states.contributing);
+    await release(READ, asSaved());
+    expect(state()).toContain(words.states.withdrawal_pending);
+    expect(off().checked).toBe(true);
+  });
+
+  it("one of the two failing changes nothing about that: the page says the save failed and still reads what the server holds", async () => {
+    const reads = await leaveTheBoxForOff();
+    await settle(SAVE, 1, { answer: asSaved({ excludeGlobs: [] }) });
+    await settle(SAVE, 0, { fail: new ApiError(500, null) });
+    expect(screen.getByText(en.system.sharing.saveFailed)).toBeTruthy();
+    expect(asked(READ)).toBe(reads + 1);
+    await release(READ, asSaved({ excludeGlobs: [] }));
+    expect(state()).toContain(words.states.withdrawal_pending);
+    expect(off().checked).toBe(true);
+  });
+
+  it("where that read fails the page says so, and shows the status from before both changes and not either answer", async () => {
+    const reads = await leaveTheBoxForOff();
+    await settle(SAVE, 1, { answer: asSaved() });
+    await settle(SAVE, 0, { answer: beforeOff() });
+    expect(asked(READ)).toBe(reads + 1);
+    await settle(READ, 0, { fail: new TypeError("Failed to fetch") });
+    expect(screen.getByText(en.system.sharing.loadFailed)).toBeTruthy();
+    expect(off().checked).toBe(false);
+    expect(state()).toContain(words.states.contributing);
+  });
+
+  it("Send now pressed as the box is left is one of two as well: its row and its count stand, and the status is read again", async () => {
+    answers["GET /system/intelligence"] = () => paid("release-1", at(-48));
+    useIntelligenceStore.setState({ enabled: true, receipts: true, answering: OFFERED });
+    shown();
+    await release(READ, sharing());
+    await loaded();
+    const reads = asked(READ);
+    const box = screen.getByPlaceholderText("com.acme.*");
+    fireEvent.change(box, { target: { value: "com.acme.*" } });
+    fireEvent.blur(box);
+    send();
+    // The exchange answers first, with a receipt earned. What it sent counts at once; its status waits.
+    await settle("POST /system/data-sharing/send", 0, { answer: exchanged(sharing({ participation: held })) });
+    expect(screen.getByText(en.intelligence.sentSince)).toBeTruthy();
+    expect(state()).toContain(words.states.none);
+    expect(asked(READ)).toBe(reads);
+    await settle(SAVE, 0, { answer: sharing({ excludeGlobs: ["com.acme.*"] }) });
+    expect(asked(READ)).toBe(reads + 1);
+    await release(READ, sharing({ excludeGlobs: ["com.acme.*"], participation: held }));
+    expect(state()).toContain(words.states.contributing);
+    expect(asked("GET /system/intelligence")).toBe(1);
+  });
+
+  it("a change that goes out while the page is reading again makes for one more read after both", async () => {
+    const reads = await leaveTheBoxForOff();
+    await settle(SAVE, 1, { answer: asSaved() });
+    await settle(SAVE, 0, { answer: beforeOff() });
+    expect(asked(READ)).toBe(reads + 1);
+    // Another tier is chosen while that read is out.
+    const reveal = () => screen.getByRole("radio", { name: name => name.startsWith(en.system.sharing.tierReveal) }) as HTMLInputElement;
+    fireEvent.click(reveal());
+    await settle(READ, 0, { answer: asSaved() });
+    // The read's answer is from before the new change, so it is not shown, and nothing is read until the change is back.
+    expect(off().checked).toBe(false);
+    expect(asked(READ)).toBe(reads + 1);
+    const chosen = sharing({ tier: "reveal", excludeGlobs: ["com.acme.*"], participation: pending });
+    await settle(SAVE, 0, { answer: chosen });
+    expect(reveal().checked).toBe(false);
+    expect(asked(READ)).toBe(reads + 2);
+    await release(READ, chosen);
+    expect(reveal().checked).toBe(true);
+    expect(state()).toContain(words.states.withdrawal_pending);
   });
 });

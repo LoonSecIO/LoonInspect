@@ -63,6 +63,49 @@ export function DataSharingPage() {
     setSettingsAsRead(read);
     setSettingsReadAt(Date.now());
   }
+  // The requests now out whose answer carries the sharing status, and whether any two were out together.
+  const statusRequests = useRef({ out: 0, overlapped: false });
+
+  /**
+   * Run a request whose answer carries the sharing status, and show that status.
+   *
+   * One at a time, the answer is the status. Two that were out together are another matter. Leaving
+   * the exclusions box for a tier is two saves at once, and their answers can come back in either
+   * order, so the last to arrive is not always the last the server handled: an exclusion save answered
+   * late would put a held receipt back over a withdrawal that waits. So neither answer is shown. Once
+   * the last of them is back, with an answer or without one, the page reads the status again and shows
+   * what the server holds.
+   */
+  async function taking<T>(request: () => Promise<T>, statusOf: (answer: T) => DataSharingSettings): Promise<T> {
+    const requests = statusRequests.current;
+    if (requests.out > 0) requests.overlapped = true;
+    requests.out += 1;
+    try {
+      const answer = await request();
+      if (!requests.overlapped) setSettings(statusOf(answer));
+      return answer;
+    } finally {
+      requests.out -= 1;
+      // Not waited for: what this request came to, a failure included, is said at once.
+      void readAgainAfterOverlap();
+    }
+  }
+
+  /** The status as the server holds it, read once the last of a set of requests that were out together
+   *  is back. The read is a request like the others: a save that goes out while it is out makes its
+   *  answer one of a set too, and the last of that set to come back reads again. */
+  async function readAgainAfterOverlap() {
+    const requests = statusRequests.current;
+    while (requests.overlapped && requests.out === 0) {
+      requests.overlapped = false;
+      requests.out += 1;
+      const read = await getDataSharing().catch(() => null);
+      requests.out -= 1;
+      if (requests.overlapped) continue;
+      if (read) setSettings(read);
+      else setError(t.system.sharing.loadFailed);
+    }
+  }
   const [globsDraft, setGlobsDraft] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -168,7 +211,7 @@ export function DataSharingPage() {
   async function apply(update: { tier?: SharingTier; excludeGlobs?: string[] }) {
     try {
       setError(null);
-      setSettings(await updateDataSharing(update));
+      await taking(() => updateDataSharing(update), (answer) => answer);
     } catch {
       setError(t.system.sharing.saveFailed);
     }
@@ -177,7 +220,7 @@ export function DataSharingPage() {
   async function handleResetUuid() {
     try {
       setError(null);
-      setSettings(await resetSubmissionUuid());
+      await taking(resetSubmissionUuid, (answer) => answer);
     } catch {
       setError(t.system.sharing.saveFailed);
     }
@@ -220,11 +263,10 @@ export function DataSharingPage() {
     setSendRefusal(null);
     try {
       setError(null);
-      const result = await sendExchangeNow();
+      const result = await taking(sendExchangeNow, (answer) => answer.settings);
       setSent(result.exchange);
       if (result.exchange.outcome === "sent") setSends((count) => count + 1);
       setPreview(null);
-      setSettings(result.settings);
     } catch (caught) {
       // A 4xx is the app's own refusal before anything was attempted, and a 409's detail is the
       // sentence. Anything else leaves it unknown whether the exchange ran: the app records an
