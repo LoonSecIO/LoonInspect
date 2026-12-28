@@ -658,20 +658,34 @@ change. The script reads one pull request and answers in one of four ways.
 | From a fork, changing a listed path | fails and names the files, until an account in the register's `approvers` has approved the head commit |
 | From a fork, and its files or reviews could not be read | fails, and says what could not be read |
 
+The control is `block`, and the script has no advisory mode: a register entry with any
+other severity is one it refuses to read.
+
 - **Outside** means the head branch lives in another repository. It is where the branch
   is, not who pushed last: a maintainer's push to a contributor's branch leaves the pull
-  request outside, and so does the owner's own fork. Dependabot's branches are in this
-  repository and are not read.
+  request outside. Dependabot's branches are in this repository and are not read.
+- **The owner's own fork** is outside too, and GitHub lets nobody approve their own pull
+  request. So a listed change opened from a fork by the only account in `approvers` cannot
+  pass; the check says so in place of asking for an approval, and names the route: open
+  it from a branch in this repository.
 - **The list** is the control's `paths` in `controls.yml`: `patterns` (regular expressions
   over the path), `files` (exact paths) and `absent` (patterns for files this repository
-  does not have, where one arriving is the event, such as an `.npmrc`). A file moved or
-  deleted counts by the path it left. `backend/tests/test_outside_review.py` holds every
-  line to the tree, so a rename that would leave a line listing nothing fails the pull
-  request that makes it.
+  does not have, where one arriving is the event, such as an `.npmrc`, or the file a tool
+  reads in place of a listed one, such as `npm-shrinkwrap.json`). A deleted file counts by
+  its path. A moved file is read under both names and shown with the group of each, the
+  path it left first. `backend/tests/test_outside_review.py` holds every line to the tree,
+  so a rename that would leave a line listing nothing fails the pull request that makes it.
 - **The approval** is an approving review by an account the register names, by login and
   by account id. GitHub records the commit a review was given on, and the check compares
   that commit with the head, so an approval never carries over to a later push. After
   approving, the maintainer runs the check again; its message gives the command.
+- **What could not be read** fails the check, and that covers more than a refused request:
+  a changed file listed without a name, without how it changed, or twice; a renamed file
+  without the name it had; a list shorter than GitHub's count; a review in a state the
+  script does not know, or by an account that matches the register by login or by id but
+  not both; and a pull request that changed while it was being read, by a new push or by
+  being pointed at another branch. A review that cannot be read never leaves an earlier
+  approval standing.
 - **What it is not.** It does not read the diff, and a listed path is not a finding. It
   marks where a small change runs with the repository's keys, runs on every install, or
   decides what a later reader is shown. Everything else is still read in review.

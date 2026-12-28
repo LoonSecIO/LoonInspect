@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -18,39 +20,46 @@ SPEC.loader.exec_module(review)
 TRACKED = shutil.which("git") and subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True)
 
 HERE, FORK = "LoonSecIO/LoonInspect", "someone/LoonInspect"
-HEAD, EARLIER = "a" * 40, "b" * 40
+HEAD, EARLIER, BASE = "a" * 40, "b" * 40, "c" * 40
 OWNER = {"login": "PazDak", "id": 18309415}
 STRANGER = {"login": "someone", "id": 7}
 CONTROL = review.load_control()
+SERVER = "the server's sign-in, permissions, secrets and outbound connections"
+SETTINGS = "the checks and the repository's settings"
 
 
-def _event(head_repo: str | None = FORK, head: str = HEAD) -> dict:
+def _event(head_repo: str | None = FORK, head: str = HEAD, author: dict = STRANGER) -> dict:
     return {
         "pull_request": {
             "number": 1375,
+            "user": author,
             "head": {"sha": head, "repo": {"full_name": head_repo} if head_repo else None},
-            "base": {"repo": {"full_name": HERE}},
+            "base": {"ref": "main", "repo": {"full_name": HERE}},
         }
     }
 
 
-def _file(name: str, was: str | None = None) -> dict:
-    return {"filename": name, "previous_filename": was}
+def _file(name: str, was: str | None = None, status: str | None = None) -> dict:
+    return {"filename": name, "previous_filename": was, "status": status or ("renamed" if was else "modified")}
 
 
-def _review(state: str, commit: str = HEAD, user: dict | None = None) -> dict:
-    return {"state": state, "commit_id": commit, "user": user or OWNER}
+def _review(state: str | None, commit: str | None = HEAD, user: object = OWNER) -> dict:
+    return {"state": state, "commit_id": commit, "user": user}
 
 
 @pytest.fixture
 def github(monkeypatch):
-    """What GitHub would answer, held in a dict a test fills in; `gone` names a read that fails."""
-    said = {"files": [], "reviews": [], "heads": [HEAD, HEAD], "counted": None, "gone": None, "asked": []}
+    """What GitHub would answer, held in a dict a test fills in.
+
+    `gone` names a read that fails. `pulls` is the pull request as its two reads find it, before the files and after the
+    reviews; a test changes one of the two to plant a pull request that moved in between.
+    """
+    said = {"files": [], "reviews": [], "pulls": [{}, {}], "gone": None, "asked": []}
 
     def read_pull(repo, number):
         said["asked"].append("pull")
-        counted = len(said["files"]) if said["counted"] is None else said["counted"]
-        return {"head": said["heads"][min(said["asked"].count("pull"), 2) - 1], "changed_files": counted}
+        nth = min(said["asked"].count("pull"), 2) - 1
+        return {"head": HEAD, "base": "main", "base_sha": BASE, "changed_files": len(said["files"]), **said["pulls"][nth]}
 
     def read(kind):
         def reader(repo, number):
@@ -65,6 +74,12 @@ def github(monkeypatch):
     monkeypatch.setattr(review, "read_files", read("files"))
     monkeypatch.setattr(review, "read_reviews", read("reviews"))
     monkeypatch.setenv("GITHUB_RUN_ID", "4242")
+    return said
+
+
+def _refused(capsys) -> str:
+    """The one annotation of a run that did not pass."""
+    (said,) = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::error title=Outside review::")]
     return said
 
 
@@ -93,6 +108,23 @@ def test_a_line_the_tree_no_longer_backs_is_reported():
     ]
 
 
+def test_a_tracked_name_in_a_report_on_the_list_is_printed_as_one_plain_line(monkeypatch, capsys):
+    """A tracked file's name is whatever its committer typed, and the self-test prints it; it is shown as a changed file's is."""
+    hostile = ".claude/x\n::error::forged ##[add-mask]y"
+    control = {"paths": [{"group": "g", "absent": [r"^\.claude/"]}]}
+    (line,) = review.register_problems(control, [hostile])
+    assert "\n" not in line and "::" not in line and "##" not in line and "is tracked; move the line" in line
+
+    def listing(command, **_):
+        return SimpleNamespace(stdout="\0".join(["kept.py", hostile]) + "\0")
+
+    monkeypatch.setattr(review, "load_control", lambda: control)
+    monkeypatch.setattr(review.subprocess, "run", listing)
+    assert review.self_test() == 1
+    (printed,) = capsys.readouterr().out.splitlines()
+    assert printed.startswith("self-test: group `g`:") and "::" not in printed and "##" not in printed
+
+
 @pytest.mark.parametrize(
     ("path", "listed"),
     [
@@ -102,6 +134,8 @@ def test_a_line_the_tree_no_longer_backs_is_reported():
         (".githooks/pre-commit", True),
         (".gitattributes", True),
         ("frontend/.gitattributes", True),
+        ("CODEOWNERS", True),
+        ("docs/CODEOWNERS", True),
         ("CLAUDE.md", True),
         ("backend/CLAUDE.md", True),
         (".claude/settings.json", True),
@@ -115,13 +149,27 @@ def test_a_line_the_tree_no_longer_backs_is_reported():
         ("ops/postgres/Dockerfile", True),
         ("tests/browser/Dockerfile", True),
         ("docker-compose.pull.yml", True),
+        ("docker-compose.override.yml", True),
         ("tests/browser/compose.yml", True),
         ("frontend/package.json", True),
         ("tests/browser/package-lock.json", True),
         ("frontend/.npmrc", True),
         ("backend/uv.lock", True),
         ("backend/requirements-dev.txt", True),
+        # the file a tool reads in place of a listed one, added beside it
+        ("frontend/npm-shrinkwrap.json", True),
+        ("backend/pytest.ini", True),
+        ("backend/ruff.toml", True),
         ("frontend/vite.config.ts", True),
+        ("frontend/vite.config.js", True),
+        ("frontend/vite.config.mts", True),
+        ("frontend/vitest.config.mjs", True),
+        ("frontend/eslint.config.cjs", True),
+        ("frontend/tsconfig.json", True),
+        ("frontend/tsconfig.app.json", True),
+        ("frontend/index.html", True),
+        ("frontend/postcss.config.js", True),
+        ("frontend/.postcssrc.json", True),
         ("backend/migrations/versions/0001_x.py", True),
         ("backend/alembic.ini", True),
         ("backend/scripts/splunk_stand_in.py", True),
@@ -132,6 +180,11 @@ def test_a_line_the_tree_no_longer_backs_is_reported():
         ("backend/tests/test_base_url_egress.py", True),
         ("backend/app/core/tenancy.py", True),
         ("backend/app/main.py", True),
+        # modules that settle by their own code who a caller is or what a caller may do
+        ("backend/app/api/accounts.py", True),
+        ("backend/app/api/shell.py", True),
+        ("backend/app/api/webhooks.py", True),
+        ("backend/app/mcp/server.py", True),
         # what an ordinary contribution changes
         ("README.md", False),
         ("docs/troubleshooting.md", False),
@@ -139,6 +192,7 @@ def test_a_line_the_tree_no_longer_backs_is_reported():
         ("frontend/src/features/ai/AppleRequirements.tsx", False),
         ("frontend/src/features/ai/AppleRequirements.test.tsx", False),
         ("frontend/src/main.tsx", False),
+        ("frontend/src/index.html", False),
         ("backend/app/core/vuln.py", False),
         ("backend/app/api/devices.py", False),
         ("backend/tests/test_devices.py", False),
@@ -165,7 +219,8 @@ def test_the_register_is_refused_in_words_when_it_is_not_in_shape(tmp_path):
     assert "`approvers` names nobody" in refused({**good, "approvers": [], "paths": paths})
     assert "numeric account id" in refused({**good, "approvers": [{"login": "PazDak"}], "paths": paths})
     assert "numeric account id" in refused({**good, "approvers": [{"login": "PazDak", "id": True}], "paths": paths})
-    assert "neither block nor warn" in refused({**good, "severity": "manual", "paths": paths})
+    for other in ("warn", "manual"):  # the check blocks or it is not this check: it has no advisory mode to word
+        assert "`severity` is not block" in refused({**good, "severity": other, "paths": paths})
     assert "`paths` lists no group" in refused(good)
     assert "lists nothing" in refused({**good, "paths": [{"group": "g"}]})
     assert "not a regular expression" in refused({**good, "paths": [{"group": "g", "patterns": ["("]}]})
@@ -174,6 +229,11 @@ def test_the_register_is_refused_in_words_when_it_is_not_in_shape(tmp_path):
         review.load_control(tmp_path / "controls.yml")
     with pytest.raises(review.Unreadable, match="could not be read"):
         review.load_control(tmp_path / "absent.yml")
+
+
+def test_the_message_points_at_a_section_that_exists():
+    place, heading = review.WHERE.split(" › ")
+    assert f"\n## {heading}\n" in (ROOT / place).read_text()
 
 
 # ---- the verdict -----------------------------------------------------------------------
@@ -206,12 +266,12 @@ def test_a_listed_file_fails_and_the_words_name_it_and_what_comes_next(github, c
     github["files"] = [_file("frontend/src/App.tsx"), _file(".github/workflows/ci.yml"), _file("backend/uv.lock")]
     assert review.run(_event()) == 1
     out = capsys.readouterr().out
-    assert "listed: .github/workflows/ci.yml (the checks and the repository's settings)" in out
+    assert f"listed: .github/workflows/ci.yml ({SETTINGS})" in out
     assert "listed: backend/uv.lock (dependencies and their lockfiles)" in out
     (said,) = [line for line in out.splitlines() if line.startswith("::error title=Outside review::PR-11: ")]
     assert "comes from a fork" in said and "not a finding against the change" in said
-    assert "Files: .github/workflows/ci.yml (the checks and the repository's settings); backend/uv.lock" in said
-    assert "Where it stands: PazDak has not approved this commit." in said
+    assert f"Files: .github/workflows/ci.yml ({SETTINGS}); backend/uv.lock" in said
+    assert "There is nothing for its author to do. Where it stands: PazDak has not approved this commit." in said
     assert f"({HEAD[:12]})" in said and "a later push needs a new approval" in said
     assert "`gh run rerun 4242`" in said and "CONTRIBUTING.md › Pull requests from a fork" in said
     assert "frontend/src/App.tsx" not in said
@@ -219,7 +279,7 @@ def test_a_listed_file_fails_and_the_words_name_it_and_what_comes_next(github, c
 
 def test_the_owners_approval_of_this_commit_passes(github, capsys):
     github["files"] = [_file("backend/uv.lock")]
-    github["reviews"] = [_review("COMMENTED"), _review("APPROVED"), _review("COMMENTED")]
+    github["reviews"] = [_review("COMMENTED"), _review("APPROVED"), _review("COMMENTED"), _review("PENDING")]
     assert review.run(_event()) == 0
     out = capsys.readouterr().out
     assert "listed: backend/uv.lock" in out and "PR-11: ok: PazDak approved this commit" in out
@@ -237,9 +297,7 @@ def test_the_owners_approval_of_this_commit_passes(github, capsys):
         ([_review("APPROVED"), _review("CHANGES_REQUESTED")], "PazDak asked for changes"),
         ([_review("DISMISSED")], "PazDak's approval was dismissed"),
         ([_review("APPROVED", user=STRANGER)], "PazDak has not approved this commit"),
-        # the same login on another account, and the same account under another login: neither is the owner
-        ([_review("APPROVED", user={"login": "PazDak", "id": 7})], "PazDak has not approved this commit"),
-        ([_review("APPROVED", user={"login": "renamed", "id": 18309415})], "PazDak has not approved this commit"),
+        ([_review("APPROVED", user=None)], "PazDak has not approved this commit"),  # an account that no longer exists
         ([_review("APPROVED", user={"login": None, "id": None})], "PazDak has not approved this commit"),
         ([_review("APPROVED", commit=None)], "PazDak approved an earlier commit, and this commit needs its own approval"),
     ],
@@ -256,12 +314,32 @@ def test_an_approval_after_a_request_for_changes_is_the_one_that_stands(github):
     assert review.run(_event()) == 0
 
 
-def test_a_file_moved_or_removed_from_a_listed_path_is_still_listed(github, capsys):
-    github["files"] = [_file("docs/notes/egress.md", was="backend/app/core/egress.py"), _file("macos/scripts/notarize.sh")]
+@pytest.mark.parametrize(
+    ("moved", "line"),
+    [
+        # off a listed path: the path it left, then where it went
+        (
+            _file("docs/notes/egress.md", was="backend/app/core/egress.py"),
+            f"backend/app/core/egress.py ({SERVER}), now docs/notes/egress.md",
+        ),
+        # between two listed paths: both names, each with its group, so the module that left is not hidden by where it landed
+        (
+            _file(".github/notes.md", was="backend/app/core/auth.py"),
+            f"backend/app/core/auth.py ({SERVER}), now .github/notes.md ({SETTINGS})",
+        ),
+        # onto a listed path from an unlisted one
+        (_file(".github/notes.md", was="docs/notes.md"), f".github/notes.md ({SETTINGS})"),
+        (
+            _file("macos/scripts/notarize.sh", status="removed"),
+            "macos/scripts/notarize.sh (the Mac app, its build, signing and update feed)",
+        ),
+    ],
+)
+def test_a_file_moved_or_removed_is_listed_by_every_listed_name_it_had(github, capsys, moved, line):
+    github["files"] = [moved]
     assert review.run(_event()) == 1
     out = capsys.readouterr().out
-    assert "listed: backend/app/core/egress.py (now docs/notes/egress.md) (the server's sign-in" in out
-    assert "listed: macos/scripts/notarize.sh (the Mac app" in out
+    assert f"listed: {line}\n" in out and f"Files: {line}. " in out
 
 
 def test_a_long_list_is_named_in_part_and_counted(github, capsys):
@@ -272,6 +350,29 @@ def test_a_long_list_is_named_in_part_and_counted(github, capsys):
     assert out.count("listed: ") == review.SHOWN + 5
 
 
+def test_a_fork_pull_request_by_the_only_approver_says_it_cannot_pass_and_where_to_open_it(monkeypatch, github, capsys):
+    """GitHub lets nobody approve their own pull request, so the owner's own fork has no approval to wait for."""
+    github["files"] = [_file("backend/uv.lock")]
+    assert review.run(_event(head_repo="PazDak/LoonInspect", author=OWNER)) == 1
+    said = _refused(capsys)
+    assert "It cannot pass from a fork: its author, PazDak, is the only account whose approval this check takes" in said
+    assert "GitHub lets nobody approve their own pull request. Open it from a branch in this repository instead" in said
+    assert "Files: backend/uv.lock (dependencies and their lockfiles). " in said
+    assert "Maintainer:" not in said and "has approved this commit" not in said and "Re-run" not in said
+    # nothing listed, nothing to approve: the owner's fork passes like anyone's
+    github["files"] = [_file("README.md")]
+    assert review.run(_event(head_repo="PazDak/LoonInspect", author=OWNER)) == 0
+    capsys.readouterr()
+    # a second account in the register can approve it, so it waits for an approval like any other
+    second = {**CONTROL, "approvers": [OWNER, {"login": "second", "id": 99}]}
+    monkeypatch.setattr(review, "load_control", lambda: second)
+    github["files"] = [_file("backend/uv.lock")]
+    assert review.run(_event(head_repo="PazDak/LoonInspect", author=OWNER)) == 1
+    assert "Where it stands: PazDak or second has not approved this commit." in _refused(capsys)
+    github["reviews"] = [_review("APPROVED", user={"login": "second", "id": 99})]
+    assert review.run(_event(head_repo="PazDak/LoonInspect", author=OWNER)) == 0
+
+
 # ---- what cannot be read does not pass --------------------------------------------------
 
 
@@ -279,26 +380,109 @@ def test_a_long_list_is_named_in_part_and_counted(github, capsys):
 def test_a_read_github_refuses_fails_the_check(github, capsys, gone):
     github["files"], github["gone"] = [_file("README.md")], gone
     assert review.run(_event()) == 1
-    said = capsys.readouterr().out
+    said = _refused(capsys)
     assert "could not finish reading it, so it does not pass: GitHub's API refused the read (HTTP 502)." in said
     assert "Nothing was judged about the change itself." in said
 
 
 def test_a_list_shorter_than_the_count_fails_the_check(github, capsys):
-    github["files"], github["counted"] = [_file(f"docs/{n}.md") for n in range(3000)], 3400
+    github["files"], github["pulls"] = [_file(f"docs/{n}.md") for n in range(3000)], [{"changed_files": 3400}] * 2
     assert review.run(_event()) == 1
-    assert "GitHub lists 3000 of this pull request's 3400 changed files and no more" in capsys.readouterr().out
-    github["files"], github["counted"] = [_file("README.md")], 2
+    assert "GitHub lists 3000 of this pull request's 3400 changed files and no more" in _refused(capsys)
+    github["files"], github["pulls"] = [_file("README.md")], [{"changed_files": 2}] * 2
     assert review.run(_event()) == 1
-    assert "GitHub counts 2 changed files and listed 1, so the list cannot be trusted yet" in capsys.readouterr().out
+    assert "GitHub counts 2 changed files and listed 1, so the list cannot be trusted yet" in _refused(capsys)
+
+
+@pytest.mark.parametrize(
+    ("row", "why"),
+    [
+        ({"filename": None, "previous_filename": None, "status": "modified"}, "a changed file without its name"),
+        ({"filename": "", "previous_filename": None, "status": "modified"}, "a changed file without its name"),
+        ({"filename": 7, "previous_filename": None, "status": "modified"}, "a changed file without its name"),
+        ("README.md", "a changed file without its name"),
+        ({"filename": "docs/a.md", "previous_filename": None, "status": None}, "a changed file without saying how it changed"),
+        ({"filename": "docs/a.md", "previous_filename": None, "status": "renamed"}, "a renamed file without the name it had"),
+        (
+            {"filename": "docs/a.md", "previous_filename": "", "status": "renamed"},
+            "a changed file whose earlier name is not text",
+        ),
+        (
+            {"filename": "docs/a.md", "previous_filename": 7, "status": "modified"},
+            "a changed file whose earlier name is not text",
+        ),
+    ],
+)
+def test_a_file_row_the_check_cannot_read_fails_it(github, capsys, row, why):
+    """The count of rows says nothing about what is in them: a row with no name would have counted as a file that was read."""
+    github["files"] = [_file("docs/b.md"), row]
+    assert review.run(_event()) == 1
+    assert f"so it does not pass: GitHub listed {why}" in _refused(capsys)
+
+
+def test_one_file_listed_twice_does_not_stand_in_for_another(github, capsys):
+    github["files"] = [_file("docs/a.md"), _file("docs/a.md")]
+    assert review.run(_event()) == 1
+    assert "GitHub listed one changed file twice" in _refused(capsys)
+
+
+@pytest.mark.parametrize(
+    ("later", "why"),
+    [
+        (_review(None), "a review in a state this check does not know"),
+        (_review("REJECTED"), "a review in a state this check does not know"),
+        (_review("COMMENTED", user=STRANGER) | {"state": 7}, "a review in a state this check does not know"),
+        ("APPROVED", "a review in a state this check does not know"),
+        (_review("COMMENTED", user="PazDak"), "a review without saying whose it is"),
+        (_review("COMMENTED", user={"login": "PazDak"}), "a review without saying whose it is"),
+        (_review("COMMENTED", user={"login": "PazDak", "id": "18309415"}), "a review without saying whose it is"),
+    ],
+)
+def test_a_review_the_check_cannot_read_never_leaves_an_earlier_approval_standing(github, capsys, later, why):
+    github["files"], github["reviews"] = [_file("backend/uv.lock")], [_review("APPROVED"), later]
+    assert review.run(_event()) == 1
+    assert f"so it does not pass: GitHub listed {why}" in _refused(capsys)
+
+
+@pytest.mark.parametrize("user", [{"login": "PazDak", "id": 7}, {"login": "renamed", "id": 18309415}])
+def test_a_review_that_matches_the_register_in_part_is_nobodys_and_fails_the_check(github, capsys, user):
+    """The same login on another account, or the owner's account under another login: the check does not guess which."""
+    github["files"], github["reviews"] = (
+        [_file("backend/uv.lock")],
+        [_review("APPROVED"), _review("CHANGES_REQUESTED", user=user)],
+    )
+    assert review.run(_event()) == 1
+    assert "matches PazDak in the register by login or by account id but not by both" in _refused(capsys)
 
 
 @pytest.mark.parametrize("heads", [[EARLIER, EARLIER], [HEAD, EARLIER]])
 def test_a_pull_request_that_moved_while_it_was_read_fails_this_run(github, capsys, heads):
-    github["files"], github["heads"] = [_file("README.md")], heads
+    github["files"], github["pulls"] = [_file("README.md")], [{"head": head} for head in heads]
     assert review.run(_event()) == 1
-    said = capsys.readouterr().out
-    assert f"this run read commit {HEAD[:12]}, and the pull request has moved to {EARLIER[:12]}" in said
+    assert f"this run read commit {HEAD[:12]}, and the pull request has moved to {EARLIER[:12]}" in _refused(capsys)
+
+
+@pytest.mark.parametrize(
+    "pulls",
+    [
+        [{"changed_files": 2}, {"changed_files": 1}],  # the count the list is held to is the later one; the earlier differed
+        [{"base": "main"}, {"base": "release"}],
+        [{"base_sha": BASE}, {"base_sha": EARLIER}],
+    ],
+)
+def test_a_pull_request_that_changed_under_one_head_while_it_was_read_fails_this_run(github, capsys, pulls):
+    """Pointing a pull request at another branch changes its files and leaves its head commit where it was."""
+    github["files"], github["pulls"] = [_file("README.md")], pulls
+    assert review.run(_event()) == 1
+    assert "the pull request changed while it was being read" in _refused(capsys)
+
+
+def test_a_run_started_for_one_base_branch_does_not_judge_another(github, capsys):
+    github["files"], github["pulls"] = [_file("README.md")], [{"base": "release"}] * 2
+    assert review.run(_event()) == 1
+    assert "this run was started for a pull request into `main`, and the pull request now points at another branch" in _refused(
+        capsys
+    )
 
 
 def test_an_error_the_check_does_not_know_fails_it_and_prints_only_its_kind(monkeypatch, github, capsys):
@@ -323,7 +507,15 @@ def test_a_register_that_cannot_be_read_holds_back_the_outside_pull_request(monk
 
 
 def test_an_event_without_a_pull_request_is_an_error_not_a_pass(monkeypatch, tmp_path, capsys):
-    for body in ("{}", "not json", '{"pull_request": {"number": 1, "head": {"sha": 1}, "base": {"repo": {"full_name": "a/b"}}}}'):
+    whole = _event()["pull_request"]
+    bodies = [
+        "{}",
+        "not json",
+        json.dumps({"pull_request": {**whole, "head": {"sha": 1}}}),
+        json.dumps({"pull_request": {**whole, "base": {"repo": {"full_name": HERE}}}}),  # no base branch
+        json.dumps({"pull_request": {**whole, "number": "seven"}}),
+    ]
+    for body in bodies:
         (tmp_path / "event.json").write_text(body)
         monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
         assert review.main([]) == 2
@@ -333,8 +525,6 @@ def test_an_event_without_a_pull_request_is_an_error_not_a_pass(monkeypatch, tmp
 
 
 def test_the_event_file_is_where_the_job_starts(monkeypatch, tmp_path, github, capsys):
-    import json
-
     (tmp_path / "event.json").write_text(json.dumps(_event(head_repo=HERE)))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
     assert review.main([]) == 0
@@ -350,39 +540,62 @@ def test_a_head_that_is_not_a_commit_id_is_not_read(github, capsys):
     assert github["asked"] == []
 
 
-def test_warn_in_the_register_annotates_and_passes(monkeypatch, github, capsys):
-    monkeypatch.setattr(review, "load_control", lambda: {**CONTROL, "severity": "warn"})
-    github["files"] = [_file("backend/uv.lock")]
-    assert review.run(_event()) == 0
-    assert "::warning title=Outside review::PR-11: " in capsys.readouterr().out
-
-
 # ---- a file name is the contributor's, and is printed as one line of plain characters ------
 
+HOSTILE = [
+    "macos/x\n::error::forged",
+    "macos/x\r\n::add-mask::y",
+    "macos/%0A::warning::z",
+    "macos/::stop-commands::t",
+    "macos/\u2028::notice::u",
+    "macos/\u0085::notice::v",
+    'macos/"quoted" `tick`',
+    # the older command form, which the runner takes from anywhere in a line
+    "macos/##[error]forged",
+    "macos/x ##[add-mask]y",
+    "macos/###[stop-commands]t",
+    "macos/#%23[warning]z",
+]
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "macos/x\n::error::forged",
-        "macos/x\r\n::add-mask::y",
-        "macos/%0A::warning::z",
-        "macos/::stop-commands::t",
-        "macos/\u2028::notice::u",
-        'macos/"quoted" `tick`',
-        # the older command form, which the runner takes from anywhere in a line
-        "macos/##[error]forged",
-        "macos/x ##[add-mask]y",
-        "macos/###[stop-commands]t",
-        "macos/#%23[warning]z",
-    ],
-)
-def test_a_file_name_cannot_start_a_line_or_a_workflow_command(github, capsys, name):
-    github["files"] = [_file(name)]
-    assert review.run(_event()) == 1
-    lines = capsys.readouterr().out.splitlines()
+
+def _one_plain_line_each(lines: list[str], name: str) -> None:
     assert [line.split("::")[1].split(" ")[0] for line in lines if line.startswith("::")] == ["error"]
     assert len(lines) == 3  # what was read, the one listed file, the one annotation
     shown = review._show(name)
     assert shown.isascii() and shown.isprintable() and "::" not in shown and "%0A" not in shown
     assert "##" not in shown and not any("##" in line for line in lines)
     assert all(line.count("::") == 2 for line in lines if line.startswith("::"))
+    assert f"listed: {shown} (the Mac app" in lines[1]
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_a_file_name_cannot_start_a_line_or_a_workflow_command(github, capsys, name):
+    github["files"] = [_file(name)]
+    assert review.run(_event()) == 1
+    _one_plain_line_each(capsys.readouterr().out.splitlines(), name)
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_a_file_name_arrives_whole_through_the_reader_that_asks_github(monkeypatch, capsys, name):
+    """The same names, this time through `gh`'s output as text: one JSON object to a line, the name's own characters raw in it.
+
+    A name may hold a character that ends a line for `str.splitlines` and not for JSON (U+0085, U+2028). Read whole, such a
+    name is listed like any other; split there, the pull request could never be read.
+    """
+    answers = {
+        "pulls/1375": [{"head": HEAD, "base": "main", "base_sha": BASE, "changed_files": 2}],
+        "pulls/1375/files?per_page=100": [_file(name), _file("docs/ordinary.md")],
+        "pulls/1375/reviews?per_page=100": [_review("COMMENTED", user=STRANGER)],
+    }
+
+    def gh(command, **_):
+        assert command[:3] == ["gh", "api", "--paginate"]
+        rows = answers[command[3].removeprefix(f"repos/{HERE}/")]
+        return SimpleNamespace(stdout="".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+
+    monkeypatch.setattr(review.subprocess, "run", gh)
+    assert review.read_files(HERE, 1375) == answers["pulls/1375/files?per_page=100"]
+    assert review.run(_event()) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"read: 2 changed files, 1 reviews, at commit {HEAD[:12]}"
+    _one_plain_line_each(lines, name)

@@ -33,7 +33,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "docs" / "controls.yml"
 CHECK = "outside-review"
-OK, FAIL = "ok", "fail"
+OK, FAIL, STUCK = "ok", "fail", "stuck"
+STATES = {"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"}  # every state GitHub gives a review
 DECISIVE = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}  # a comment review neither gives an approval nor takes one back
 SHOWN = 12  # the files the annotation names; the job log names every one
 PER_PAGE = 100
@@ -75,8 +76,8 @@ def load_control(path: Path = MANIFEST) -> dict:
 
 def _shape_problems(control: dict) -> list[str]:
     wrong = []
-    if control.get("severity") not in {"block", "warn"}:
-        wrong.append("`severity` is neither block nor warn")
+    if control.get("severity") != "block":
+        wrong.append("`severity` is not block, and this check has no other mode")
     approvers = control.get("approvers")
     if not isinstance(approvers, list) or not approvers:
         wrong.append("`approvers` names nobody")
@@ -128,9 +129,53 @@ def register_problems(control: dict, tracked: list[str]) -> list[str]:
                 wrong.append(f"group `{name}`: `{line}` is not a tracked file")
         for line in group.get("absent", []):
             here = [path for path in tracked if re.search(line, path)]
-            if here:
-                wrong.append(f"group `{name}`: `{line}` is under `absent` and {here[0]} is tracked; move the line to `patterns`")
+            if here:  # a tracked name is whatever its committer typed, so it is shown the way a changed file's name is
+                wrong.append(
+                    f"group `{name}`: `{line}` is under `absent` and {_show(here[0])} is tracked; move the line to `patterns`"
+                )
     return wrong
+
+
+# ---- what GitHub answered, held to what the verdict reads ---------------------------------
+
+
+def checked_files(rows: list) -> list[dict]:
+    """GitHub's rows for the changed files. A row this check cannot read is a file nobody was told to read, so it fails."""
+    seen = set()
+    for row in rows:
+        name = row.get("filename") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name:
+            raise Unreadable("GitHub listed a changed file without its name")
+        if name in seen:
+            raise Unreadable("GitHub listed one changed file twice, so its list does not match its count file for file")
+        seen.add(name)
+        status, was = row.get("status"), row.get("previous_filename")
+        if not isinstance(status, str) or not status:
+            raise Unreadable("GitHub listed a changed file without saying how it changed")
+        if was is not None and (not isinstance(was, str) or not was):
+            raise Unreadable("GitHub listed a changed file whose earlier name is not text")
+        if status == "renamed" and not was:
+            raise Unreadable("GitHub listed a renamed file without the name it had")
+    return rows
+
+
+def checked_reviews(rows: list, approvers: list[dict]) -> list[dict]:
+    """GitHub's rows for the reviews. One this check cannot read fails, so it never leaves an older approval standing."""
+    for row in rows:
+        if not isinstance(row, dict) or row.get("state") not in STATES:
+            raise Unreadable("GitHub listed a review in a state this check does not know")
+        user = row.get("user")
+        if user is None or user == {"login": None, "id": None}:
+            continue  # an account that no longer exists, which is nobody in the register
+        if not isinstance(user, dict) or type(user.get("id")) is not int or not isinstance(user.get("login"), str):
+            raise Unreadable("GitHub listed a review without saying whose it is")
+        for approver in approvers:
+            if (user["id"] == approver["id"]) != (user["login"].casefold() == approver["login"].casefold()):
+                raise Unreadable(
+                    f"a review is by an account that matches {approver['login']} in the register by login or by account id "
+                    "but not by both, so this check cannot say whose it is"
+                )
+    return rows
 
 
 # ---- the verdict -----------------------------------------------------------------------
@@ -142,31 +187,28 @@ def is_outside(pull: dict) -> bool:
     return head.get("full_name") != pull["base"]["repo"]["full_name"]
 
 
-def listed_files(control: dict, files: list[dict]) -> list[tuple[str, str]]:
-    """(what to show, group) for each changed file on the list. A file moved off a listed path counts by its old name."""
-    hits = []
+def listed_files(control: dict, files: list[dict]) -> list[str]:
+    """One line for each changed file on the list, naming its group.
+
+    A moved file is read under both names: the path it left is listed first with its group, then where it went, so a file
+    taken off a listed path shows even when it lands on another one.
+    """
+    lines = []
     for entry in files:
-        new, old = entry.get("filename") or "", entry.get("previous_filename") or ""
-        for name in dict.fromkeys(n for n in (new, old) if n):
-            group = group_of(control, name)
-            if group:
-                shown = _show(new) if name == new else f"{_show(old)} (now {_show(new)})"
-                hits.append((shown, group))
-                break
-    return hits
+        new, old = entry["filename"], entry.get("previous_filename") or ""
+        here, was = group_of(control, new), group_of(control, old) if old else None
+        if was:
+            lines.append(f"{_show(old)} ({was}), now {_show(new)}" + (f" ({here})" if here else ""))
+        elif here:
+            lines.append(f"{_show(new)} ({here})")
+    return lines
 
 
 def standing(reviews: list[dict], approvers: list[dict], head: str) -> tuple[bool, str]:
     """Whether an approver's latest verdict is an approval of this commit, and the sentence that says where it stands."""
     notes = []
     for approver in approvers:
-        own = [
-            r
-            for r in reviews
-            if (r.get("user") or {}).get("id") == approver["id"]
-            and str((r.get("user") or {}).get("login", "")).casefold() == approver["login"].casefold()
-            and r.get("state") in DECISIVE
-        ]
+        own = [r for r in reviews if (r.get("user") or {}).get("id") == approver["id"] and r["state"] in DECISIVE]
         if not own:
             continue
         last, commit = own[-1], str(own[-1].get("commit_id") or "")
@@ -183,12 +225,20 @@ def standing(reviews: list[dict], approvers: list[dict], head: str) -> tuple[boo
     return False, "; ".join(notes) if notes else f"{names} has not approved this commit"
 
 
-def judge(files: list[dict], reviews: list[dict], control: dict, head: str) -> tuple[str, str, list[tuple[str, str]]]:
-    """(verdict, the sentence for it, the listed files) for an outside pull request whose files and reviews were read."""
+def judge(files: list[dict], reviews: list[dict], control: dict, head: str, author: int | None) -> tuple[str, str, list[str]]:
+    """(verdict, the sentence for it, the listed files) for an outside pull request whose files and reviews were read.
+
+    `author` is the account id of whoever opened the pull request. GitHub lets nobody approve their own pull request, so
+    one opened from a fork by the only account in `approvers` can never be approved; that is STUCK, and says so.
+    """
     hits = listed_files(control, files)
     if not hits:
         return OK, f"a pull request from a fork that changes none of the listed paths ({len(files)} files read)", hits
-    approved, where = standing(reviews, control["approvers"], head)
+    approvers = control["approvers"]
+    if all(approver["id"] == author for approver in approvers):
+        names = " or ".join(a["login"] for a in approvers)
+        return STUCK, f"its author, {names}, is the only account whose approval this check takes", hits
+    approved, where = standing(reviews, approvers, head)
     return (OK if approved else FAIL), where, hits
 
 
@@ -201,7 +251,8 @@ def _api(path: str, jq: str) -> list:
         done = subprocess.run(
             ["gh", "api", "--paginate", path, "--jq", jq], check=True, capture_output=True, text=True, timeout=120, cwd=ROOT
         )
-        return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+        # Split on the line feed alone: a name may hold a character that `splitlines` also takes for a line's end.
+        return [json.loads(line) for line in done.stdout.split("\n") if line.strip()]
     except FileNotFoundError as exc:
         raise Unreadable("the `gh` command is not on this runner, so GitHub could not be asked") from exc
     except subprocess.TimeoutExpired as exc:
@@ -214,14 +265,18 @@ def _api(path: str, jq: str) -> list:
 
 
 def read_pull(repo: str, number: int) -> dict:
-    rows = _api(f"repos/{repo}/pulls/{number}", "{head: .head.sha, changed_files}")
-    if len(rows) != 1 or not isinstance(rows[0].get("changed_files"), int):
+    """The pull request as it stands now: its head commit, the branch and commit it is held against, and its file count."""
+    rows = _api(f"repos/{repo}/pulls/{number}", "{head: .head.sha, base: .base.ref, base_sha: .base.sha, changed_files}")
+    one = rows[0] if len(rows) == 1 and isinstance(rows[0], dict) else {}
+    if not all(isinstance(one.get(key), str) and one[key] for key in ("head", "base", "base_sha")):
         raise Unreadable("GitHub's API did not describe the pull request")
-    return rows[0]
+    if type(one.get("changed_files")) is not int:
+        raise Unreadable("GitHub's API did not count the pull request's files")
+    return one
 
 
 def read_files(repo: str, number: int) -> list[dict]:
-    return _api(f"repos/{repo}/pulls/{number}/files?per_page={PER_PAGE}", ".[] | {filename, previous_filename}")
+    return _api(f"repos/{repo}/pulls/{number}/files?per_page={PER_PAGE}", ".[] | {filename, previous_filename, status}")
 
 
 def read_reviews(repo: str, number: int) -> list[dict]:
@@ -243,22 +298,30 @@ def _show(name: str) -> str:
     return plain.replace("%", "%25").replace("::", ":\\u003a").replace("##", "#\\u0023")
 
 
-def _annotate(level: str, text: str) -> None:
-    print(f"::{level} title=Outside review::{text}")
+def _annotate(text: str) -> None:
+    print(f"::error title=Outside review::{text}")
 
 
-def _refusal(control: dict, where: str, hits: list[tuple[str, str]], head: str) -> str:
-    named = "; ".join(f"{shown} ({group})" for shown, group in hits[:SHOWN])
+def _refusal(control: dict, verdict: str, where: str, hits: list[str], head: str) -> str:
+    named = "; ".join(hits[:SHOWN])
     more = f"; and {len(hits) - SHOWN} more, all in this job's log" if len(hits) > SHOWN else ""
+    opening = (
+        f"{control['id']}: this pull request comes from a fork and changes files the maintainer reads line by line before "
+        f"merging. That is a list of where to look, not a finding against the change. Files: {named}{more}. "
+    )
+    if verdict == STUCK:
+        return opening + (
+            f"It cannot pass from a fork: {where}, and GitHub lets nobody approve their own pull request. Open it from a "
+            f"branch in this repository instead; this check reads only pull requests that come from a fork. {WHERE} says "
+            "why these files."
+        )
     names = " or ".join(a["login"] for a in control["approvers"])
     run = os.environ.get("GITHUB_RUN_ID", "")
     again = f"choose Re-run on this check, or `gh run rerun {run}`" if run.isdigit() else "choose Re-run on this check"
-    return (
-        f"{control['id']}: this pull request comes from a fork and changes files the maintainer reads line by line before "
-        f"merging. That is a list of where to look, not a finding against the change, and there is nothing for its author "
-        f"to do. Files: {named}{more}. Where it stands: {where}. The check passes once {names} has approved this commit "
-        f"({head[:12]}) and the check has run again; a later push needs a new approval. Maintainer: read those files, "
-        f"approve the commit in the pull request's review box, then {again}. {WHERE} says why these files."
+    return opening + (
+        f"There is nothing for its author to do. Where it stands: {where}. The check passes once {names} has approved this "
+        f"commit ({head[:12]}) and the check has run again; a later push needs a new approval. Maintainer: read those "
+        f"files, approve the commit in the pull request's review box, then {again}. {WHERE} says why these files."
     )
 
 
@@ -271,10 +334,10 @@ def run(event: dict) -> int:
     if not is_outside(pull):
         print(f"ok: the head branch is in {repo}; this check reads only pull requests that come from a fork")
         return 0
-    head, cid, blocks = str(pull["head"]["sha"]), CHECK, True
+    head, base, cid = str(pull["head"]["sha"]), str(pull["base"]["ref"]), CHECK
     try:
         control = load_control()
-        cid, blocks = control["id"], control["severity"] == "block"
+        cid = control["id"]
         number = int(pull["number"])
         if not re.fullmatch(r"[0-9a-f]{40}", head):
             raise Unreadable("the event names no head commit")
@@ -284,6 +347,16 @@ def run(event: dict) -> int:
         for seen in (before, after):
             if seen["head"] != head:
                 raise Superseded(str(seen["head"]))
+        if before != after:
+            raise Unreadable(
+                "the pull request changed while it was being read (the branch it points at, or its count of files), so what "
+                "was read is of two different moments"
+            )
+        if after["base"] != base:
+            raise Unreadable(
+                f"this run was started for a pull request into `{_show(base)}`, and the pull request now points at another "
+                "branch, which has its own run of this check"
+            )
         counted = after["changed_files"]
         if len(files) != counted and counted > len(files) >= 3000:
             raise Unreadable(
@@ -292,38 +365,42 @@ def run(event: dict) -> int:
             )
         if len(files) != counted:
             raise Unreadable(f"GitHub counts {counted} changed files and listed {len(files)}, so the list cannot be trusted yet")
-        verdict, where, hits = judge(files, reviews, control, head)
+        author = (pull.get("user") or {}).get("id")
+        verdict, where, hits = judge(
+            checked_files(files),
+            checked_reviews(reviews, control["approvers"]),
+            control,
+            head,
+            author if type(author) is int else None,
+        )
     except Superseded as moved:
         _annotate(
-            "error" if blocks else "warning",
             f"{cid}: this run read commit {head[:12]}, and the pull request has moved to {str(moved)[:12]}, which has its own "
-            "run of this check. There is nothing to do with this one.",
+            "run of this check. There is nothing to do with this one."
         )
-        return 1 if blocks else 0
+        return 1
     except Unreadable as exc:
         _annotate(
-            "error" if blocks else "warning",
             f"{cid}: this pull request comes from a fork, and the check could not finish reading it, so it does not pass: "
             f"{exc}. Nothing was judged about the change itself. Run the check again; if it says the same, what it names is "
-            "where to look.",
+            "where to look."
         )
-        return 1 if blocks else 0
+        return 1
     except Exception as exc:  # the error's kind and no more: its text could carry a name the contributor wrote
         _annotate(
-            "error",
             f"{cid}: this pull request comes from a fork, and the check stopped on an error it does not know "
             f"({exc.__class__.__name__}), so it does not pass. Nothing was judged about the change itself. That is a fault "
-            "in the check, not in the pull request: report it with a link to this run.",
+            "in the check, not in the pull request: report it with a link to this run."
         )
         return 1
     print(f"read: {len(files)} changed files, {len(reviews)} reviews, at commit {head[:12]}")
-    for shown, group in hits:
-        print(f"listed: {shown} ({group})")
+    for line in hits:
+        print(f"listed: {line}")
     if verdict == OK:
         print(f"{cid}: ok: {where}")
         return 0
-    _annotate("error" if blocks else "warning", _refusal(control, where, hits, head))
-    return 1 if blocks else 0
+    _annotate(_refusal(control, verdict, where, hits, head))
+    return 1
 
 
 def self_test() -> int:
@@ -346,12 +423,12 @@ def self_test() -> int:
 
 
 def _event(path: str | None) -> dict:
-    """The event GitHub wrote for this job, held to the four things `run` reads before it knows where the head lives."""
+    """The event GitHub wrote for this job, held to what `run` reads before it knows where the head branch lives."""
     with open(path or "") as handle:
         event = json.load(handle)
     pull = event["pull_request"]
-    if not all(isinstance(text, str) for text in (pull["base"]["repo"]["full_name"], pull["head"]["sha"])):
-        raise TypeError("the base repository or the head commit is not text")
+    if not all(isinstance(text, str) for text in (pull["base"]["repo"]["full_name"], pull["base"]["ref"], pull["head"]["sha"])):
+        raise TypeError("the base repository, the base branch or the head commit is not text")
     int(pull["number"])
     return event
 
@@ -362,7 +439,7 @@ def main(argv: list[str]) -> int:
     try:
         event = _event(os.environ.get("GITHUB_EVENT_PATH"))
     except (KeyError, TypeError, ValueError, OSError) as exc:
-        _annotate("error", f"{CHECK}: the event that started this job describes no pull request ({exc.__class__.__name__})")
+        _annotate(f"{CHECK}: the event that started this job describes no pull request ({exc.__class__.__name__})")
         return 2
     return run(event)
 
