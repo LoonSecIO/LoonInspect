@@ -95,6 +95,8 @@ export const en = {
     disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the license credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
     recovery: "Stopping locally keeps downloaded intelligence and does not cancel the license. A lost activation or rotation response may require a new activation from support.",
     loadFailed: "Intelligence access could not be loaded. Reload or contact support.", failed: "The access operation failed. Retry or contact support.",
+    // #1396: this page sent an exchange after the status above was read, or may have, and the panel does not read again for it.
+    sentSince: "Since the status above was read, Send now on this page sent an exchange, or got no readable answer to one, and an exchange can select another corpus. The selected corpus and its source date shown here may be the ones before it. Reload the page to read them again.",
     states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", complimentary: "Complimentary", cancelled: "Cancelled, current term remains",
       grace: "Renewal grace", extended: "Staff extension", expired: "Expired", revoked: "Revoked",
       credential_invalid: "Credential invalid or retired", disconnected: "Licensed updates stopped locally", unknown: "Unknown" },
@@ -3037,6 +3039,9 @@ export const en = {
     description:
       "Connect the model services that LoonInspect's AI features use, and set up inventory summaries and Explain this. This server makes every call, never your browser. An API key is stored encrypted and never shown again.",
     onThisPage: "On this page",
+    // Settings › AI holds three sections since #1396. These are the page's own words around them.
+    sections: "Sections of this page",
+    sectionNoAccess: (section: string) => `You don't have access to ${section}.`,
     parts: {
       "inventory-summaries":
         "Device summaries: a short note on what changed on a Mac, shown in its device history and sent to your SIEM. Turn them on and choose the service here.",

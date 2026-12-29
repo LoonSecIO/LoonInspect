@@ -16,7 +16,7 @@ paths serve the same tools and the same organization's data.
 
 1. Sign in to the organization whose data the assistant should receive. An administrator
    enables **AI features** in **Settings → Feature Flags**. This master flag defaults off.
-2. Open **Settings → AI connections**, read the disclosure, and choose **Allow AI
+2. Open **Settings → AI → AI connections**, read the disclosure, and choose **Allow AI
    connections**. This organization's separate `mcp_access` consent also defaults off.
    Enabling it does not change the master flag. Community data sharing and the
    `ai_inference` consent for LoonInspect's own model calls are separate controls.

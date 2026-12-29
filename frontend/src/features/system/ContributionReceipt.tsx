@@ -1,3 +1,4 @@
+import { Heading } from "@/components/Heading";
 import { useEffect, useState } from "react";
 import { ApiError } from "@/config/api";
 import { getDataSharing, type DataSharingSettings } from "@/features/system/api";
@@ -27,7 +28,7 @@ export function ContributionReceiptView({ read, copy, locale }: ViewProps) {
     at ? new Date(at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : absent;
   return (
     <section className="space-y-3 rounded-md border p-4" aria-label={words.title}>
-      <h2 className="font-semibold">{words.title}</h2>
+      <Heading level={2} className="font-semibold">{words.title}</Heading>
       <p className="text-sm text-muted-foreground">{words.description}</p>
       {!receipt.enabled && <p className="text-sm">{words.receiptsOff}</p>}
       {receipt.enabled && sharing.envDisabled && state === "idle" && <p className="text-sm">{words.envOverride}</p>}
@@ -57,22 +58,38 @@ export function ContributionReceiptView({ read, copy, locale }: ViewProps) {
 /**
  * Settings › Intelligence Access: the contribution route beside paid access (#622). It reads the Data sharing
  * status (`participation`), never paid access, so it shows whether or not the paid preview is on.
+ *
+ * Since #1396 it sits on the Data sharing page, under the controls that change that status. Where the page
+ * holds the status it hands it in as `sharing`, and the panel shows that one: a tier turned off, an identity
+ * reset or an exchange sent above is in the panel at once, with no second read to go stale. Where the page
+ * holds none (its own read is still out, or failed) the panel reads for itself, as it did on a page of its own,
+ * so a sharing read that fails does not take the receipt with it.
+ *
+ * `readAt` is when the page read the status it hands in. A receipt's deadline is judged against that moment, as
+ * it is against the panel's own read: each newer status is judged at its own time, so a receipt that ran out
+ * while the page was open does not go on reading as Contributing.
  */
-export function ContributionReceipt() {
+export function ContributionReceipt({ sharing, readAt }: { sharing?: DataSharingSettings | null; readAt?: number } = {}) {
   const { t, locale } = useLocale();
-  const [read, setRead] = useState<ReceiptRead>({ state: "loading" });
+  const [own, setOwn] = useState<ReceiptRead>({ state: "loading" });
+  // For a status handed in with no time of its own: when the panel was drawn.
+  const [drawnAt] = useState(() => Date.now());
+  const given = sharing ?? null;
+  const readsForItself = given === null;
   useEffect(() => {
+    if (!readsForItself) return;
     let live = true;
     getDataSharing()
-      .then((sharing) => {
-        if (live) setRead({ state: "ready", sharing, now: Date.now() });
+      .then((read) => {
+        if (live) setOwn({ state: "ready", sharing: read, now: Date.now() });
       })
       .catch((caught: unknown) => {
-        if (live) setRead({ state: "failed", said: caught instanceof ApiError ? caught.detail : null });
+        if (live) setOwn({ state: "failed", said: caught instanceof ApiError ? caught.detail : null });
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [readsForItself]);
+  const read: ReceiptRead = given !== null ? { state: "ready", sharing: given, now: readAt ?? drawnAt } : own;
   return <ContributionReceiptView read={read} copy={t.intelligence} locale={locale} />;
 }

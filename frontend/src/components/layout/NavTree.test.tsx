@@ -42,13 +42,14 @@ it("adds nothing where no device filter is applied", () => {
 
 it.each([["en", en], ["de", de]] as const)("draws Settings as labelled groups in %s, in keyboard order, and marks the one in use", (locale, words) => {
   localStorage.setItem("locale", locale);
-  at("/settings/ai/activity");
+  at("/settings/ai");
   const headings = Object.values(words.navGroups);
   expect(screen.getAllByRole("group").map((group) => group.getAttribute("aria-labelledby"))).toHaveLength(headings.length);
   for (const heading of headings) expect(screen.getByRole("group", { name: heading })).toBeTruthy();
   const ai = within(screen.getByRole("group", { name: words.navGroups.ai }));
-  expect(ai.getAllByRole("link").map((link) => link.textContent)).toEqual([words.nav.ai, words.nav.aiActivity, words.nav.aiConnections]);
-  expect(ai.getByRole("link", { name: words.nav.aiActivity }).getAttribute("aria-current")).toBe("page");
+  // One entry since #1396: AI Activity and AI connections are sections of its page.
+  expect(ai.getAllByRole("link").map((link) => link.textContent)).toEqual([words.nav.ai]);
+  expect(ai.getByRole("link", { name: words.nav.ai }).getAttribute("aria-current")).toBe("page");
   // Only the group a person is in reads at full strength.
   expect(screen.getAllByRole("group").map((group) => group.querySelector("p")?.dataset.current)).toEqual(["false", "true", "false", "false", "false"]);
   // A heading is text, never a stop: the Settings links are the declared entries, in order.
