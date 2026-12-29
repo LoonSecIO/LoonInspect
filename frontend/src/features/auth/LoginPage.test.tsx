@@ -5,7 +5,10 @@
  *  LoonInspect's answers stubbed; the real ceremony is the browser lane's (tests/browser/passkey.spec.js). */
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { RequireAuth } from "./RequireAuth";
+import { TwoStepSignIn } from "@/features/accounts/TwoStepSignIn";
+import { returnTo } from "./returnTo";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuthStore } from "@/features/auth/store";
@@ -156,5 +159,61 @@ describe("the sign-in page's passkey (#955)", () => {
     expect(passkeyButton()).toBeNull();
     expect(get).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+  });
+});
+
+describe("return to a section after sign-in (#1329)", () => {
+  const target = "/settings/ai?source=history#inventory-summaries";
+  function Destination() {
+    const location = useLocation();
+    return <output>{location.pathname + location.search + location.hash}</output>;
+  }
+  function visit() {
+    render(<MemoryRouter initialEntries={[target]}><Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route element={<RequireAuth />}>
+        <Route path="/settings/my-account" element={<TwoStepSignIn />} />
+        <Route path="/settings/ai" element={<Destination />} />
+      </Route>
+    </Routes></MemoryRouter>);
+  }
+
+  it.each(["https://elsewhere.example", "//elsewhere.example", "/\\elsewhere.example", "/..//other", 4, null])(
+    "discards a non-local or malformed return target %s", value => expect(returnTo(value)).toBe("/")
+  );
+
+  it("keeps the query and hash for passkey sign-in", async () => {
+    const { credential } = browser({ conditional: true, platform: false });
+    visit();
+    await waitFor(() => expect(settle).toHaveLength(1));
+    await act(async () => settle[0](credential));
+    expect(await screen.findByText(target)).toBeTruthy();
+  });
+
+  it.each([true, false])("keeps the section for password sign-in with required enrolment %s", async held => {
+    browser({ conditional: false, platform: false });
+    const replies: Record<string, unknown> = {
+      "/api/auth/login": { ...USER, mfaEnrolmentRequired: held },
+      "/api/auth/me": USER,
+      "/api/auth/mfa": { enrolled: false, pending: false },
+      "/api/auth/mfa/enrol": { otpauthUrl: "example", secret: "example" },
+      "/api/auth/mfa/confirm": { recoveryCodes: ["fixture-recovery"] }
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(replies[new URL(url, "http://localhost").pathname])));
+    visit();
+    fireEvent.change(await screen.findByLabelText(en.auth.email), { target: { value: USER.email } });
+    fireEvent.change(screen.getByLabelText(en.auth.password), { target: { value: "fixture" } });
+    fireEvent.click(screen.getByRole("button", { name: en.auth.signIn }));
+    if (held) {
+      const copy = en.myAccount.twoStep;
+      fireEvent.click(await screen.findByRole("button", { name: copy.setUp }));
+      const input = await screen.findByLabelText(copy.codeLabel);
+      fireEvent.change(input, { target: { value: "123456" } });
+      fireEvent.submit(input.closest("form")!);
+      expect(await screen.findByText("fixture-recovery")).toBeTruthy();
+      expect(screen.queryByText(target)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: copy.saved }));
+    }
+    expect(await screen.findByText(target)).toBeTruthy();
   });
 });
