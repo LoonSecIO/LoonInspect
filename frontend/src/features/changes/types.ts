@@ -165,7 +165,7 @@ export interface ChangePolicy {
   entries: PolicyEntry[];
   knownGroups: { id: string; name: string | null }[];
   /** Jamf's department names, for the chip a `department` filter shows (#450). */
-  knownDepartments?: { id: string; name: string }[];
+  knownDepartments?: { connectionId?: number; id: string; name: string }[];
   knownExtensionAttributes: { definitionId: string; name: string | null }[];
   updatedAt: string | null;
 }
@@ -211,6 +211,8 @@ export interface PromptFilters {
   model: string | null;
   osVersion: string | null;
   department: string | null;
+  /** A resolved department always carries its connection. Older replies can omit this only without a department. */
+  connectionId?: number | null;
   managed: string | null;
   /** The department's name from Jamf's catalog, when a repair set `department` (#450). */
   departmentName: string | null;

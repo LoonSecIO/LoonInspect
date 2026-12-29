@@ -21,7 +21,6 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, text
 
-from app.agent import orders
 from app.api import accounts as account_routes
 from app.api import auth as sign_in_routes
 from app.api import mfa as factor_routes
@@ -238,8 +237,8 @@ async def test_a_session_ended_while_it_asks_for_new_codes_gets_none(people, own
     ("how", "module", "step"),
     [
         ("reset", passkeys, "remove"),
-        ("disable", orders, "end_for_account"),
-        ("remove", account_routes, "mark_sign_ins_ended"),
+        ("disable", account_routes, "end_all_credentials"),
+        ("remove", account_routes, "revoke_all_sessions"),
         ("remove", sign_in_routes, "create_session"),
     ],
 )
@@ -247,7 +246,8 @@ async def test_a_code_that_meets_a_containment_signs_nobody_in(people, owner, ho
     """The refusal is the challenge's and the log line says why, whichever waited for the other: the code, or, with
     the sign-in held at its session's write, the act that removes the factor the session would name."""
     answering, ending = _answer(await _challenge(owner), owner.totp.now()), _end_the_sign_ins(how, people, owner)
-    gate = hold(module, step)
+    # Keep each admin transaction open after revocation, while it holds the account lock.
+    gate = hold(module, step, after=module is account_routes)
     if module is sign_in_routes:
         answer, ended = await _past(gate, answering, ending)
     else:

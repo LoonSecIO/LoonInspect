@@ -21,10 +21,14 @@ from app.core.runs import (
     LOCK_DEVICE_SWEEP,
     AcquisitionBusy,
     RunReclaimed,
+    _reclaim_stale,
     acquire,
     active_connection_ids,
     entered,
+    fence_write,
     finish,
+    free_orphaned_syncing,
+    hold_run,
 )
 from app.core.scheduling import (
     KIND_CATALOG,
@@ -251,6 +255,14 @@ async def ensure_default_collections(db: AsyncSession, connection: MdmConnection
 LOCK_CLASS_FOR_KIND = {KIND_RECENT: LOCK_DEVICE_SWEEP, KIND_DEVICE_SWEEP: LOCK_DEVICE_SWEEP, KIND_CATALOG: LOCK_CATALOG}
 
 
+async def _hold_collection(db: AsyncSession, collection_id: int) -> Collection | None:
+    """The collection's row as it stands now, held until the transaction ends. None when it has
+    been deleted. A run writes its outcome over this and not over the row its session remembers:
+    an equal value would not be written, and another run's could stand in its place."""
+    held = select(Collection).where(Collection.id == collection_id).with_for_update(key_share=True)
+    return await db.scalar(held.execution_options(populate_existing=True))
+
+
 async def run_one_collection(
     db: AsyncSession,
     collection: Collection,
@@ -328,6 +340,8 @@ async def run_one_collection(
     # touching an expired attribute under asyncio raises instead of lazily refreshing,
     # which would turn the reclaim's orderly abort into a crash.
     job_id, connection_id, collection_id = str(run.id), connection.id, collection.id
+    run_started = run.started_at
+    attempted = False
     # The success mark as it stands *before* this attempt, read here for the same reason
     # as the three above and one more: a sweep that tolerates an isolated device failure
     # rolls the session back mid-flight and returns ok, so by the time the accounting
@@ -336,6 +350,10 @@ async def run_one_collection(
     success_before = collection.last_success_at
     async with entered(run):
         try:
+            # A task can begin after its run was reclaimed. It has then attempted nothing.
+            await hold_run(db)
+            await db.commit()
+            attempted = True
             if collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
                 poll = collection.kind == KIND_RECENT
                 if poll or (collection.frequency == "daily" and run.collection_id == collection.id):
@@ -345,6 +363,7 @@ async def run_one_collection(
                             **run.coverage_scope,
                             "scheduleLagSeconds": max(0, (started - due_at).total_seconds()),
                         }
+                    fence_write(db)
                     await db.commit()
                 await set_sync_status(db, connection, SyncStatus.syncing)
                 if connection.provider == MdmProvider.addigy.value:
@@ -364,6 +383,35 @@ async def run_one_collection(
                     )
             else:
                 result = await run_jamf_catalog(db, connection, trigger=trigger, collection_id=collection.id, run=run)
+            # Refused, as the sweep's observations are, when the run has been reclaimed: the one
+            # that replaced it can have recorded a newer outcome.
+            await hold_run(db)
+            if not result.ok:
+                # A failure result means the handler inside sweep_jamf_connection / run_jamf_catalog
+                # rolled the session back, which expired every ORM instance in it (#125).
+                # Reload the run too — finishing it reads it — or the bookkeeping
+                # below raises MissingGreenlet and the run sits 'running' until reclaim.
+                await db.refresh(run)
+            if await _hold_collection(db, collection_id) is not None:  # deleted while it ran: only the run is left to close
+                collection.last_run_at = started
+                collection.last_run_status = "ok" if result.ok else "failed"
+                if result.ok:
+                    # Success only, and this is the reason the column exists: last_run_at above
+                    # is the attempt's *start* and is written on every outcome, so a single
+                    # failure would erase the last record of when this collection's data was
+                    # current. #106's staleness check asks about the last success.
+                    collection.last_success_at = started
+                collection.last_run_summary = {
+                    "jobId": job_id,
+                    "trigger": trigger,
+                    "deviceCount": result.device_count,
+                    "devicesFailed": result.devices_failed,
+                    "groupCount": result.group_count,
+                    "observations": dict(result.observations),
+                    "error": result.error,
+                    "seconds": round((_utcnow() - started).total_seconds(), 1),
+                }
+            await db.commit()
         except RunReclaimed as exc:
             # The reclaim closed this run and freed the lock mid-flight; a fresh
             # acquisition may already be sweeping this connection. The collection's
@@ -372,68 +420,48 @@ async def run_one_collection(
             # this process's. When the run was handed in, re-raise so its owner stops
             # the sweeps that would have followed under the same dead jobID.
             await db.rollback()
-            collection.last_run_at = started
-            collection.last_run_status = "failed"
-            collection.last_run_summary = {
-                "jobId": job_id,
-                "trigger": trigger,
-                "error": str(exc),
-                "seconds": round((_utcnow() - started).total_seconds(), 1),
-            }
+            held = await _hold_collection(db, collection_id)
+            # Not over a newer outcome: the run that replaced this one can be over before its
+            # worker wakes. The reclaim's own mark is the run's start.
+            if held is not None and (held.last_run_at is None or held.last_run_at <= run_started):
+                if attempted:  # else the rate floor would hold the next sweep to one that never was
+                    held.last_run_at = started
+                held.last_run_status = "failed"
+                held.last_run_summary = {
+                    "jobId": job_id,
+                    "trigger": trigger,
+                    "error": str(exc),
+                    "seconds": round((_utcnow() - started).total_seconds(), 1),
+                }
             await db.commit()
             logger.warning(
                 "collection aborted: its run was reclaimed mid-flight",
-                extra={"collection_id": collection_id, "connection_id": connection_id, "job_id": job_id},
+                extra={"collection_id": collection_id, "connection_id": connection_id, "job_id": job_id, "error": str(exc)},
             )
             if not owned:
                 raise
             return ConnectionSyncResult(connection_id=connection_id, ok=False, error=str(exc), collection_id=collection_id)
 
-        if not result.ok:
-            # A failure result means the handler inside sweep_jamf_connection / run_jamf_catalog
-            # rolled the session back, which expired every ORM instance in it (#125).
-            # Reload the two this frame keeps using — writing the collection's
-            # accounting and finishing the run both read them — or the bookkeeping
-            # below raises MissingGreenlet and the run sits 'running' until reclaim.
-            await db.refresh(collection)
-            await db.refresh(run)
-        collection.last_run_at = started
-        collection.last_run_status = "ok" if result.ok else "failed"
-        if result.ok:
-            # Success only, and this is the reason the column exists: last_run_at above
-            # is the attempt's *start* and is written on every outcome, so a single
-            # failure would erase the last record of when this collection's data was
-            # current. #106's staleness check asks about the last success.
-            collection.last_success_at = started
-        collection.last_run_summary = {
-            "jobId": job_id,
-            "trigger": trigger,
-            "deviceCount": result.device_count,
-            "devicesFailed": result.devices_failed,
-            "groupCount": result.group_count,
-            "observations": dict(result.observations),
-            "error": result.error,
-            "seconds": round((_utcnow() - started).total_seconds(), 1),
-        }
-        await db.commit()
-
         if owned:
             closed = await finish(db, run, **sync_result_kwargs(result))
-            if not closed:
-                # Reclaimed between the last heartbeat and here: the work completed,
+            if not closed and (held := await _hold_collection(db, collection_id)) is not None:
+                # Reclaimed between the outcome above and here: the work completed,
                 # but the run's verdict is the reclaim's, and this row's cached outcome
-                # must not disagree with the history it summarizes.
-                collection.last_run_status = "failed"
+                # must not disagree with the history it summarizes. Each mark is taken back
+                # only while it is this attempt's: the run that replaced it can have written since.
+                if held.last_run_at == started:
+                    held.last_run_status = "failed"
+                    held.last_run_summary = {
+                        **held.last_run_summary,
+                        "error": "run reclaimed before it could finish",
+                    }
                 # And neither must its success mark: a run whose verdict is the
                 # reclaim's did not succeed, so the last success is whatever it was
                 # before this frame. Restored rather than cleared — an earlier real
                 # success is still true, and clearing it would make the collection read
                 # as never-succeeded (#106).
-                collection.last_success_at = success_before
-                collection.last_run_summary = {
-                    **collection.last_run_summary,
-                    "error": "run reclaimed before it could finish",
-                }
+                if held.last_success_at == started:
+                    held.last_success_at = success_before
                 await db.commit()
     return result
 
@@ -458,6 +486,7 @@ async def run_enabled_collections(
         logger.info("connection has no enabled device sweep", extra={"connection_id": connection.id})
         return ConnectionSyncResult(connection_id=connection.id, skipped=True)
 
+    only = sweeps[0].id if len(sweeps) == 1 else None  # read now: it can be deleted while it runs
     results: list[ConnectionSyncResult] = []
     for row in sweeps:
         if results:
@@ -487,7 +516,7 @@ async def run_enabled_collections(
         also_said_as=failed[0].also_said_as if len({r.error for r in failed}) == 1 else (),
         observations=observations,
         group_count=sum(r.group_count for r in results),
-        collection_id=sweeps[0].id if len(sweeps) == 1 else None,
+        collection_id=only,
     )
 
 
@@ -579,6 +608,11 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
 async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[ConnectionSyncResult]:
     """One tenant's slice of the minute tick: claim what is due, run it in turn."""
     now = now or _utcnow()
+    # First, or a crash stops the schedule: `claim_due` leaves a connection alone while it has a
+    # run in flight, so where its sweep is all this organization has scheduled, nothing would
+    # ever acquire a run and reclaim the dead one.
+    await _reclaim_stale(db)
+    await free_orphaned_syncing(db)
     results: list[ConnectionSyncResult] = []
     for collection, due_at, following in await claim_due(db, now):
         # A previous collection can roll back on contention, expiring every row

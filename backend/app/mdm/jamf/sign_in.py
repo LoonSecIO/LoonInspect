@@ -43,6 +43,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
+from app.mdm.transport import MdmAddressRefused, connection_checks
+
 if TYPE_CHECKING:
     from app.mdm.jamf.client import JamfClient
 
@@ -113,6 +115,7 @@ def new_http_client() -> httpx.AsyncClient:
     in a mock transport."""
     return httpx.AsyncClient(
         timeout=REQUEST_TIMEOUT_SECONDS,
+        event_hooks=connection_checks("Jamf Pro"),
         limits=httpx.Limits(
             max_connections=POOL_MAX_CONNECTIONS,
             max_keepalive_connections=POOL_MAX_KEEPALIVE,
@@ -252,7 +255,7 @@ def _describe(exc: BaseException) -> str:
         return f"Jamf Pro answered {exc.response.status_code} on {exc.request.url.path}"
     from app.mdm.jamf.errors import JamfSignInError
 
-    if isinstance(exc, JamfSignInError):
+    if isinstance(exc, JamfSignInError | MdmAddressRefused):
         return str(exc)
     return type(exc).__name__
 

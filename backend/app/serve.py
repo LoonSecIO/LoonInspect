@@ -31,6 +31,26 @@ from app.core.logging import configure_logging
 logger = logging.getLogger("app.serve")
 
 
+def _hang_up_on_waiting(listener: socket.socket, at_most: int) -> None:
+    """Close each connection that waits on `listener`, unread."""
+    listener.setblocking(False)
+    for _ in range(at_most):
+        try:
+            waiting, _ = listener.accept()
+        except BlockingIOError:  # nobody is left
+            return
+        except ConnectionAbortedError:  # this one hung up first; others can still wait
+            continue
+        except OSError:
+            logger.warning(
+                "could not hang up on every request that waited while no server ran, so one whose sender has given up"
+                " may be answered. The traceback below names the cause",
+                exc_info=True,
+            )
+            return
+        waiting.close()
+
+
 class Server(uvicorn.Server):
     """uvicorn's server, with the runs this process holds ended before its graceful shutdown (#1089).
 
@@ -40,6 +60,19 @@ class Server(uvicorn.Server):
     `running`. `app.core.runs.stop_held_runs` cancels each such run and closes it interrupted;
     then uvicorn's own shutdown runs, with nothing of ours left for it to wait on.
     """
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        # uvicorn accepts right after the application's own startup. Whoever asked on a socket that was open
+        # before that may have given up since, so they are hung up on first, and ask again.
+        application_startup = self.lifespan.startup
+
+        async def then_hang_up() -> None:
+            await application_startup()
+            for listener in sockets or []:
+                _hang_up_on_waiting(listener, self.config.backlog)
+
+        self.lifespan.startup = then_hang_up
+        await super().startup(sockets=sockets)
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         # Imported here: the runs module brings the database layer, which a process refusing
@@ -59,12 +92,13 @@ class Server(uvicorn.Server):
         await super().shutdown(sockets=sockets)
 
 
-def run_uvicorn(target: str, **options) -> None:
+def run_uvicorn(target: str, listener: socket.socket | None = None, **options) -> None:
     """`uvicorn.run` for one worker and no reload, which is how this process serves, with the
-    server above in place of uvicorn's own."""
+    server above in place of uvicorn's own. On `listener`, where there is one, and otherwise on a
+    socket uvicorn binds to the host and port in `options`."""
     server = Server(uvicorn.Config(target, **options))
     with contextlib.suppress(KeyboardInterrupt):
-        server.run()
+        server.run(sockets=[listener] if listener else None)
     if not server.started:
         sys.exit(STARTUP_FAILURE)
 
@@ -85,7 +119,9 @@ def _believes_every_peer(forwarded_allow_ips: str) -> bool:
     return False
 
 
-def main() -> int:
+def main(listener: socket.socket | None = None) -> int:
+    """`listener` is the socket LoonInspect.app already listens on (macos/launcher/loon_backend.py); the
+    container has none."""
     configure_logging()
 
     ssl_options: dict[str, str] = {}
@@ -153,6 +189,7 @@ def main() -> int:
 
     run_uvicorn(
         "app.main:app",
+        listener=listener,
         host=settings.host,
         port=settings.port,
         # Makes the real client address available to the audit log when a proxy sits in

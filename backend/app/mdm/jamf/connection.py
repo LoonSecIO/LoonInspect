@@ -22,6 +22,7 @@ from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.mdm.credentials import CredentialUnusable, JamfCredentials, decoded_credentials, refusal_sentence
 from app.mdm.jamf.client import JamfClient
 from app.mdm.jamf.sign_in import SIGN_INS, HeldSignIn
+from app.mdm.transport import MdmAddressRefused
 from app.models.schema import MdmConnection
 from app.schemas.payload import MdmProvider
 
@@ -83,6 +84,8 @@ async def check_token_exchange(base_url: str, client_id: str, client_secret: str
 
     try:
         token_info = await jamf_client.test_connection()
+    except MdmAddressRefused as exc:
+        return TokenCheck(success=False, message=str(exc), audit_fields={"reason": "blocked_base_url"})
     except httpx.HTTPStatusError as exc:
         return TokenCheck(
             success=False,
@@ -130,11 +133,8 @@ def base_url_problem(connection_name: str, base_url: str) -> str | None:
     The save's own rule, asked of the row. ALLOW_INSECURE_MDM_BASE_URL belongs to the process and the URL to the row,
     so an http:// connection outlives the opt-in it was saved under, as a destination did until #581.
 
-    Scheme, shape and literal addresses only. What a name resolves to is asked at the save and by Test connection, and
-    deliberately not here, unlike a destination's delivery: a lookup on every run would cost one per webhook, wait out
-    a silent resolver where a proxy does the resolving, and refuse networks that work (a link-local answer beside a
-    private one). A name that moved to a public address would pass it anyway; over https the server's certificate is
-    the control for a moved name. Built this way by default, 2026-12-24: Kyle confirms or overrules.
+    Scheme, shape and literal addresses here, including for the Settings page. The transport checks DNS
+    when it opens a connection, so a webhook borrowing an open connection needs no lookup.
     """
     try:
         validate_mdm_base_url(base_url)
@@ -180,8 +180,8 @@ def _builder(connection: MdmConnection, credentials: JamfCredentials) -> Callabl
     that loaded the row, and its renewal builds clients long after — an ORM attribute read
     then would be a detached-instance error, so nothing here reads the row lazily.
 
-    Every client for a saved row starts here, so this is where the row's base URL is judged. Once is enough for a
-    held sign-in's renewals too: the setting is read when the process starts, and a new URL is a new sign-in."""
+    The setting is read at process start and a new URL gets a new sign-in. Renewals share this
+    decision about the row and check the address on each new connection (app.mdm.transport)."""
     if refused := base_url_problem(connection.name, connection.base_url):
         raise BaseUrlRefused(refused)
     base_url = connection.base_url

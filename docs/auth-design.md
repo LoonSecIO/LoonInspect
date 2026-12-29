@@ -90,9 +90,7 @@ class Account(Base):
     # Moved on by disable, an admin reset and a password change; every session and
     # token carries the one it was minted under (Phase 5 notes, 2026-12-09).
     credential_generation: Mapped[int] = mapped_column(Integer, default=0)
-    # Written by an administrator's removal of this account's second factor or of its
-    # passkeys, and by nothing else: the latest moment a session they ended was made.
-    # A standing order kept or renewed from one of those is held (§4.11, 2026-12-21).
+    # Retained for schema compatibility and unused since v1.10.0 (#1393).
     sessions_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -203,8 +201,6 @@ A nullable unique `username` column now costs nothing. What actually needs decid
 **4. Deactivation has to cascade, immediately.**
 
 Okta deprovision arrives as `PATCH {"active": false}` (some configs send DELETE — map both to deactivate, never hard-delete, per §3.1). The response must be synchronous and complete: set `status='disabled'`, **revoke all sessions**, and **revoke all API tokens**. A deprovisioned employee holding a valid session cookie or a personal API token is precisely the scenario SCIM was bought to prevent, and "we mark them disabled and they expire within the hour" is not an answer anyone accepts. Session revocation is a `DELETE` against §3.2's session table — trivial, but only if it's designed as part of deactivation rather than remembered later.
-
-The same holds for standing orders: today Settings › Accounts stops them in the disable's own transaction, by calling `end_for_account` (`agent/orders.py`, §4.11), so a disable from anywhere else has to call it too.
 
 **Also: SCIM-owned fields become read-only in our UI.** `external_source` already marks these accounts. Without the rule, an admin edits a display name locally, the next sync silently reverts it, and the UI looks broken rather than authoritative.
 
@@ -536,10 +532,9 @@ A person who lost their only factor needs another administrator to reset it.
 **Removal.** On My Account a person removes one passkey, and every session it signed in ends, this one included
 if it did: a passkey removed for a lost device takes that device's sessions with it. An administrator removes
 every passkey of another account at once from Accounts, the way its second factor goes (§9): an audit record with
-both people, and every session of the account revoked, with its standing orders held until their author renews
-them (§4.11); a password reset removes them too (above). After an
-administrator resets the last factor, the
-owner can sign in with their password and enrol a new first factor. Audit: `auth.passkey.added`, `auth.passkey.removed` and
+both people, and every session of the account revoked. A password reset removes the passkeys too (above).
+After an administrator resets the last factor, the owner can sign in with their password and enrol a new
+first factor. The audit records are `auth.passkey.added`, `auth.passkey.removed` and
 `auth.passkey.refused` (with the refusal's reason), beside `auth.login.succeeded` with `auth_method: passkey`. A
 sign-in refusal that names no account is written once a minute per reason. The first is written with its WARNING,
 `passkey sign-in refused`. The same refusal again in that minute is counted into one `auth.passkey.refused.repeated`
@@ -555,8 +550,7 @@ An agent's run answers one question by calling read-only tools, and each call is
 API made inside the process, as the person who asked. The run holds no session and no token. It
 reads under a **grant**: an object in this process, with no row and no secret. There is nothing to
 take from the database or a backup, nothing a client can send that is one, and a restart ends every
-run. A standing order's run is granted a second way, with nobody signed in; that is its own part
-below, and the rest of this section is a person's question unless it says otherwise.
+run. Only a signed-in session can start a run.
 
 **Making one.** For a person's question `acting_for(principal, run_id)` in `core/run_grant.py` is
 the only way, and it refuses:
@@ -608,7 +602,7 @@ the session path. In order:
 | 2 | the dispatch marker is absent | 401 | yes |
 | 3 | the request also carries an `Authorization` or `Cookie` header | 401 | yes |
 | 4 | the deadline or the wall-clock expiry has passed | 401 | yes |
-| 5 | the grant holds no permission, or names neither a session nor a standing order, or both | 401 | yes |
+| 5 | the grant holds no permission or has no session ID | 401 | yes |
 | 6 | the method is not `GET`, or the route the router matched is not one the tools name | 403, and an `authz.denied` record under the run's actor | no |
 | 7 | the session that asked is gone, revoked, expired, or another account's | 401 | yes |
 | 8 | the account is not active, or its credential generation is not the one the grant recorded, or the session's is not the account's | 401 | yes |
@@ -711,147 +705,9 @@ route to another person's question or answer; the audit trail says who asked, wh
 ended. A stored answer was read with the permissions its person then held, which the row keeps,
 and it is refused to that person, with 403, while they hold fewer.
 
-**A standing order's grant (ruled 2026-12-20, #1169).** A standing order asks one kept question
-again on a schedule, with nobody signed in. Its run reads under the same kind of grant, made a
-second way: the saved order stands where the asking session stands for a person's run. The order
-is a row in `agent_orders` (`agent/orders.py`). Nothing of a grant is stored in it or anywhere
-else.
-
-*Making one.* `acting_for_order(order_id, run_id)` in `core/run_grant.py`. It takes the order's id
-and the run's and nothing else: there is no parameter a person, an account, a role or a
-permission fits, and `acting_for` cannot name an order. It refuses any caller that is not a
-scheduled job acting for one organization, which is the system actor `tenant_job` sets and no
-request holds. It reads the order in that organization only, so a job reaches no other
-organization's orders. The grant is made from the row: the author's account and its home, the
-credential generation the order holds, and the order's permissions cut to the seven. The checks
-below are then asked once before anything is registered, so no grant is made that its first read
-would refuse. A refusal raises `OrderNotGranted` with the check's word, logs `standing order's
-run not started: …`, registers nothing and writes no audit record. The standing orders' worker
-(`app/agent/worker.py`) is its one caller, and `tests/test_run_grant_order.py` fails if any other
-module names the entry.
-
-*What it holds.* What a person's grant holds, with the order's id where the session's id is and
-no session. Its permissions are the order's, cut to what the author holds when the run begins. A
-grant names a session or an order, never both and never neither; step 5 refuses one that does
-not.
-
-*Judging it.* Steps 1 to 6 are the same. In place of steps 7 to 11, `order_standing` in
-`core/auth.py` rereads at every read, and before each of the run's model calls (`_order_ended` in
-`api/agent.py`), in this order:
-
-| # | Refused when | `reason` |
-| --- | --- | --- |
-| 7 | the order is not in the organization the run reads, is not this account's, is not `active`, has expired, or holds another credential generation than the grant recorded | `order_ended` |
-| 7 | the organization's switch for standing orders is off or has no row | `setting_off` |
-| 8 | the author's account is not active, or its credential generation is not the one the order holds | `inactive`, `generation` |
-| 9 | the account holds no membership in the organization the order reads | `membership` |
-| 9a | an administrator has removed the author's second factor or passkeys, and the order has not been renewed since from a session made after that removal | `session_ended` |
-| 10 | the roles held now, cut to the order's permissions, leave nothing | `no_permissions` |
-| 11 | the organization's policy asks for a second factor that the sign-in the order was kept or last renewed from does not answer | `second_factor_owed` |
-
-Each answers 401 and ends the run, as for a person's. Before a model call there is no request to
-answer: the call is not sent, and the run ends the same. The order and the switch are read in the
-order's organization and the account at its home, which can be another organization, so they are
-two statements. No gap between them matters: a credential generation only rises.
-
-*What ends it.* The author's delete, an administrator's stop, a pause, the order's expiry, and
-the switch turned off. A disable stops every order the account holds, in every organization, in
-the disable's own transaction (`end_for_account` in `agent/orders.py`, ruled 2026-12-22), under
-`account_disabled`. Enabling the account again brings none back: a stopped order is never renewed,
-and a run in flight reads nothing more and sends its model nothing more. A keep in flight comes
-wholly before the disable, which then stops its order, or wholly after, and is refused: it holds
-the author's account row, taken after the organization's lock, until it commits. A password change by the author and an
-administrator's reset: each moves the account's credential generation past the one the order
-holds, so no run starts until the author signs in and renews the order, which writes the
-generation, the sign-in method, when that session was made and the read permissions again. A run
-made before that change does not come through the renewal:
-its grant holds the generation the order held when the run began, the order now holds a later
-one, and the run's next read is refused with `order_ended`. A renewal with no such change before
-it ends no run in flight, and that run keeps the read permissions it began with.
-
-*Roles.* A role taken from the author takes its reads from a run in flight at the next call, and
-from every later run. A role gained after the order was kept adds nothing until a renewal: the
-order's permissions are the most any run of it reads with.
-
-*The second factor.* Step 11 is the session's rule asked of the order: `mfa.enrolment_required`,
-with the sign-in method the order's row holds (`auth_method`, written at the keep and at each
-renewal) and read from the row at each call. So an order kept from a password-only session is
-refused where the policy asks for a second factor, as that session would be held to enrolment,
-and one kept from a session that proved a code or a passkey is not. A person's own removal of a
-passkey under My Account ends the sessions that passkey signed in and holds no order: an order
-kept from one of those sessions runs on where no policy asks for a second factor, and is refused
-here where one does, because its sign-in no longer has the passkey that answered. An
-administrator's removal is the next paragraph's.
-
-*An administrator's removal of a second factor or of passkeys (ruled 2026-12-21).* `DELETE
-/api/accounts/{id}/mfa` and `DELETE /api/accounts/{id}/passkeys` end every session the account
-has. An order is not a session, and it stands in for one of the sign-ins that removal ended, so
-the same act holds every order of the account, in every organization and whatever the policy,
-until its author renews it from a new sign-in.
-
-Both routes revoke the sessions as they did, and then call `mark_sign_ins_ended` in
-`core/auth.py`, under the account row's lock and in the removal's own transaction. It writes
-`accounts.sessions_ended_at`: the latest of the removal's own time, the newest `created_at` among
-the account's sessions, and the mark as it stood. So the mark is at or after the making of every
-session the removal ended, whatever a clock did in between, and it never moves back. It moves no
-credential generation and touches no API token: a token reads after the removal as it did before.
-Nothing else writes the mark: not a sign-out, a disable, a password reset or change, nor a
-person's own removal of a passkey.
-
-An order's row holds `session_created_at`: when the session it was kept or last renewed from was
-made, as that session's row held it. `keep` and `renew` in `agent/orders.py` write it from the
-author they are handed, and never the time of the press. Step 9a refuses an order whose time is
-at or before the account's mark. Its word is `session_ended`, the word a person's run gets when
-the same removal ends its session, with a sentence of the order's own that names the removal
-and the two audit actions that say when and who (`auth.mfa.removed`, `auth.passkey.removed`).
-The mark is on the account and read at its home, so an order in another organization is held by
-it too. It is asked after the account's own standing, so a disabled account, a password change
-and a lost membership each say their own word, and before steps 10 and 11, so where the policy
-would also refuse, the word is the one that names the removal.
-
-Only a renewal, or a new keep, from a session made after the mark lifts the hold. Setting a
-factor up again does not, time does not, and the mark is never cleared. A renewal pressed from a
-session the removal ended, by a request the sign-in passed a moment before the removal and that
-writes a moment after it, writes that session's own time and leaves the order held. A second
-removal holds an order renewed since the first.
-
-What this leaves as it was:
-
-- **A run in flight when its author renews.** A run that reads between the removal and a renewal
-  is ended at that read. A run made before the removal that makes no read until its author has
-  renewed the order reads on for what is left of its lifetime (*How long*, above: 180 seconds
-  today): the removal moves no generation, so nothing tells that run from one made after the
-  renewal.
-- **A person's own run.** It is judged by its session's row (step 7), which the removal revoked.
-  The mark is not read for it, so a new sign-in asks and reads at once.
-- **A clock set back.** Where the mark is later than the clock now reads, a sign-in made before
-  the clock reaches the mark carries an earlier time, and an order renewed from it stays held
-  until a renewal from a session made after the mark. The rule errs toward holding.
-- **Orders kept before the column existed** hold the later of their keep and their last renewal:
-  their session was made no later than that, so a removal after the upgrade holds them.
-
-*The start record.* `agent.run.started`, written before the grant is registered, in the
-organization the order reads. Nobody asked, so its actor is the system's and not the author. Its
-metadata names the order (`order_id`) and the author (`author_account_id`, `author`) beside the
-permissions, the expiry and the lifetime. The run's reads are under the run's own actor,
-labelled with the author's email, as a person's are.
-
-*Nothing is written.* An order's run writes its start record and nothing else: not the order's
-row, not the account and not a session. A refused order is not marked by the grant. Pausing it
-and saying why is the worker's, and it pauses only the order its claim read: a renewal committed
-after the refusal stands, and the order runs at the next pass.
-
-*The switch.* The feature flag `agent_standing_orders`, read by its key. This release does not
-offer it: the key is in `WITHHELD_FLAGS` and not in the feature-flag registry, so no page and no
-route turns it on, and the worker, a keep and a renewal take it for off whatever a stored row
-says. Offered, it is off until an administrator turns it on under **Settings › Feature Flags**;
-while it is off, every order's run is refused with `setting_off`. The routes that keep and renew
-an order read the same key. A person's own question does not read it.
-
-**Not here.** The page that shows a run is separate work. A grant lives in the memory of the
-process that runs its run, and the run's reads are made inside that process, so nothing here is
-shared between workers and nothing outlives a restart: a run cut off with its process reads as
-interrupted once its grant's lifetime has passed.
+**Lifetime.** Only the process running the question holds its grant and makes its reads.
+A restart ends the grant. A run cut short by a restart reads as interrupted once the grant's
+lifetime has passed.
 
 ## 5. Authorization
 
@@ -900,7 +756,30 @@ The split bounds who may *see* a secret; on its own it does not bound where one 
 
 The same rule covers the other two stored secrets a caller can retarget. `PATCH /destinations/{id}` refuses to move `url` unless the request re-supplies `authSecret` (a destination moved to `authType: none` drops the stored one instead), and `PUT /system/ai/configs/{provider}` refuses to move `baseUrl` while keeping a stored key. The comparison is the whole URL, not its origin, because a shared host can route one path to one customer and the next to another. Both refusals are audited with the origin that was asked for. Each of the three is judged on the row as it is written, not as the request first read it: `PATCH /connections/{id}` and `PATCH /destinations/{id}` lock the row from the read to the commit, so two edits sent together are judged one after the other, and the AI save's single upsert carries the rule in its own `WHERE`, because a card that does not exist yet has no row to lock. Judged on an unlocked read, two requests that each passed alone could together leave a stored secret at a URL it was never entered for: one keeping the URL and writing back what it read, the other moving it with a typed secret.
 
-Those two pin the secret to a URL; #131 bounds which URLs may be stored in the first place, because "wherever `base_url` points" was previously any address the container could reach — cloud instance metadata included. `app/core/egress.py` holds the rule and the reasoning: https only (plain http is an explicit `ALLOW_INSECURE_MDM_BASE_URL` opt-in, since the client-credentials POST carries the secret in its body), no credentials or query in the URL, and loopback, link-local, unspecified, multicast and reserved addresses, and `fd00:ec2::/32`, where Amazon serves metadata over IPv6, and the single addresses outside link-local where Google, Oracle, Akamai and Alibaba do, refused by literal and, best-effort, by what a hostname resolves to. Other private ranges stay allowed on purpose — on-premises Jamf Pro lives there, and a rule that refuses `https://jamf.corp.internal` breaks a legitimate install to prevent an attack that install's own admin has no need to mount. The scheme, the shape and a literal address are judged again whenever a run builds its client, a webhook's and a held sign-in's included (`app/mdm/jamf/connection.py`), because the opt-in belongs to the process and the URL to the row: turned off, it stops every connection saved as `http://` under it. What a hostname resolves to is judged only by the save and by Test connection, where a destination's delivery asks each time. That difference is deliberate, as of 2026-12-24: a lookup on every run would cost one per webhook, wait on a silent resolver where a proxy does the resolving, and refuse networks that work, and over https the server's certificate is what vouches for a name that has moved. `POST /connections/test` additionally bounds what comes *back*: a JSON error body up to 500 characters, and for anything else the status and content type only, so the endpoint stays diagnosable without being a read of whatever the caller pointed it at.
+The MDM address policy in `app/core/egress.py` (#131) requires HTTPS unless the operator sets
+`ALLOW_INSECURE_MDM_BASE_URL` for a lab. A URL cannot include credentials, a query or a fragment.
+The policy refuses loopback, link-local, unspecified, multicast and reserved addresses, along with
+the cloud service addresses listed in `_CLOUD_SERVICES`. Other private addresses remain available
+for on-premises Jamf Pro.
+
+Jamf Pro and Addigy check the saved scheme, URL shape and literal address when building a client.
+A change to the process setting therefore applies to existing connections. Save and **Test connection**
+also check DNS. Each new TCP connection repeats that bounded check (`app/mdm/transport.py`), including
+a reconnect during a run or a Jamf sign-in renewal. An open connection can serve another webhook
+without another lookup. Any blocked answer stops the request, including one among allowed answers.
+
+The 2026-12-28 decision replaces the 2026-12-24 default of checking DNS only on save and
+**Test connection**. Refusing a name with both allowed and blocked answers keeps the outcome
+independent of address selection. An operator must correct those records before syncing.
+Checking on connect limits the wait to new sockets.
+
+A direct connection also checks its actual peer before TLS or HTTP. The transport keeps the original
+hostname for certificate verification. With an outbound proxy, a missing local DNS answer is allowed
+and the proxy controls resolution and access at its end. The local check can add up to two seconds
+per new connection when the resolver is silent. HTTPX still chooses the route, including `NO_PROXY`.
+
+`POST /connections/test` limits the detail returned for Jamf errors to 500 characters of a
+JSON body. For other content it reports the HTTP status, content type and size without the body.
 
 ### 5.2 Forward-compat with IdP group mapping
 

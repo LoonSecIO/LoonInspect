@@ -19,6 +19,7 @@ final class Supervisor: @unchecked Sendable {
     let logDir: URL
     var onProgress: (@Sendable (String, String) -> Void)?
     var onUnexpectedExit: (@Sendable (String) -> Void)?
+    var onBackendCrash: (@Sendable () -> Void)?
     let releaseStart: DispatchSemaphore
     private let lock = NSLock()
     private let testPort: Int
@@ -66,7 +67,22 @@ final class Supervisor: @unchecked Sendable {
     func observeUpdateCheckChoice(_ changed: @escaping @Sendable () -> Void) { choiceChanged = changed }
     func restartBackend() throws {
         onRestart?()
-        locked { restarts += 1; toldBackend = choice; toldManaged = managedNow.backendEnvironment }
+        if let refusal { throw refusal }
+        locked { restarts += 1; toldBackend = choice; toldManaged = managedNow.backendEnvironment; ended = nil }
+        if locked({ crashesOwed > 0 }) { locked { crashesOwed -= 1 }; crash() }
+    }
+
+    // A server that ends by itself after it answered. `crashesOwed` more end as soon as a restart has them up, which
+    // the window hears of while it still calls that restart under way.
+    private var ended: String?
+    private var crashesOwed = 0
+    /// Why the next restart's server does not come up, if it does not.
+    var refusal: Refusal?
+    struct Refusal: Error, CustomStringConvertible { let description: String }
+    var backendExit: String? { locked { ended } }
+    func crash(andAfterRestarts more: Int = 0) {
+        locked { ended = "backend exited unexpectedly (signal 8). Its log is fixture/backend.log."; crashesOwed += more }
+        onBackendCrash?()
     }
 
     // What a configuration profile manages (#1115), held in memory: no preferences are read. A test sets `managed`,

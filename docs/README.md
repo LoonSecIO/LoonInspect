@@ -49,6 +49,7 @@ ends with a reading order through the rest.
 | [`device-history.md`](device-history.md) | built, 2026-09-20 (#605) | Device timeline, six personal tenant-scoped values, retained assessments and AI summaries. |
 | [`inventory-summaries.md`](inventory-summaries.md) | built (#594) | Opt-in compact inventory briefings, evidence, metering and SIEM delivery. |
 | [`ai-layer.md`](ai-layer.md) | built 2026-09-05 (#319), plan beyond it | The AI test box as shipped, and the road it sits on. |
+| [`ai-card-recovery.md`](ai-card-recovery.md) | operator guide (#1322) | Recover a draft after another administrator changed an AI card. |
 | [`ai-threat-model.md`](ai-threat-model.md) | review of 2026-09-05, findings closed in #323 | The fleet as untrusted input: the attack surface, the principles, the tests that hold them. |
 | [`auth-design.md`](auth-design.md) | implemented through Phase 6, re-checked 2026-09-16 | Accounts, sessions, audit log, and the seam OIDC drops into. |
 | [`data-access-grain.md`](data-access-grain.md) | ruled, 2026-08-30 (#111) | Why row-level scoping is v-never and tenancy is the answer. Prose only. |
@@ -75,6 +76,7 @@ ends with a reading order through the rest.
 | [`splunk-setup.md`](splunk-setup.md) | runbook, revised 2026-09-16 | Sending events to Splunk: HEC, tokens, sourcetypes, what a dead letter means. |
 | [`splunk-stand-in.md`](splunk-stand-in.md) | developer tool, 2026-12-24 | Trying a Splunk destination with no Splunk: a small program that checks the token, answers as HEC does, keeps what arrives and fails on request. |
 | [`troubleshooting.md`](troubleshooting.md) | ruled, 2026-09-10 (#290) | The step-throughs, written with only what a fresh operator has. |
+| [`settings-recovery.md`](settings-recovery.md) | operator guide (#1359) | Recover an edit and verify Jamf section and re-emit destination lists. |
 
 ## Plan
 
