@@ -304,6 +304,7 @@ export const de: Translations = {
     }
   },
   common: {
+    copyFailed: "Der Browser konnte diesen Wert nicht kopieren. Markieren und kopieren Sie den Text von Hand.",
     actingTenant: "Handelt für Mandant",
     switchTenantFailed: "Mandant konnte nicht gewechselt werden. Dieses Konto hat dort womöglich keine Mitgliedschaft mehr.",
     darkMode: "Dunkelmodus",

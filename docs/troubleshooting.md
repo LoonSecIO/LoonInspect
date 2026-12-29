@@ -6274,6 +6274,12 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 ## 37. "An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"
 
+**Copy on a new API token or an application bundle ID.** If the browser cannot use the
+clipboard, select the displayed value and copy it manually. A new token appears only once.
+Save it securely before dismissing the panel. Check the browser’s clipboard permission and
+use HTTPS if the site is remote.
+
+
 1. ***Account changes require a signed-in browser session…*** or ***The two-step sign-in policy can
    be changed only from a signed-in browser session…***: the request carried an API token. Creating an
    account, changing its name, roles or status, resetting a password, removing a second factor and

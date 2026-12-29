@@ -320,6 +320,7 @@ export const en = {
     }
   },
   common: {
+    copyFailed: "The browser could not copy this value. Select the text and copy it manually.",
     // The tenant switcher (#36): hidden with one membership, a select past one.
     actingTenant: "Acting for tenant",
     switchTenantFailed: "Could not switch tenant. This account may no longer hold a membership there.",
