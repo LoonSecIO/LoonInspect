@@ -95,6 +95,7 @@ export const de: Translations = {
     disclosure: "Die Aktivierung sendet nur den Aktivierungsschlüssel und die Protokoll-/Clientversion. Updates senden den Lizenzschlüssel (hier ausgeblendet), Versionen und den stabilen Kanal. Kein Inventar, keine Anzahlen, Freigabe-UUID oder MDM-Lizenz wird gesendet. Der Dienst sieht Netzwerk-Verbindungsmetadaten.",
     recovery: "Lokales Stoppen behält heruntergeladene Informationen und kündigt die Lizenz nicht. Bei verlorener Aktivierungs- oder Erneuerungsantwort kann eine neue Aktivierung durch den Support nötig sein.",
     loadFailed: "Der Zugang konnte nicht geladen werden. Neu laden oder Support kontaktieren.", failed: "Der Vorgang ist fehlgeschlagen. Erneut versuchen oder Support kontaktieren.",
+    sentSince: "Seit der Stand oben gelesen wurde, hat „Jetzt senden“ auf dieser Seite einen Austausch gesendet oder auf einen keine lesbare Antwort erhalten, und ein Austausch kann einen anderen Korpus auswählen. Der hier gezeigte ausgewählte Korpus und der Stand seiner Quelle können noch die vorherigen sein. Laden Sie die Seite neu, um sie erneut zu lesen.",
     states: { not_activated: "Nicht aktiviert", paid: "Bezahlt", trial: "Testzeitraum", complimentary: "Kostenfrei", cancelled: "Gekündigt, Laufzeit besteht",
       grace: "Verlängerungsfrist", extended: "Manuelle Verlängerung", expired: "Abgelaufen", revoked: "Widerrufen",
       credential_invalid: "Zugangsschlüssel ungültig oder ersetzt", disconnected: "Lizenzierte Updates lokal gestoppt", unknown: "Unbekannt" },

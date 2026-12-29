@@ -3485,6 +3485,8 @@ inventory sharing.
 - **"Intelligence service returned an invalid reply":** the answer did not match the
   v2 contract. Retry, and report it to support if it repeats. None of these failures
   means expiry, revocation or zero vulnerabilities.
+- Switching languages translates local error messages without reading the paid status again.
+  A message returned by the service stays in its original language.
 - Each failure above also writes `paid intelligence request failed` to the container
   log (`docker compose logs app`), with `operation` (`activate`, `rotate` or
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies

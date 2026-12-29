@@ -1,6 +1,7 @@
 /** Settings › Intelligence Access (#622): the contribution route's receipt beside paid access. Every state reads in
  *  its own words, the receipt itself never, and the panel is absent where receipts are off and nothing is held or
- *  waiting. Node lane: the stateless view, rendered to markup. */
+ *  waiting. Node lane: the stateless view, rendered to markup. The panel that holds it, as the Data sharing page
+ *  mounts it (#1396), runs effects and is in `ContributionReceipt.client.test.tsx`. */
 
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
