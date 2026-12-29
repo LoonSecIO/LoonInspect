@@ -199,7 +199,7 @@ async def test_a_worker_that_starts_after_its_run_was_reclaimed_attempts_nothing
         await collections.run_one_collection(db, sweep, trigger=TRIGGER_MANUAL, run=held)
     await db.refresh(connection)
     assert await _sync_status(db, connection) == "idle"
-    assert (await _outcome(sweep_id))[:2] == (last_attempt, "failed")
+    assert (await _outcome(sweep_id))[:2] == (last_attempt, "failed" if asked == "Run now" else None)
     assert (await db.get(Run, held_id, populate_existing=True)).coverage_scope is None
 
 
@@ -208,6 +208,80 @@ async def _reclaim_the_run_on(connection_id: int) -> None:
         mine = select(Run.id).where(Run.mdm_connection_id == connection_id, Run.status == "running")
         await _kill_the_process(other, await other.scalar(mine))
         assert await runs._reclaim_stale(other) == 1
+
+
+async def _queue_sync(db, connection_id):
+    from types import SimpleNamespace
+
+    from fastapi import BackgroundTasks
+
+    later = BackgroundTasks()
+    who = SimpleNamespace(account=SimpleNamespace(email="someone@example.com", id=1), token=None, tenant_id=OPERATIONAL_TENANT_ID)
+    answer = await connections_api.trigger_sync(connection_id, later, principal=who, db=db)
+    assert answer.started
+    return answer.job_id, later
+
+
+async def _collection_state(connection_id):
+    async with another_session() as other:
+        rows = await other.execute(select(Collection.__table__).where(Collection.mdm_connection_id == connection_id))
+        return {row.id: row for row in rows}
+
+
+async def test_expired_sync_now_cannot_replace_a_deleted_sweep(db, connection, jamf, sweeping) -> None:
+    connection_id = connection.id
+    added = await collections.ensure_default_collections(db, connection)
+    sweep = next(row for row in added if row.kind == "device_sweep")
+    await db.commit()
+    job_id, queued = await _queue_sync(db, connection_id)
+    await _reclaim_the_run_on(connection_id)
+    await db.delete(sweep)
+    await db.commit()
+    before = await _collection_state(connection_id)
+    assert before and all(row.kind != "device_sweep" for row in before.values())
+
+    await queued()
+    assert await _collection_state(connection_id) == before
+    assert (await db.get(Run, job_id, populate_existing=True)).status == "failed"
+
+    # A fresh manual sync still adds and runs the missing default.
+    new_job_id, fresh = await _queue_sync(db, connection_id)
+    await fresh()
+    after = await _collection_state(connection_id)
+    assert {key: after[key] for key in before} == before
+    (created,) = [row for row in after.values() if row.kind == "device_sweep"]
+    assert created.enabled and created.next_due_at and created.last_run_status == "ok"
+    assert created.last_run_summary["jobId"] == str(new_job_id)
+
+
+@pytest.mark.parametrize("when", ["queued", "before the MDM call", "after a replacement"])
+async def test_expired_sync_now_preserves_the_last_success_and_schedule(
+    db, connection, sweep, jamf, sweeping, when, monkeypatch
+) -> None:
+    connection_id, sweep_id = connection.id, sweep.id
+    await collections.ensure_default_collections(db, connection)
+    sweep.last_run_at = sweep.last_success_at = datetime.now(UTC) - timedelta(days=1)
+    sweep.last_run_status = "ok"
+    sweep.last_run_summary = {"deviceCount": 4, "jobId": "yesterday"}
+    await db.commit()
+    job_id, queued = await _queue_sync(db, connection_id)
+    if when == "before the MDM call":
+
+        async def expire_before_syncing(*args, **kwargs):
+            await _reclaim_the_run_on(connection_id)
+            await set_sync_status(*args, **kwargs)
+
+        monkeypatch.setattr(collections, "set_sync_status", expire_before_syncing)
+    else:
+        await _reclaim_the_run_on(connection_id)
+        if when == "after a replacement":
+            await _replace(sweep_id)
+    before = await _collection_state(connection_id)
+    assert before[sweep_id].last_run_status == "ok"
+    await queued()
+    assert await _collection_state(connection_id) == before
+    failed = await db.get(Run, job_id, populate_existing=True)
+    assert failed.status == "failed" and "reclaimed" in failed.error
 
 
 async def test_a_run_reclaimed_as_it_begins_records_no_coverage(db, connection, sweep, jamf, sweeping, monkeypatch) -> None:
@@ -272,8 +346,7 @@ async def test_a_worker_that_wakes_after_its_replacement_is_over_leaves_its_outc
 
 
 async def test_a_worker_told_while_its_replacement_sweeps_does_not_leave_it_failed(db, connection, sweep, jamf, sweeping) -> None:
-    """The collection read `ok` when the replacement began. The old worker writes its failure during that sweep, and the
-    `ok` that follows has to be written over it, though it is what the replacement's session remembers."""
+    """A worker that never started its own sweep leaves the earlier result intact throughout the replacement."""
     sweep_id = sweep.id
     sweep.last_run_status, sweep.last_run_at = "ok", datetime.now(UTC) - timedelta(days=1)
     await db.commit()
@@ -289,7 +362,37 @@ async def test_a_worker_told_while_its_replacement_sweeps_does_not_leave_it_fail
 
     sweeping.append(the_old_worker_wakes)
     assert (await collections.run_one_collection(db, sweep, trigger=TRIGGER_SWEEP)).ok
-    assert (seen, (await _outcome(sweep_id))[1]) == (["failed"], "ok")
+    assert (seen, (await _outcome(sweep_id))[1]) == (["ok"], "ok")
+
+
+async def test_a_real_attempt_reclaimed_during_a_sweep_records_failure_until_replacement_finishes(
+    db, connection, sweep, jamf, sweeping
+) -> None:
+    """A replacement that originally read ok must still write ok over a late failure from an actual attempt."""
+    sweep_id = sweep.id
+    sweep.last_run_status, sweep.last_run_at = "ok", datetime.now(UTC) - timedelta(days=1)
+    await db.commit()
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def stall(run_id):
+        started.set()
+        await resume.wait()
+        raise RunReclaimed("reclaimed mid-flight")
+
+    async def replace(run_id):
+        resume.set()
+        await worker
+        _, status, _, recorded_job = await _outcome(sweep_id)
+        assert (status, recorded_job) == ("failed", str(job_id))
+
+    sweeping.extend([stall, replace])
+    job_id, queued = await _queue_sync(db, connection.id)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        worker = tasks.create_task(queued())
+        await started.wait()
+        await _reclaim_the_run_on(connection.id)
+        assert (await collections.run_one_collection(db, sweep, trigger=TRIGGER_SWEEP)).ok
+    assert (await _outcome(sweep_id))[1] == "ok"
 
 
 @pytest.mark.parametrize("replacement", ["succeeds", "fails", "has not ended"])
