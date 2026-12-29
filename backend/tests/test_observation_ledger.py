@@ -542,7 +542,7 @@ async def test_os_adoption_and_history_reconcile_to_one_mac(db, connection_id, a
     history = await transitions(device.id, db)
     assert [(row["build"], row["previousObserved"]) for row in history] == [("B", T0), ("A", None)]
     seen_day = (T0 + timedelta(days=1)).date()
-    report = await adoption(seen_day, None, "14.99.77", None, 0, db)
+    report = await adoption(day=seen_day, target=None, version="14.99.77", page=0, db=db)
     assert report["series"][-1]["counts"]["14.99.77"] == report["total"]
     assert any(row["id"] == device.id and row["build"] == "A" for row in report["devices"])
 
