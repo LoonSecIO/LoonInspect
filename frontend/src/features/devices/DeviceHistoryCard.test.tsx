@@ -33,9 +33,9 @@ const OBSERVED = new Date("2026-11-10T12:00:00Z").toLocaleString("en");
 const mouse = { pointerType: "mouse" };
 
 const settle = async () => { for (let i = 0; i < 2; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 0))); };
-async function open(answer: PreviousRead | Error, summary?: HistoryDetail["summary"]) {
+async function open(answer: PreviousRead | Error, summary?: HistoryDetail["summary"], recordedSections?: string[]) {
   api.loadHistory.mockImplementation(async (_: number, page: number) => PAGES[page]);
-  api.loadHistoryPoint.mockImplementation(async (_: number, id: string) => summary ? { ...detail(id), summary } : detail(id));
+  api.loadHistoryPoint.mockImplementation(async (_: number, id: string) => summary ? { ...detail(id), summary, recordedSections } : detail(id));
   api.loadPreviousValue.mockImplementation(async () => { if (answer instanceof Error) throw answer; return answer; });
   render(<MemoryRouter><DeviceHistoryCard deviceId={7} /></MemoryRouter>);
   await settle();
@@ -49,6 +49,30 @@ afterEach(cleanup);
 afterEach(() => { language.locale = "en"; reader.grants = ["system:read"]; vi.clearAllMocks(); });
 
 describe("device summary attribution and queue state (#1240)", () => {
+  it.each(["en", "de"] as const)("distinguishes intake from an old observation without a summary (%s)", async locale => {
+    language.locale = locale;
+    const words = locale === "de" ? historyGerman : copy;
+    await open(FOUND, { status: "pending", provider: null, reason: "awaiting_comparison", text: null });
+    expect(screen.getByText(words.summaryReasons.awaiting_comparison, { exact: false })).toBeTruthy();
+    expect(screen.queryByText(words.summaries.unavailable, { exact: false })).toBeNull();
+    cleanup();
+    await open(FOUND);
+    expect(screen.getByText(words.summaries.unavailable)).toBeTruthy();
+  });
+
+  it.each(["en", "de"] as const)("separates a failed service and a waiting deadline from the changes (%s)", async locale => {
+    language.locale = locale;
+    const words = locale === "de" ? historyGerman : copy;
+    const moved = words.recordedSections(locale === "de" ? "Anwendungen" : "Applications");
+    await open(FOUND, { status: "failed", provider: "apple_fm", reason: "http_status", text: null }, ["applications"]);
+    expect(screen.getByText(words.summaryReasons.http_status, { exact: false }).textContent).toContain(`Apple FM. ${moved}`);
+    cleanup();
+    const expiresAt = "2026-11-10T13:00:00Z";
+    await open(FOUND, { status: "pending", provider: "automatic", reason: "queued_for_service", expiresAt, text: null }, ["applications"]);
+    expect(screen.getByText(words.summaryReasons.queued_for_service, { exact: false }).textContent)
+      .toContain(`${new Date(expiresAt).toLocaleString(locale)}. ${moved}`);
+  });
+
   it("keeps the original service and model visible on a reused answer", async () => {
     await open(FOUND, { status: "cached", provider: "apple_fm", model: "system", text: "A change.", reason: null });
     expect(screen.getByText("system").parentElement?.textContent).toContain("Reused summary · Apple FM · system");

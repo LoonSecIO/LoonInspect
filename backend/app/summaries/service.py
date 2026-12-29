@@ -173,6 +173,16 @@ async def use_cache(db, job, cached, *, config=None):
     await finish(db, job, "cached", cached.summary, config=config)
 
 
+def awaiting_intake(settings):
+    """Inventory receipts the worker will compare, also shown as pending in device history."""
+    return and_(
+        EventOutbox.event_type == "device.inventory",
+        EventOutbox.created_at >= settings.enabled_at,
+        EventOutbox.created_at >= now() - timedelta(days=7),
+        EventOutbox.summary_collected_at.is_(None),
+    )
+
+
 async def collect(db):
     await prune(db, now().date())
     settings = await db.scalar(select(Settings).with_for_update(skip_locked=True))
@@ -194,15 +204,7 @@ async def collect(db):
     # high-water mark would silently skip a lower ID committed after a higher one.
     events = (
         await db.scalars(
-            select(EventOutbox)
-            .where(
-                EventOutbox.event_type == "device.inventory",
-                EventOutbox.created_at >= settings.enabled_at,
-                EventOutbox.created_at >= now() - timedelta(days=7),
-                EventOutbox.summary_collected_at.is_(None),
-            )
-            .order_by(EventOutbox.created_at, EventOutbox.id)
-            .limit(500)
+            select(EventOutbox).where(awaiting_intake(settings)).order_by(EventOutbox.created_at, EventOutbox.id).limit(500)
         )
     ).all()
     for event in events:
@@ -469,7 +471,8 @@ async def _work_one(tenant_id, answered, transport):
                 if fault := await dispatch.paused_service(db, job, clock):
                     waited = {"expiredWaitingForPausedService": True, "pausedProvider": fault.provider}
                 else:
-                    waited = {"expiredWaitingForService": True} if job.reason else {}
+                    unavailable = job.reason or dispatch.queue_waited(job, as_utc(job.expires_at))
+                    waited = {"expiredWaitingForService": True} if unavailable else {}
                 job.correlation = {**job.correlation, **waited}
             await finish(db, job, "dropped", reason="expired")
             return True

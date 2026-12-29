@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
+import { ApiError, apiRequest } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { listCatalog, type CatalogQuery } from "@/features/catalog/api";
 import type { CatalogEntry } from "@/features/catalog/types";
@@ -223,6 +223,13 @@ it("reads the apps, the Macs behind one and its builds inside the device filter"
   fireEvent.click(screen.getByRole("button", { name: `${short.builds(3)} Safari` }));
   await screen.findByRole("link", { name: "Safari 17.6" });
   expect(catalog().filter(query => query.appHash !== undefined)).toEqual([{ appHash: SAFARI, deviceScope: SCOPE }]);
+  for (const name of ["Safari", "Safari 17.6"]) {
+    const link = new URL(screen.getByRole("link", { name }).getAttribute("href")!, "http://pod.test");
+    expect(link.pathname).toBe(`/devices/applications/${SAFARI}`);
+    expect(link.searchParams.get("deviceScope")).toBe(SCOPE);
+  }
+  const buildLink = new URL(screen.getAllByRole("link", { name: "20" })[0].getAttribute("href")!, "http://pod.test");
+  expect(Object.fromEntries(buildLink.searchParams)).toEqual({ appHash: SAFARI, versionHash: "v1", deviceScope: SCOPE });
   // Switching the grouping keeps whose Macs are being read.
   fireEvent.click(screen.getByRole("button", { name: short.groupBuild }));
   expect(address().get("deviceScope")).toBe(SCOPE);
@@ -306,4 +313,71 @@ it("says so in German", async () => {
   expect(screen.getByText(german.appsHint)).toBeTruthy();
   expect(screen.getByRole("button", { name: `${german.builds(3)} Safari` })).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: german.colBuilds })).toBeTruthy();
+});
+
+it("preserves the provider on By build, Easily patchable and Longest exposed links", async () => {
+  const scope = JSON.stringify({ match: "all", rules: [], connectionId: 17 });
+  open(["device:read"], `${PAGE}?group=build&deviceScope=${encodeURIComponent(scope)}`);
+  vi.mocked(listCatalog).mockImplementation(async (q = {}) => ({ ...lists()(q), items: [BUILDS[0]], total: 1 }));
+  const apps = await screen.findAllByRole("link", { name: "Safari 17.6" });
+  expect(apps).toHaveLength(3);
+  for (const app of apps) expect(new URL(app.getAttribute("href")!, "http://pod.test").searchParams.get("deviceScope")).toBe(scope);
+  const carriers = screen.getAllByRole("link", { name: "20" });
+  expect(carriers).toHaveLength(2);
+  for (const link of carriers) {
+    const target = new URL(link.getAttribute("href")!, "http://pod.test");
+    expect(Object.fromEntries(target.searchParams)).toEqual({ appHash: SAFARI, versionHash: "v1", deviceScope: scope });
+  }
+});
+
+it("ignores an old scoped build request after opening the same app on a different population", async () => {
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`);
+  const button = { name: `${short.builds(3)} Safari` };
+  const toggle = await screen.findByRole("button", button);
+  function heldRead() {
+    type Answer = Awaited<ReturnType<typeof listCatalog>>;
+    let resolve!: (value: Answer) => void;
+    const promise = new Promise<Answer>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const first = heldRead();
+  const second = heldRead();
+  vi.mocked(listCatalog).mockImplementation(async (query = {}) =>
+    query.appHash ? (query.deviceScope ? first.promise : second.promise) : lists()(query));
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: short.macsClear }));
+  fireEvent.click(await screen.findByRole("button", button));
+  await act(async () => first.resolve(lists()({ appHash: SAFARI })));
+  expect(screen.queryByRole("link", { name: "Safari 17.6" })).toBeNull();
+  await act(async () => second.resolve({ ...lists()({ appHash: SAFARI }), items: [BUILDS[1]] }));
+  expect(screen.getByRole("link", { name: "Safari 18.2" })).toBeTruthy();
+});
+
+it("keeps a build row's timeout advice visible alongside a different list refusal", async () => {
+  const busy = "The database is still preparing other regex filters. Try again in a few seconds.";
+  const timeout = "The regex device filter exceeded the database time limit. Simplify the expression.";
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`);
+  vi.mocked(listCatalog).mockImplementation(async (query = {}) => {
+    if (query.order === "payoff") throw new ApiError(503, busy);
+    if (query.appHash) throw new ApiError(408, timeout);
+    return lists()(query);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: `${short.builds(3)} Safari` }));
+  expect((await screen.findByText(timeout)).closest("td")).toBeTruthy();
+  expect(screen.getByText(busy)).toBeTruthy();
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+});
+
+it("shows an expanded build's own 503 when the coverage count got the same answer", async () => {
+  const busy = "The database is still preparing other regex filters. Try again in a few seconds.";
+  open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`);
+  vi.mocked(listCatalog).mockImplementation(async (query = {}) => {
+    if (query.appHash || (query.vuln === "unknown_app" && query.pageSize === 1)) throw new ApiError(503, busy);
+    return lists()(query);
+  });
+  await screen.findByText(short.coverageUnavailable);
+  fireEvent.click(await screen.findByRole("button", { name: `${short.builds(3)} Safari` }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.closest("td")).toBeTruthy();
+  expect(alert.textContent).toBe(busy);
 });
