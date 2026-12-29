@@ -60,8 +60,8 @@ export function AppRoutes() {
         <Route index element={<OverviewPage />} />
         {/* Ask (#1169): one question to the read-only agent, and its answer. Asking has no
             permission of its own, so the row carries the one every role holds, as Support's does,
-            and matches the navigation entry. The flag has no guard here: the page asks it, since
-            with the flag off Ask is closed and a person's standing orders are still theirs to read.
+            and matches the navigation entry. AskPage checks the flag inside the page so that a
+            change of organization clears the run address even while the flag is off.
             One row for both addresses, so the page stays mounted from the question to its run. */}
         <Route element={<RequirePermission permission={PERMISSIONS.DEVICE_READ} />}>
           <Route path="ask/:runId?" element={<AskPage />} />

@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
@@ -115,7 +116,13 @@ NOT_A_CHANGES_QUESTION = (
     "only reads the change log. Ask which Macs installed, removed or updated something, or what changed on one Mac. "
     "If it was such a question, word it around the change, or set the filters by hand."
 )
-INVALID_SENTENCES = {NOT_ABOUT_CHANGES: NOT_A_CHANGES_QUESTION}
+INVALID_SENTENCES = {
+    NOT_ABOUT_CHANGES: NOT_A_CHANGES_QUESTION,
+    "department_unresolved": (
+        "The department name does not identify one usable Jamf department on one connection. "
+        "Check the catalog in Jamf Pro and enter both Connection ID and Department ID in the historical filters."
+    ),
+}
 
 
 def key_unreadable(provider: Provider) -> str:
@@ -243,24 +250,37 @@ def _question_names_section(question: str, section: str) -> bool:
     return any(re.search(rf"\b{re.escape(word)}s?\b", question, re.I) for word in words)
 
 
-async def _one_department(db: AsyncSession, name: str) -> tuple[str, str] | None:
-    """The department id a name means, as `(id, name)` — or None when no department has that name,
-    or when two connections name different ids with it. The page's filter is an id, and it cannot
-    say "5 on one Jamf and 12 on the other"; guessing one would narrow the answer silently."""
+@dataclass(frozen=True)
+class _Department:
+    connection_id: int
+    id: str
+    name: str
+
+
+class _DepartmentUnresolved(ValueError):
+    """A known name cannot be expressed as one exact pair on the feed."""
+
+
+async def _one_department(db: AsyncSession, name: str) -> _Department | None:
+    """A catalog miss leaves the original search intact. A known but ambiguous name stops the prompt."""
     pairs = await ids_for_name(db, kind=DEPARTMENT, name=name)
-    ids = {external_id for _, external_id in pairs}
-    if len(ids) != 1:
+    if not pairs:
         return None
-    (external_id,) = ids
-    return external_id, name.strip()
+    if len(pairs) != 1:
+        raise _DepartmentUnresolved
+    connection_id, external_id = pairs[0]
+    # The feed trims strings and treats an empty ID as no filter. Jamf IDs
+    # must survive a round trip through the historical URL and the SQL comparison.
+    if not 1 <= connection_id <= 2147483647 or not re.fullmatch(r"[1-9][0-9]*", external_id):
+        raise _DepartmentUnresolved
+    return _Department(connection_id, external_id, name.strip())
 
 
 async def _dimension_repair(
     db: AsyncSession, question: str, filters: dict[str, str | None], dimensions: dict[str, str | None]
-) -> tuple[list[str], str | None]:
+) -> tuple[list[str], _Department | None]:
     """A value the model put in the wrong box, moved to the dimension it names (#447 ruling H4,
-    #450). Mutates both dicts; returns the repairs, and the department's name when one was set,
-    for the readback.
+    #450). Mutates both dicts and returns the repairs and any resolved department.
 
     The model's vocabulary is full — #443 measured a sixth reply field at 2 to 6 wrong answers
     of 68, and the injection refusal broke in every arrangement — so the dimensions are reached
@@ -310,17 +330,20 @@ async def _dimension_repair(
             return [f"Read “{search}” as {_OS_VERSION}: it names no device, and Macs were observed on it."], None
         unit = await _one_department(db, search)
         if unit is not None:
-            filters["q"], dimensions["department"] = None, unit[0]
-            return [f"Read “{search}” as {_DEPARTMENT} {unit[1]}, Jamf's department {unit[0]}: it names no device."], unit[1]
+            filters["q"], dimensions["department"] = None, unit.id
+            return [
+                f"Read “{search}” as {_DEPARTMENT} {unit.name}, Jamf's department {unit.id} "
+                f"on connection {unit.connection_id}. It names no device."
+            ], unit
 
     artifact = filters.get("artifact")
     if artifact and not await matches(artifact=artifact):
         unit = await _one_department(db, artifact)
         if unit is not None:
-            filters["artifact"], dimensions["department"] = None, unit[0]
+            filters["artifact"], dimensions["department"] = None, unit.id
             repairs = [
-                f"Read “{artifact}” as {_DEPARTMENT} {unit[1]}, Jamf's department {unit[0]}: "
-                "no app, profile, group or account has that name."
+                f"Read “{artifact}” as {_DEPARTMENT} {unit.name}, Jamf's department {unit.id} "
+                f"on connection {unit.connection_id}: no app, profile, group or account has that name."
             ]
             section = filters.get("section")
             if section and not _question_names_section(question, section):
@@ -329,7 +352,7 @@ async def _dimension_repair(
                     f"Cleared Section {_SECTION_DISPLAY.get(section, section)}: the model chose it because it read “{artifact}” "
                     "as the name of one, and the question does not ask about it."
                 )
-            return repairs, unit[1]
+            return repairs, unit
     return [], None
 
 
@@ -366,24 +389,13 @@ async def _when(db: AsyncSession, conditions: list, oldest: datetime) -> PromptW
     )
 
 
-async def _summary(
-    db: AsyncSession, filters: dict[str, str | None], dimensions: dict[str, str | None], since: datetime | None = None
-) -> PromptSummaryOut:
-    """What the page will show for ``filters``: the rows, the computers among them, newest
-    first, and when they were observed. Three scans, whatever the fleet's size.
+async def _summary(db: AsyncSession, filters: PromptFiltersOut, since: datetime | None = None) -> PromptSummaryOut:
+    """Count exactly the URL filters we send, including the resolved department's connection.
 
-    ``dimensions`` are the stamped ones a repair moved a Device search value into (#447) and
-    ``since`` the start the question's own words asked for (#444), counted here for the same
-    reason every other filter is: the numbers in the box are the page's numbers."""
-    conditions = change_conditions(
-        q=filters["q"],
-        artifact=filters["artifact"],
-        level=filters["level"],
-        section=filters["section"],
-        change=filters["change"],
-        since=since,
-        **dimensions,
-    )
+    The readable department name is only for display. Observation time is
+    passed as the instant resolved in the viewer's zone (#444).
+    """
+    conditions = change_conditions(since=since, **filters.model_dump(exclude={"since", "department_name"}))
     is_computer = DeviceChange.subject_kind == "computer"
 
     total, other_subjects, oldest = (
@@ -548,12 +560,20 @@ async def ask(payload: PromptIn, db: AsyncSession = Depends(get_db)) -> PromptOu
             error=AIErrorOut(kind=kind, message=UNPARSEABLE, status=None),
         )
 
-    # Not a question the filters can answer. Before this, "What model are you?" came back
-    # as every control unset, which is the whole log, and the page listed every device. No
-    # summary is counted: there are no filters to count for, and nothing will run.
-    if interpretation.invalid:
+    # An ambiguous catalog name must leave the existing page untouched.
+    # The model chooses no connection. Only local catalog resolution can supply one.
+    invalid = interpretation.invalid
+    dimensions: dict[str, str | None] = dict.fromkeys(PROMPT_DIMENSIONS)
+    department = None
+    moved: list[str] = []
+    if not invalid:
+        try:
+            moved, department = await _dimension_repair(db, question, interpretation.filters, dimensions)
+        except _DepartmentUnresolved:
+            invalid = "department_unresolved"
+    if invalid:
         await accepted(result, "unsupported")
-        _audited("invalid", provider, destination, latency_ms, reason=interpretation.invalid)
+        _audited("invalid", provider, destination, latency_ms, reason=invalid)
         return PromptOut(
             outcome="invalid",
             filters=None,
@@ -564,25 +584,26 @@ async def ask(payload: PromptIn, db: AsyncSession = Depends(get_db)) -> PromptOu
             model=model,
             destination=destination,
             latency_ms=latency_ms,
-            error=AIErrorOut(kind=interpretation.invalid, message=INVALID_SENTENCES[interpretation.invalid], status=None),
+            error=AIErrorOut(kind=invalid, message=INVALID_SENTENCES[invalid], status=None),
         )
 
     # A widened answer searches for more than the model's did, so a person applies it: the
     # page gets the same filters and summary as an applied one, and runs nothing until then.
     outcome = "proposed" if interpretation.widened else "applied"
-    # A Device search the fleet has no device for, but does have a model, an OS version, a
-    # department or a management state for, is read as that instead (#447). It narrows what
-    # would otherwise have matched nothing, so it does not hold the answer back for an Apply.
-    dimensions: dict[str, str | None] = dict.fromkeys(PROMPT_DIMENSIONS)
-    moved, department_name = await _dimension_repair(db, question, interpretation.filters, dimensions)
+    filters = PromptFiltersOut(
+        **interpretation.filters,
+        **dimensions,
+        department_name=department.name if department else None,
+        connection_id=department.connection_id if department else None,
+    )
     repairs = [str(repair) for repair in interpretation.repairs] + moved
     since = interpretation.since_asked
-    summary = await _summary(db, interpretation.filters, dimensions, since.at if since else None)
+    summary = await _summary(db, filters, since.at if since else None)
     await accepted(result)
     _audited(outcome, provider, destination, latency_ms, repairs=len(repairs), window=since is not None)
     return PromptOut(
         outcome=outcome,
-        filters=PromptFiltersOut(**interpretation.filters, **dimensions, department_name=department_name),
+        filters=filters,
         unsupported=interpretation.unsupported,
         # Plain strings on the wire: each repair is a `Repair`, a str carrying its direction.
         repairs=repairs,
