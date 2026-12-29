@@ -418,6 +418,9 @@ async def test_real_socket_sign_in_obeys_the_route_budget(db, connection, monkey
     server = await asyncio.start_server(silent, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     socket_client = JamfClient(f"http://127.0.0.1:{port}", "id", "secret")
+    # This fixture owns the loopback listener. Lend only this client a direct connection to
+    # it so the route has a real, unanswered sign-in to cancel when it spends its budget.
+    monkeypatch.setattr(socket_client, "http", lambda: httpx.AsyncClient(timeout=30, trust_env=False))
     monkeypatch.setattr(service, "get_mdm_client", lambda conn: socket_client)
     monkeypatch.setattr(settings, "webhook_timeout_seconds", _PRE_COMMIT_BUDGET_SECONDS)
     try:

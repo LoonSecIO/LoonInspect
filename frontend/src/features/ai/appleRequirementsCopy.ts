@@ -13,10 +13,17 @@ export interface AppleRequirementsCopy {
   intro: (automatic: boolean) => string;
   check: string;
   checking: string;
+  checkMet: string;
+  checkUnmet: string;
   checkUnavailable: string;
   loadFailed: string;
   checkFailed: string;
   sendBlocked: string;
+  /** Beside Save and Send, what the Requirements block further up is doing or has just found. */
+  nearMeasuring: string;
+  nearMet: string;
+  nearUnmet: string;
+  nearNotMeasured: string;
   state: Record<AppleCheck["state"], string>;
   lines: Record<AppleCheck["code"], Line>;
   measurementError: (reason: string) => string;
@@ -44,10 +51,16 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
     `Apple's on-device model needs three things on the Mac that runs fm serve: macOS 27.2 or later, an Apple M2 or newer M-series chip, and a context window of at least 8,192 tokens that LoonInspect has measured. If one is missing or cannot be checked, LoonInspect sends nothing to this card and does not switch to another provider by itself.${automatic ? " Device summaries set to Automatic are the exception: they can use your other private service." : ""} The other cards work as before: you can choose one of them.`,
   check: "Check requirements",
   checking: "Measuring the context window…",
+  checkMet: "All three requirements are met for the saved card.",
+  checkUnmet: "Not all requirements are met or verified for the saved card. See the requirements above.",
   checkUnavailable: "Check requirements needs the flag, the consent, system:write and a saved card.",
   loadFailed: "The requirements could not be read. Reload this page to try again.",
   checkFailed: "Check requirements did not finish. Reload this page and try again.",
   sendBlocked: "Sending to this card needs all three requirements above to be met.",
+  nearMeasuring: "Measuring the context window for the saved card. This can take a minute. Save and Remove wait until it has ended, and Send until all three requirements above are met.",
+  nearMet: "The saved card meets all three requirements above.",
+  nearUnmet: "The saved card does not meet all three requirements. Which one, and what to do about it, is under Requirements above.",
+  nearNotMeasured: "The context window could not be measured. The reason is under Requirements above.",
   state: { pass: "Met", fail: "Not met", unverified: "Not verified" },
   lines: {
     macos_ok: (check) =>
@@ -97,10 +110,16 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
     `Apples On-Device-Modell setzt auf dem Mac, auf dem fm serve läuft, drei Dinge voraus: macOS 27.2 oder neuer, einen Apple M2 oder einen neueren Chip der M-Reihe und ein Kontextfenster von mindestens 8.192 Token, das LoonInspect gemessen hat. Fehlt eines davon oder lässt es sich nicht prüfen, sendet LoonInspect nichts an diese Karte und wechselt nicht von selbst zu einem anderen Anbieter.${automatic ? " Eine Ausnahme sind Gerätezusammenfassungen mit der Auswahl „Automatisch“: Sie können Ihren anderen privaten Dienst verwenden." : ""} Die anderen Karten funktionieren wie bisher: Sie können eine davon wählen.`,
   check: "Voraussetzungen prüfen",
   checking: "Kontextfenster wird gemessen…",
+  checkMet: "Alle drei Voraussetzungen sind für die gespeicherte Karte erfüllt.",
+  checkUnmet: "Nicht alle Voraussetzungen sind für die gespeicherte Karte erfüllt oder geprüft. Siehe die Voraussetzungen oben.",
   checkUnavailable: "„Voraussetzungen prüfen“ setzt das Flag, die Einwilligung, system:write und eine gespeicherte Karte voraus.",
   loadFailed: "Die Voraussetzungen konnten nicht gelesen werden. Laden Sie die Seite neu, um es erneut zu versuchen.",
   checkFailed: "„Voraussetzungen prüfen“ wurde nicht abgeschlossen. Laden Sie die Seite neu und versuchen Sie es erneut.",
   sendBlocked: "Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.",
+  nearMeasuring: "Das Kontextfenster wird für die gespeicherte Karte gemessen. Das kann eine Minute dauern. Speichern und Entfernen warten, bis die Messung beendet ist, und Senden, bis alle drei Voraussetzungen oben erfüllt sind.",
+  nearMet: "Die gespeicherte Karte erfüllt alle drei Voraussetzungen oben.",
+  nearUnmet: "Die gespeicherte Karte erfüllt nicht alle drei Voraussetzungen. Welche es ist und was zu tun ist, steht oben unter Voraussetzungen.",
+  nearNotMeasured: "Das Kontextfenster konnte nicht gemessen werden. Den Grund finden Sie oben unter Voraussetzungen.",
   state: { pass: "Erfüllt", fail: "Nicht erfüllt", unverified: "Nicht geprüft" },
   lines: {
     macos_ok: (check) =>

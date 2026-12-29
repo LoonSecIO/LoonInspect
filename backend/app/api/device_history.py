@@ -19,7 +19,7 @@ from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import has_group_id
-from app.models.schema import Device, InventorySummarySettings, ObservationEntry, ObservationSection
+from app.models.schema import Device, EventOutbox, InventorySummarySettings, ObservationEntry, ObservationSection
 from app.models.schema import DeviceHistoryPoint as Point
 from app.models.schema import DeviceHistoryPreference as Preference
 from app.models.schema import InventorySummaryJob as Job
@@ -28,6 +28,7 @@ from app.observations.history_capture import EXPIRED_PAUSED, EXPIRED_WAITING
 from app.observations.read import aperture_sections
 from app.summaries import dispatch
 from app.summaries.evidence import digest
+from app.summaries.service import awaiting_intake
 
 router = APIRouter(prefix="/api/devices", tags=["device history"], dependencies=[Depends(require(Permission.DEVICE_READ))])
 DEFAULTS = [
@@ -389,14 +390,38 @@ async def summary_for(db, recorded: Point | None):
         settings = await db.scalar(select(InventorySummarySettings))
         if not settings or not settings.enabled or not await ai_features_enabled(db):
             status, reason = "disabled", None
+        elif status == "unavailable" and recorded and recorded.source_id is not None:
+            # Intake commits its receipt marker and the comparison together. Re-read both in
+            # one snapshot in case a worker collected it while this page loaded.
+            receipt = (
+                await db.execute(
+                    select(awaiting_intake(settings), Point)
+                    .select_from(EventOutbox)
+                    .outerjoin(Point, Point.source_id == EventOutbox.id)
+                    .where(EventOutbox.id == recorded.source_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).one_or_none()
+            if receipt and receipt[0]:
+                status, reason = "pending", "awaiting_comparison"
+            elif receipt and receipt[1]:
+                recorded = receipt[1]
+                status, reason, provider = recorded.summary_status, recorded.summary_reason, recorded.summary_provider
     expired = reason in ("expired", EXPIRED_WAITING, EXPIRED_PAUSED)
     if recorded and recorded.source_id is not None and (status in ("pending", "processing") or expired):
         # The queue can move from waiting to processing between history writes.
         job = (
             await db.execute(
-                select(Job.tenant_id, Job.status, Job.reason, Job.expires_at, Job.automatic, Job.attempts, Job.correlation).where(
-                    Job.source_id == recorded.source_id
-                )
+                select(
+                    Job.tenant_id,
+                    Job.status,
+                    Job.reason,
+                    Job.created_at,
+                    Job.expires_at,
+                    Job.automatic,
+                    Job.attempts,
+                    Job.correlation,
+                ).where(Job.source_id == recorded.source_id)
             )
         ).one_or_none()
         if expired:
@@ -413,10 +438,13 @@ async def summary_for(db, recorded: Point | None):
             status, reason, deadline = job.status, job.reason if job.status == "pending" else None, job.expires_at
             # Only the head of the queue has its wait recorded. Everything behind it waits for the same service.
             if job.automatic and job.status == "pending" and reason in (None, dispatch.PAUSED):
-                if fault := await dispatch.paused_service(db, job, datetime.now(UTC)):
+                clock = datetime.now(UTC)
+                if fault := await dispatch.paused_service(db, job, clock):
                     reason, provider, cause = dispatch.PAUSED, fault.provider, fault.reason
-                elif reason:
-                    reason = dispatch.WAITING  # That pause is over, or its card has been corrected.
+                elif reason or dispatch.queue_waited(job, clock):
+                    reason = dispatch.WAITING
+                else:
+                    reason = "queued_for_service"
     return {
         "status": status,
         "text": recorded.summary if recorded else None,

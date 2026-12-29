@@ -16,9 +16,10 @@ a second MDM plugs into.
    changing it is an ordinary write and six containers behave like one.
 3. **The minute tick claims.** `collections_tick` asks the database which collections are
    due; `app.mdm.collections.claim_due` claims each with one conditional UPDATE
-   (`WHERE next_due_at <= now`) that advances `next_due_at`. Two processes both issue it;
-   one changes a row and runs it, the other changes nothing and moves on. A collection
-   whose connection is inactive is claimed and marked skipped, never run.
+   (`WHERE next_due_at <= now`) that advances `next_due_at`, when its turn comes and in the
+   transaction that takes its run (4). Of two processes, one gets the run and the other moves
+   on; and one that has not started when the server stops stays due. A collection whose
+   connection is inactive is claimed and marked skipped, never run.
 4. **The run row is the mutex.** Acquiring a run *is* taking the lock: an INSERT against
    the partial unique index `uq_run_active_lock` on
    `(tenant_id, mdm_connection_id, lock_class)` where the run is `running` and its lock
@@ -146,18 +147,13 @@ jobs fire in `SYNC_TIMEZONE`, not UTC.
 | `hourly_session_cleanup` | hourly, :30 | Deletes sessions a day past expiry or revocation. |
 | `fleet_catalog_tick` | hourly, :20 | Checks Fleet's maintained-apps catalog on GitHub at most once a day, and only while some organization has the `fleet_maintained_apps` flag on; with it off everywhere it makes no request ([`fleet-catalog.md`](fleet-catalog.md), #794). |
 | `outbox_cleanup` | daily, 02:45 | Purges events past retention, held ones included — age is the candidate test, and a delivery still pending or a dead letter inside its own window is what holds an event back. |
-| `run_cleanup` | daily, 02:50 | Purges finished runs, their log lines and closed alert latches past `run_retention_days`, and clears the URL, text and contact of submission cases 90 days after they close or once they expire; with `CHANGE_LOG_RETENTION_DAYS` set, deletes change-log rows older than it, in batches (#785). It also ends the agent run records a stopped process left running, and deletes those started more than 30 days ago (#1169), and deletes standing orders, with their findings, 30 days after an administrator stopped them or after they expired (#1169). |
+| `run_cleanup` | daily, 02:50 | Purges finished runs, their log lines and closed alert latches past `run_retention_days`, and clears the URL, text and contact of submission cases 90 days after they close or once they expire; with `CHANGE_LOG_RETENTION_DAYS` set, deletes change-log rows older than it, in batches (#785). It also ends the agent run records a stopped process left running, and deletes those started more than 30 days ago (#1169). |
 
-Beside the ten, three loops start under the same switch and wait after each pass rather than
-fire on a clock, so a slow pass is never an overlapping run: the inventory summaries worker,
-the Fleet catalog's version history (#838), and the standing orders' worker (#1169).
-The standing orders' worker makes one pass a minute and at most one order's run in it, on the
-agent's one place in the process: it asks each kept question again 24 hours after its last run
-began, as its author, within the organization's daily budget of input tokens for standing orders
-(`app/agent/worker.py`). It is stopped before the process's agent runs are, so its run ends
-`interrupted` and the order is owed one more run. The history reads one title, then waits two
-minutes: a title installed on a Mac in an organization with `fleet_maintained_apps` on, never
-read or moved since, most-installed first. It makes no API request while GitHub says 20 or fewer
+Two more loops start under the same switch. The inventory summaries worker and the Fleet
+catalog's version history reader (#838) each wait for their own previous pass to finish. The
+reader waits two minutes between titles. It considers titles installed on Macs in organizations
+with `fleet_maintained_apps` on, most-installed first, and skips titles that have not moved
+since it last read them. It makes no API request while GitHub says 20 or fewer
 of the hour's requests are left, and with the flag off everywhere it makes none at all
 ([`fleet-catalog.md`](fleet-catalog.md#version-history)).
 

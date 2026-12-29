@@ -17,6 +17,7 @@ ends with a reading order through the rest.
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | map, 2026-09-18 (#562) | The whole data path in two figures, the scheduler, what a pull costs Jamf, the provider seam, the glossary. |
 | [`BRANCHING.md`](BRANCHING.md) | v1, enforcement partial | How work enters `main`: release milestones and labels (§1.1), branch names, commit subjects, and the control register CI enforces. |
 | [`addigy-preview.md`](addigy-preview.md) | preview, off by default (#1228) | What an Addigy connection reads, how it stays inside one organization, how its events are named, and what it does not do yet. |
+| [`addigy-rehearsal.md`](addigy-rehearsal.md) | synthetic (#1228) | Rehearse four sweeps, Explain, remediation priority and a scoped CSV in ten minutes. |
 | [`alerts.md`](alerts.md) | v0, 2026-09-04 (#101) | Latches the product holds open while something is true, and what closes them. |
 | [`app-catalog.md`](app-catalog.md) | v0, 2026-08-22 (#67) | The tenant's distinct apps, first and last seen, and what Jamf says about each. |
 | [`application-patch-plans.md`](application-patch-plans.md) | 2026-11-22 | Installed-app device scopes, saved Jamf patch plans, background investigation and auditor PDF exports. |
@@ -47,7 +48,9 @@ ends with a reading order through the rest.
 | --- | --- | --- |
 | [`device-history.md`](device-history.md) | built, 2026-09-20 (#605) | Device timeline, six personal tenant-scoped values, retained assessments and AI summaries. |
 | [`inventory-summaries.md`](inventory-summaries.md) | built (#594) | Opt-in compact inventory briefings, evidence, metering and SIEM delivery. |
+| [`findings-recovery.md`](findings-recovery.md) | operator guide (#1276) | Recover a refused device filter without widening a report accidentally. |
 | [`ai-layer.md`](ai-layer.md) | built 2026-09-05 (#319), plan beyond it | The AI test box as shipped, and the road it sits on. |
+| [`ai-card-recovery.md`](ai-card-recovery.md) | operator guide (#1322) | Recover a draft after another administrator changed an AI card. |
 | [`ai-threat-model.md`](ai-threat-model.md) | review of 2026-09-05, findings closed in #323 | The fleet as untrusted input: the attack surface, the principles, the tests that hold them. |
 | [`auth-design.md`](auth-design.md) | implemented through Phase 6, re-checked 2026-09-16 | Accounts, sessions, audit log, and the seam OIDC drops into. |
 | [`data-access-grain.md`](data-access-grain.md) | ruled, 2026-08-30 (#111) | Why row-level scoping is v-never and tenancy is the answer. Prose only. |
@@ -74,6 +77,7 @@ ends with a reading order through the rest.
 | [`splunk-setup.md`](splunk-setup.md) | runbook, revised 2026-09-16 | Sending events to Splunk: HEC, tokens, sourcetypes, what a dead letter means. |
 | [`splunk-stand-in.md`](splunk-stand-in.md) | developer tool, 2026-12-24 | Trying a Splunk destination with no Splunk: a small program that checks the token, answers as HEC does, keeps what arrives and fails on request. |
 | [`troubleshooting.md`](troubleshooting.md) | ruled, 2026-09-10 (#290) | The step-throughs, written with only what a fresh operator has. |
+| [`settings-recovery.md`](settings-recovery.md) | operator guide (#1359) | Recover an edit and verify Jamf section and re-emit destination lists. |
 
 ## Plan
 

@@ -74,6 +74,85 @@ async def test_live_ingest_timeline_preferences_and_source_receipts(admin, db, c
         await db.commit()
 
 
+async def test_only_an_inventory_receipt_awaiting_comparison_is_pending(summary_db):
+    from app.api.device_history import summary_for
+    from app.models.schema import DeviceHistoryPoint, EventOutbox, InventorySummarySettings
+    from app.summaries import service
+    from tests.test_inventory_summary import snapshot
+    from tests.test_inventory_summary_db import emit
+
+    db, _ = summary_db
+    source = await emit(db, snapshot())
+    old_source = await emit(db, snapshot(), age=3 * 3600)
+    point = DeviceHistoryPoint(source_id=source, summary_status="unavailable")
+
+    def old(source_id):
+        return DeviceHistoryPoint(source_id=source_id, summary_status="unavailable")
+
+    pending = await summary_for(db, point)
+    assert (pending["status"], pending["reason"]) == ("pending", "awaiting_comparison")
+    assert (await db.get(EventOutbox, source)).summary_collected_at is None
+    assert (await summary_for(db, old(old_source)))["status"] == "unavailable"
+    assert (await summary_for(db, old(None)))["status"] == "unavailable"
+    assert (await summary_for(db, old(source + 100000)))["status"] == "unavailable"
+    settings = await db.scalar(select(InventorySummarySettings))
+    settings.enabled_at = service.now() - timedelta(days=12)
+    await db.flush()
+    outside = await emit(db, snapshot(), age=8 * 86400)
+    assert (await summary_for(db, old(outside)))["status"] == "unavailable"
+    await service.collect(db)
+    assert (await summary_for(db, point))["status"] == "unavailable"  # Collected without a retained point.
+    settings.enabled = False
+    await db.flush()
+    assert (await summary_for(db, point))["status"] == "disabled"
+
+
+async def test_automatic_queue_explains_untried_jobs_and_retains_the_wait_at_expiry(summary_db, monkeypatch):
+    from app.api.device_history import summary_for
+    from app.models.schema import AIProviderConfig, DeviceHistoryPoint, InventorySummaryJob, InventorySummarySettings
+    from app.observations.history_capture import summary_history_reason
+    from app.summaries import dispatch, service
+    from app.summaries.eligibility import eligible_targets
+    from tests.test_inventory_summary import snapshot
+    from tests.test_inventory_summary_db import emit
+
+    db, tenant = summary_db
+    settings = await db.scalar(select(InventorySummarySettings))
+    settings.automatic = True
+    await db.commit()
+    await emit(db, snapshot())
+    await service.collect(db)
+    for version in ("2", "3"):
+        await emit(db, snapshot(version=version))
+        await service.collect(db)
+    first, second = (await db.scalars(select(InventorySummaryJob).order_by(InventorySummaryJob.source_id))).all()
+    point = DeviceHistoryPoint(source_id=second.source_id, summary_status="pending")
+    assert (await summary_for(db, point))["reason"] == "queued_for_service"
+    (target,) = await eligible_targets(db)
+    await db.execute(delete(AIProviderConfig))
+    await db.commit()
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    assert not await service.work_one(tenant)  # No eligible route, so this pass stops at the first job.
+    await db.refresh(first)
+    await db.refresh(second)
+    assert first.reason == dispatch.WAITING and second.reason is None
+    waiting = await summary_for(db, point)
+    assert (waiting["reason"], waiting["expiresAt"]) == (dispatch.WAITING, second.expires_at)
+    assert not dispatch.queue_waited(InventorySummaryJob(tenant_id=uuid.uuid4()), clock)
+    assert not dispatch.queue_waited(second, clock + timedelta(minutes=2))
+    dispatch.record_answer(first, target)
+    assert (await summary_for(db, point))["reason"] == "queued_for_service"
+    clock = first.expires_at - timedelta(seconds=3)
+    assert not await service.work_one(tenant)
+    clock = second.expires_at + timedelta(seconds=1)
+    assert await service.work_one(tenant)
+    assert await service.work_one(tenant)
+    await db.refresh(second)
+    assert second.attempts == 0 and second.reason == "expired"
+    assert summary_history_reason(second.reason, second.correlation) == "expired_waiting_for_service"
+
+
 async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summary_db):
     from app.api.device_history import summary_for
     from app.models.schema import DeviceHistoryPoint, InventorySummaryJob
@@ -142,7 +221,7 @@ async def test_every_queued_summary_names_the_paused_service_and_its_error(summa
     db.add_all(jobs)
     await db.flush()
     queued, manual = (DeviceHistoryPoint(source_id=job.source_id, summary_status="pending") for job in jobs)
-    assert (await summary_for(db, queued))["reason"] is None
+    assert (await summary_for(db, queued))["reason"] == "queued_for_service"
     dispatch.record_fault(jobs[0], target, clock, "http_status")
     # No worker has looked at this job yet. It waits for the same service as the head of the queue.
     waiting = await summary_for(db, queued)

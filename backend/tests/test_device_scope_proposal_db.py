@@ -93,3 +93,60 @@ async def test_scope_options_do_not_borrow_attribute_ids_from_another_jamf(db, a
     )
     assert response.status_code == 200
     assert response.json()["attributes"] == [{"id": "19", "name": "Update Ring"}]
+
+
+async def test_unit_proposal_checks_local_provider_and_never_sends_unit_names(db, admin, inventory, monkeypatch):  # noqa: F811
+    from app.mdm.org_units import record_org_units
+    from app.models.schema import Device, MdmConnection
+
+    source, _, _ = inventory
+    name = (await db.get(MdmConnection, source)).name
+    preview = MdmConnection(name=name + "-other-mdm", provider="addigy", base_url="https://preview.example.invalid")
+    db.add(preview)
+    mac = await db.scalar(
+        select(Device).where(Device.mdm_connection_id == source, Device.external_id == "1", Device.platform == "macos")
+    )
+    mac.department_id = "711"
+    for kind in ("department", "building"):
+        await record_org_units(db, connection_id=source, kind=kind, units=[{"id": "711", "name": f"Confidential {kind}"}])
+    await db.commit()
+    sent = []
+    rule = {"field": "department", "operator": "is", "value": "711", "unitConnectionId": source}
+    draft = {"connectionId": source, "rules": [{"match": "any", "rules": [rule]}]}
+
+    def endpoint(request):
+        sent.append(json.loads(request.content))
+        content = json.dumps({"scope": draft, "unsupported": []})
+        return httpx.Response(
+            200,
+            json={"model": "model", "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": content}}]},
+        )
+
+    monkeypatch.setattr(proposals, "transport_override", httpx.MockTransport(endpoint))
+    await _reset(db)
+    try:
+        await _switches(db, flag=True, consent=True)
+        await _saved(db, "openai_compatible", "qwen3.8:27b-mlx")
+        payload = {
+            "question": "Keep the department filter",
+            "scope": json.loads(json.dumps(draft)),
+            "provider": "openai_compatible",
+        }
+        path = "/api/application-patch-plans/propose-scope"
+        response = await admin.post(path, json=payload)
+        body = response.json()
+        assert body["outcome"] == "proposed" and body["matchedDevices"] == 1
+        assert body["scope"]["rules"][0]["rules"][0]["unitConnectionId"] == source
+        supplied = json.loads(sent[0]["messages"][-1]["content"])["available"]
+        assert "orgUnits" not in supplied and "Confidential" not in json.dumps(sent)
+        assert all("provider" not in item for item in supplied["connections"])
+        rule.update(unitConnectionId=preview.id, operator="is_not")
+        invalid = (await admin.post(path, json=payload)).json()
+        assert invalid["outcome"] == "unusable" and invalid["scope"] is None
+        # A malformed starting scope must fail before any model request.
+        response = await admin.post(path, json={**payload, "scope": draft})
+        assert response.status_code == 422 and len(sent) == 2
+    finally:
+        await db.delete(preview)
+        await db.commit()
+        await _reset(db)

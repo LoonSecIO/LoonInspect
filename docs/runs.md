@@ -60,7 +60,7 @@ acquisition — a `ComputerCheckIn` must still mint nothing and cost nothing (#7
 
 Acquisition makes at most two INSERT attempts. If a holder finishes before it can be
 read after both conflicts, API actions answer `503` with `Retry-After: 1`; a scheduled
-collection restores its own claim for the next tick. Other constraint failures propagate.
+collection was not claimed, so it stays due for the next tick. Other constraint failures propagate.
 A caller receiving `started=False` must promptly finish its transaction; it can still
 hold locks from checking a stale run. It must never perform work or finish the holder's run.
 
@@ -85,7 +85,7 @@ forever. Check the last run log line and Jamf connectivity when that warning app
 The heartbeat task is cancelled and awaited when the run context exits; it
 never shares the ingest session. Its database work has a five-second timeout and reports
 failures in the container log. A run without a heartbeat for `RUN_STALE_AFTER_SECONDS`
-(default 300) remains reclaimable by the next acquirer.
+(default 300) is reclaimed by the next acquirer or the next minute tick, whichever is first.
 
 Observation transactions check ownership at commit while holding a shared lock on the
 running row. Reclaim either precedes the check, refusing the observation commit, or waits
@@ -93,8 +93,15 @@ until that commit completes. A reclaimed worker cannot commit inventory afterwar
 This adds a query per observation transaction and a small independent transaction per
 heartbeat interval; see [`troubleshooting.md`](troubleshooting.md) §1 step 7.
 
-Reclaim happens **on acquisition, not at startup**. Startup was the wrong moment twice
-over: it never fires in a process that stays up for a month, and the blanket sweep it
+Reclaim happens **on acquisition and on the minute tick, not at startup**. The tick needs its
+own: it leaves a connection with a run in flight alone, so where nothing else in the
+organization starts a run, a connection with only a sweep scheduled would never sweep again. The
+tick also takes a connection off *Syncing*, which keeps Sync now disabled in Settings ›
+Connections, when no device sweep is running on it. Both wait for a sweep the tick is already
+running to end. A worker whose run was reclaimed can write
+neither that status nor its outcome over those of the run that replaced it.
+
+Startup was the wrong moment twice over: it never fires in a process that stays up for a month, and the blanket sweep it
 replaces (`main.py`, now deleted) failed runs that a *different, healthy* instance was
 still performing during a rolling restart — while that instance carried on writing under
 a status saying it had died.
@@ -884,7 +891,10 @@ one missing a field — is refused before a request leaves, with one sentence in
 credential has no clientId or clientSecret.*). So is one whose saved base URL has a scheme, a
 form or a literal address no save would accept now, such as `http://` after
 `ALLOW_INSECURE_MDM_BASE_URL` was turned off (*The Base URL saved for "lab jamf" on Settings ›
-Connections cannot be used, so nothing is sent to Jamf Pro. …*). A third kind reaches Jamf Pro
+Connections cannot be used, so nothing is sent to Jamf Pro. …*). Jamf Pro and Addigy also stop a
+request if a new connection fails the address check. The run records the reason and where to check
+DNS ([troubleshooting §12](troubleshooting.md#12-every-sweep-for-one-connection-fails-at-once-and-the-run-says-the-stored-credential-has-no-clientid)).
+Another kind reaches Jamf Pro
 and is refused there: the API Role lacks **Read Computers** (*Jamf Pro refused to read computer
 inventory (403): …*), or Jamf Pro accepts the sign-in and then refuses the read (401). These recur
 on every run until a person changes something, and their `run.failed` is therefore rate-limited:
@@ -950,7 +960,8 @@ disappear and the "+N" undercount on exactly the pods where the stamp matters mo
   are still admitted one at a time only because the tick runs sequentially, not because
   anything bounds it. Belongs to #27's queue.
 - **`MdmSyncState` is now a projection**, not a lock. The Connections list still reads its
-  `status`, and the sweep still writes it; nothing decides anything from it any more. The
-  tick's busy check reads the run table instead. Collapsing it into `runs` is a follow-up.
+  `status` and disables Sync now while it says `syncing`, and the sweep still writes it; the
+  server decides nothing from it any more. The tick's busy check reads the run table instead.
+  Collapsing it into `runs` is a follow-up.
 - **The generic (non-Jamf) provider path** does not open a run. It has no collections and
   no ledger; when a second provider gets either, it gets a run with them.

@@ -9,7 +9,13 @@ import { ScopeGroupEditor, scopeInput as input } from "./ScopeGroupEditor";
 import { scopeEditorCopy, type ScopeEditorCopy } from "./scopeEditorCopy";
 import { ScopeProposal } from "./ScopeProposal";
 
-export function DeviceScopeBuilder({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function DeviceScopeBuilder({ value, onChange, reported, retry = 0 }: {
+  value: string;
+  onChange: (value: string) => void;
+  /** A parent may already be announcing this same server refusal for the active filter. */
+  reported?: ReadonlySet<string>;
+  retry?: number;
+}) {
   const user = useAuthStore(s => s.user);
   const { t, locale } = useLocale();
   const c = scopeEditorCopy[locale];
@@ -19,8 +25,12 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
   // A message is held by its name, so a language switch says it again; a refusal's detail is the server's text.
   const [error, setError] = useState<keyof ScopeEditorCopy["errors"] | { detail: string } | "">("");
   const [notice, setNotice] = useState<keyof ScopeEditorCopy["notices"] | "">("");
-  const [optionsInput, setOptionsInput] = useState(value);
-  if (optionsInput !== value) { setOptionsInput(value); setOptions(undefined); setError(""); }
+  const [optionsInput, setOptionsInput] = useState({ value, retry });
+  if (optionsInput.value !== value || optionsInput.retry !== retry) {
+    setOptionsInput({ value, retry });
+    setOptions(undefined);
+    setError("");
+  }
   const [name, setName] = useState("");
   const [jsonDraft, setJsonDraft] = useState("");
   const [saved, setSaved] = useState<{ name: string; scope: DeviceScope }[]>(() => {
@@ -38,7 +48,7 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
       .then(data => { if (!controller.signal.aborted) setOptions(data); })
       .catch(e => { if (!controller.signal.aborted) setError(e instanceof ApiError && e.detail ? { detail: e.detail } : "read"); });
     return () => controller.abort();
-  }, [value]);
+  }, [value, retry]);
   const valid = readScope(JSON.stringify(draft));
   const dirty = JSON.stringify(valid) !== JSON.stringify(readScope(value));
   const size = scopeSize(draft);
@@ -101,6 +111,6 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
     </details>
     <p className="text-xs text-muted-foreground">{c.brackets}</p>
     {notice && <p role="status" className="text-sm">{c.notices[notice]}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{typeof error === "string" ? c.errors[error] : error.detail}</p>}
+    {error && (typeof error === "string" || !reported?.has(error.detail)) && <p role="alert" className="text-sm text-destructive">{typeof error === "string" ? c.errors[error] : error.detail}</p>}
   </section>;
 }

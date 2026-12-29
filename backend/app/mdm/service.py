@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
@@ -48,6 +49,7 @@ from app.core.runs import (
     beat,
     entered,
     event_time,
+    fence_write,
     finish,
     get_run,
     note_progress,
@@ -242,13 +244,21 @@ def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
     }
 
 
-async def set_sync_status(db: AsyncSession, connection: MdmConnection, status: SyncStatus) -> None:
+async def set_sync_status(
+    db: AsyncSession, connection: MdmConnection, status: SyncStatus, *, run_id: uuid.UUID | None = None
+) -> None:
     """Upsert just the status field, leaving counts alone.
 
     Used to publish 'syncing' before a long pull starts and 'failed' after one dies, so
-    the UI can show something other than a stale 'idle'.
+    the UI can show something other than a stale 'idle'. Refused with RunReclaimed when the
+    run this is written for has been reclaimed: the connection may be another run's by now.
+    That run is the one in context, or `run_id` before it is entered.
     """
-    result = await db.execute(select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id))
+    fence_write(db, run_id)
+    # Held, and read as it stands: the tick can be taking the row off `syncing` at this moment
+    # (`free_orphaned_syncing`), and `syncing` over a remembered `syncing` would write nothing.
+    mine = select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id).with_for_update()
+    result = await db.execute(mine.execution_options(populate_existing=True))
     state = result.scalar_one_or_none()
 
     if state is None:
@@ -298,7 +308,7 @@ async def sweep_jamf_connection(
         # I/O, and the docstring above is a contract: a failure here has to come back as a
         # failed sweep on this connection, not as an exception unwinding through
         # `run_enabled_collections` (which catches only `RunReclaimed`) into `collections_tick`'s
-        # blanket handler, abandoning the rest of that tenant's due collections and leaving
+        # blanket handler, abandoning that tenant's tick with collections still due and leaving
         # the claimed run row to the reclaim.
         await read_tenant_tier(db)
         client = get_mdm_client(connection)
@@ -322,12 +332,9 @@ async def sweep_jamf_connection(
         # rest of the work (app.mdm.collections.run_one_collection).
         raise
     except CredentialUnusable as exc:
-        # The stored credential is not a credential (#393). Its own clause, above the
-        # generic handler, for three reasons: the sentence is the whole diagnosis so
-        # there is no traceback worth logging, nothing was fetched so there is no
-        # accounting to report, and it will happen again on the next tick and every tick
-        # after — which is what `standing` tells `finish` about the outbox. A base URL no
-        # save would accept now (`BaseUrlRefused`) is refused here too.
+        # Standing refusals (#393) carry their whole diagnosis. A stored credential or URL can
+        # fail before a client exists. An address check can also stop a reconnect mid-sweep,
+        # after the client has counted requests for the recent-activity report.
         await db.rollback()
         logger.warning(
             "jamf sweep refused: %s",
@@ -337,7 +344,12 @@ async def sweep_jamf_connection(
         await db.refresh(connection)
         await set_sync_status(db, connection, SyncStatus.failed)
         return ConnectionSyncResult(
-            connection_id=connection_id, ok=False, error=str(exc), collection_id=collection_id, standing=True
+            connection_id=connection_id,
+            ok=False,
+            error=str(exc),
+            collection_id=collection_id,
+            observations={"requests": client.request_count} if client is not None else {},
+            standing=True,
         )
     except SweepFailureThresholdExceeded as exc:
         # No rollback here: the device loop rolled back the last failing device before
@@ -789,8 +801,6 @@ async def ingest_observation(
         # Take the tenant lock before observation/current-state writes. Reassessment
         # takes it before updating installed apps; the reverse order can deadlock.
         await lock_assessment(db)
-    from app.core.runs import fence_write
-
     fence_write(db)
     await lock_device(db, connection.id, platform, observation.subject_id)
     current = await current_span(
@@ -1034,6 +1044,7 @@ async def sync_state(db: AsyncSession, connection: MdmConnection) -> None:
     sweep quadratic in fleet size. The count is the *current fleet* (#183): a Mac past its
     seven-day tail is out of the number `/api/mdm/status` serves and the Overview's status strip
     shows. Deliberately not the posture recorder — that population is #135's open ruling."""
+    fence_write(db)
     result = await db.execute(select(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection.id))
     state = result.scalar_one_or_none()
 

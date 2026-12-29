@@ -177,8 +177,45 @@ async def test_a_narrowed_sweep_reaches_jamf_and_the_aperture(db, connection, ja
     assert span is not None and set(span.section_digests) == {"general", "applications"}
 
 
+async def claim_all(session, connection_id, now=None):
+    """Every claim a tick at `now` would make for this connection, one after another: the collection and the occurrence."""
+    import app.mdm.collections as collections
+    from app.models.schema import Collection
+
+    now, claimed = now or _now(), []
+    mine = set(await session.scalars(select(Collection.id).where(Collection.mdm_connection_id == connection_id)))
+    for collection_id in await collections.due_now(session, now):
+        if collection_id not in mine:
+            continue
+        if turn := await collections.claim_due(session, collection_id, now):
+            collection, due_at, claim = turn
+            try:
+                await claim()
+            except collections.TurnLost:
+                continue
+            await session.commit()
+            claimed.append((collection, due_at))
+    return claimed
+
+
+def only_on(monkeypatch, *connection_ids):
+    """Keep every tick to these connections. A shared database can have collections of others due."""
+    import app.mdm.collections as collections
+    from app.models.schema import Collection
+
+    listed, kept = collections.due_now, set(connection_ids)
+
+    async def due_now(db, now):
+        due = await listed(db, now)
+        mine = set(await db.scalars(select(Collection.id).where(Collection.mdm_connection_id.in_(kept))))
+        return [collection_id for collection_id in due if collection_id in mine]
+
+    monkeypatch.setattr(collections, "due_now", due_now)
+    return kept
+
+
 async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
-    from app.mdm.collections import apply_schedule, claim_due
+    from app.mdm.collections import apply_schedule
     from app.models.schema import Collection
 
     row = Collection(
@@ -196,19 +233,17 @@ async def test_claim_is_atomic_and_advances_next_due(db, connection) -> None:
     db.add(row)
     await db.commit()
 
-    # Other collections in this tenant may be due at the same moment (the tenancy
-    # sweep's defaults, on a shared local database); only this row's claim is asserted.
     now = _now()
-    first = await claim_due(db, now)
-    # claim_due hands back (collection, due_at, following): the occurrence being served, captured
-    # before the UPDATE advances next_due_at past it. That value becomes the run's
+    first = await claim_all(db, connection.id, now)
+    # claim_due hands back the occurrence being served, read before the UPDATE advances
+    # next_due_at past it. That value becomes the run's
     # window, so a sweep the tick reaches late still stamps its events at the hour the
     # customer configured (#31).
-    assert row.id in [c.id for c, _, _ in first]
-    due_at = next(due for c, due, _ in first if c.id == row.id)
+    assert row.id in [c.id for c, _ in first]
+    due_at = next(due for c, due in first if c.id == row.id)
     assert due_at < now
-    second = await claim_due(db, now)
-    assert row.id not in [c.id for c, _, _ in second]
+    second = await claim_all(db, connection.id, now)
+    assert row.id not in [c.id for c, _ in second]
     await db.refresh(row)
     assert row.last_claimed_at is not None and row.next_due_at is not None and row.next_due_at > now
 
@@ -222,7 +257,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     sweep a whole occurrence out instead of retrying next minute.
     """
     from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, acquire, finish
-    from app.mdm.collections import apply_schedule, claim_due
+    from app.mdm.collections import apply_schedule
     from app.models.schema import Collection
 
     sweep = Collection(
@@ -255,7 +290,7 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     held = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)
     assert held.started
 
-    mine = {c.kind for c, _, _ in await claim_due(db, _now()) if c.mdm_connection_id == connection.id}
+    mine = {c.kind for c, _ in await claim_all(db, connection.id, _now())}
     # The catalog is a different lock class and runs regardless — a fifteen-minute
     # definitions refresh has no reason to wait behind a forty-minute device sweep.
     assert mine == {"catalog"}
@@ -263,8 +298,85 @@ async def test_claim_leaves_a_busy_connection_for_the_next_tick(db, connection) 
     assert sweep.next_due_at < _now()
 
     await finish(db, held.run, ok=True)
-    mine = {c.kind for c, _, _ in await claim_due(db, _now()) if c.mdm_connection_id == connection.id}
+    mine = {c.kind for c, _ in await claim_all(db, connection.id, _now())}
     assert mine == {"device_sweep"}
+
+
+async def _crashed_sweep(db, connection, *, due: timedelta):
+    """A connection with one daily sweep and no other schedule, whose process died mid-sweep.
+
+    It started at yesterday's occurrence, so the rate floor is no part of this. The heartbeat is
+    a minute short of stale: to the tick, this run may still be alive."""
+    from app.core.config import settings
+    from app.core.runs import LOCK_DEVICE_SWEEP, acquire
+    from app.mdm.collections import apply_schedule
+    from app.mdm.service import set_sync_status
+    from app.models.schema import Collection
+    from app.schemas.payload import SyncStatus
+
+    sweep = Collection(
+        mdm_connection_id=connection.id,
+        name="the only schedule",
+        kind="device_sweep",
+        enabled=True,
+        sections=["general"],
+        frequency="daily",
+        at_hour=1,
+        at_minute=0,
+        timezone="UTC",
+    )
+    apply_schedule(sweep)
+    sweep.next_due_at = _now() + due
+    db.add(sweep)
+    await db.commit()
+    dead = (await acquire(db, connection, trigger=TRIGGER_SWEEP, lock_class=LOCK_DEVICE_SWEEP, collection_id=sweep.id)).run
+    await set_sync_status(db, connection, SyncStatus.syncing)
+    dead.started_at = _now() - timedelta(days=1)
+    dead.heartbeat_at = _now() - timedelta(seconds=settings.run_stale_after_seconds - 60)
+    await db.commit()
+    return sweep, dead
+
+
+async def _sync_status(db, connection) -> str:
+    from app.models.schema import MdmSyncState
+
+    return await db.scalar(select(MdmSyncState.status).where(MdmSyncState.mdm_connection_id == connection.id))
+
+
+async def test_a_crashed_sweep_does_not_stop_the_schedule(db, connection, jamf: FakeJamf) -> None:
+    """The tick leaves a connection with a run in flight alone, and only an acquisition ended a
+    dead run. With this sweep as the only schedule there was never another: no sweep ran again
+    until a person started one."""
+    from app.mdm.collections import tick_tenant
+
+    sweep, dead = await _crashed_sweep(db, connection, due=timedelta(minutes=-1))
+    assert not [r for r in await tick_tenant(db, _now()) if r.collection_id == sweep.id]
+
+    await _kill_the_process(db, dead.id)
+    assert [r.ok for r in await tick_tenant(db, _now()) if r.collection_id == sweep.id] == [True]
+    await db.refresh(dead)
+    await db.refresh(sweep)
+    assert (dead.status, sweep.last_run_status) == ("failed", "ok")
+    assert await _sync_status(db, connection) == "idle"
+
+
+async def test_the_tick_ends_a_dead_run_with_nothing_due(db, connection, jamf: FakeJamf) -> None:
+    """A daily sweep that died is not due again for a day. The Connections page keeps Sync now
+    disabled while the connection reads `syncing`, so the tick cannot leave it there until then."""
+    from app.mdm.collections import tick_tenant
+
+    sweep, dead = await _crashed_sweep(db, connection, due=timedelta(hours=20))
+    await tick_tenant(db, _now())
+    await db.refresh(dead)
+    assert (dead.status, await _sync_status(db, connection)) == ("running", "syncing")
+
+    await _kill_the_process(db, dead.id)
+    await tick_tenant(db, _now())
+    await db.refresh(dead)
+    await db.refresh(sweep)
+    assert (dead.status, sweep.last_run_status) == ("failed", "failed")
+    assert await _sync_status(db, connection) == "failed"
+    assert await _runs_on(db, connection.id) == 1
 
 
 async def test_tick_skips_a_collection_inside_its_rate_floor(db, connection, jamf: FakeJamf) -> None:
@@ -995,43 +1107,44 @@ async def test_the_tick_does_not_contact_an_inactive_connection_and_says_why(db,
     assert catalog.next_due_at > now
 
 
-async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
+async def test_a_connection_made_inactive_after_its_turn_was_judged_is_not_contacted(
     db, connection, jamf: FakeJamf, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The run looks again before it acquires anything.
 
-    A tick runs its claims one after another, so a connection can be made inactive after
-    its collection was claimed and before the run reaches it — behind another connection's
-    hour-long sweep. The session does not expire on commit, so the connection the run
+    A connection can be made inactive after its collection was judged and before the run
+    reaches it. The session does not expire on commit, so the connection the run
     holds can still read active; the change here is written beside the session, as
-    another process's request would be. Nothing is asked of Jamf, the claim is handed
-    back, and the next tick records why.
+    another process's request would be. Nothing is asked of Jamf, nothing is claimed,
+    and the next tick records why.
     """
     import app.mdm.collections as collections
     from app.models.schema import Collection, MdmConnection
 
+    only_on(monkeypatch, connection.id)
     ids = await _due_defaults(db, connection)
     held = await db.get(MdmConnection, connection.id)
     assert held.is_active
     real_claim = collections.claim_due
 
-    async def claim_then_deactivate(session, now=None):
-        claimed = await real_claim(session, now)
-        await session.execute(text("UPDATE mdm_connections SET is_active = false WHERE id = :id"), {"id": connection.id})
-        await session.commit()
-        return claimed
+    async def judge_then_deactivate(session, collection_id, now):
+        turn = await real_claim(session, collection_id, now)
+        if collection_id == ids["device_sweep"]:
+            assert turn, "inactive before it was judged is the other test's case"
+            await session.execute(text("UPDATE mdm_connections SET is_active = false WHERE id = :id"), {"id": connection.id})
+            await session.commit()
+        return turn
 
-    monkeypatch.setattr(collections, "claim_due", claim_then_deactivate)
+    monkeypatch.setattr(collections, "claim_due", judge_then_deactivate)
     now = _now()
     results = await collections.tick_tenant(db, now)
 
     assert held.is_active, "the instance the run holds is stale; only the column read sees the change"
-    assert jamf.requests == [], f"a connection made inactive after the claim was asked {sorted(set(jamf.requests))}"
+    assert jamf.requests == [], f"a connection made inactive was asked {sorted(set(jamf.requests))}"
     assert await _runs_on(db, connection.id) == 0
-    mine = [r for r in results if r.collection_id in ids.values()]
-    assert mine and all(r.skipped for r in mine)
+    assert [r.skipped for r in results if r.collection_id == ids["device_sweep"]] == [True]
     sweep = await db.get(Collection, ids["device_sweep"], populate_existing=True)
-    assert sweep.next_due_at <= now and sweep.last_run_status is None, "the claim is handed back, not spent"
+    assert sweep.next_due_at <= now and sweep.last_run_status is None, "its turn is not spent"
 
     monkeypatch.setattr(collections, "claim_due", real_claim)
     await collections.tick_tenant(db, _now())
@@ -1041,20 +1154,30 @@ async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
     assert sweep.next_due_at > now
 
 
-async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes_with_why(db, connection, jamf: FakeJamf) -> None:
+@pytest.mark.parametrize("kind", ["device_sweep", "recent_activity"])
+async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes_with_why(
+    db, connection, jamf: FakeJamf, kind
+) -> None:
     """Run now took its run while the connection was active, then the connection was made
     inactive before the background task started. The task does not contact Jamf, and the
     run the person is watching closes failed with the reason rather than succeeding with
-    nothing in it."""
+    nothing in it. A failed full sweep is a point in the fleet's history, and a poll is not."""
     from app.api.collections import _run_collection_task
     from app.core.context import system_actor_for
     from app.core.runs import LOCK_DEVICE_SWEEP, STATUS_FAILED, TRIGGER_MANUAL, acquire
     from app.core.tenancy import OPERATIONAL_TENANT_ID
-    from app.models.schema import Run
+    from app.models.schema import Collection, PostureSnapshot, Run
 
     ids = await _due_defaults(db, connection)
+    (await db.get(Collection, ids["device_sweep"])).kind = kind
+    await db.commit()
     acquisition = await acquire(
-        db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP, collection_id=ids["device_sweep"]
+        db,
+        connection,
+        trigger=TRIGGER_MANUAL,
+        lock_class=LOCK_DEVICE_SWEEP,
+        collection_id=ids["device_sweep"],
+        poll=kind == "recent_activity",
     )
     assert acquisition.started
     job_id = acquisition.run.id
@@ -1067,6 +1190,8 @@ async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes
     run = await db.get(Run, job_id, populate_existing=True)
     assert run.status == STATUS_FAILED, f"the run was left {run.status}"
     assert "inactive" in run.error and "Settings › Connections" in run.error
+    points = await db.scalar(select(func.count(PostureSnapshot.id)).where(PostureSnapshot.full_sweep_run_id == job_id))
+    assert bool(points) is (kind == "device_sweep")
 
 
 # --- GET /api/mdm/collections: the tenant-wide list (#106) -----------------------------

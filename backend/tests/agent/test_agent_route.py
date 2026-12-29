@@ -84,9 +84,8 @@ async def test_a_refused_question_is_not_quoted_back() -> None:
 
 
 def _routes() -> list:
-    """Each of a run's routes as the application serves it, with the dependencies it runs. The
-    standing orders' routes beside them are `tests/agent/test_agent_order_routes.py`'s."""
-    return [context for context in iter_route_contexts(main.app.routes) if context.path.startswith("/api/agent/runs")]
+    """Each of the agent's routes as the application serves it, with the dependencies it runs."""
+    return [context for context in iter_route_contexts(main.app.routes) if context.path.startswith("/api/agent")]
 
 
 def test_there_are_three_routes_and_each_signs_in_then_asks_for_a_session_then_the_switch() -> None:
@@ -1111,7 +1110,12 @@ def test_the_application_ends_the_runs_it_holds_when_it_stops() -> None:
     """A run is a task and no request, so no drain waits for it. The application's own shutdown ends
     each as interrupted, after the sweeps it holds and before its tasks and connections go."""
     shutdown = inspect.getsource(main._application_lifespan).split("        yield\n", 1)[1]
-    assert shutdown.index("await stop_held_runs(last=True)") < shutdown.index("await agent_runs.stop_all()")
+    assert shutdown.index("await stop_held_runs()") < shutdown.index("await agent_runs.stop_all()")
+    # Runs may start again last of all: a tick can go on until the scheduler has cancelled it.
+    assert shutdown.index("await stop_held_runs()") < shutdown.index("scheduler.shutdown()")
+    assert shutdown.index("scheduler.shutdown()") < shutdown.index("await SIGN_INS.close_all()") < shutdown.index("allow_runs()")
+    assert "scheduler.shutdown()\n        await asyncio.sleep(0)" in shutdown, "it cancels them on the loop's next step"
+    assert isinstance(main.scheduler._lookup_executor("default"), main.Jobs), "what its shutdown cancels is the stop's"
     assert shutdown.index("await agent_runs.stop_all()") < shutdown.index("for task in (summary_task, history_task)")
 
 

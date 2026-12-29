@@ -88,7 +88,8 @@ localhost URL can become stale when the app chooses a different free port.
 
 Closing the window leaves MCP available. Quitting stops it; sleep interrupts requests.
 After quitting and reopening LoonInspect, reconnect the MCP client; also after changing
-**Check for Updates Daily**, which restarts the app's server under a new instance identity.
+**Check for Updates Daily**, or a crash of the app's server, each of which restarts it under a new
+instance identity.
 The bundled helper serves this Mac's local app only; it does not proxy a separate Docker or
 hosted instance.
 

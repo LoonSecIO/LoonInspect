@@ -14,6 +14,7 @@ from sqlalchemy import func, select, text, update
 
 from app.models import schema as s
 from tests.jamf_fake import FakeJamf
+from tests.test_collections import claim_all
 from tests.test_departure_db import connection  # noqa: F401
 from tests.test_explain_settings_db import pytestmark  # noqa: F401
 from tests.test_fleet_catalog_db import accounts, admin  # noqa: F401
@@ -164,7 +165,7 @@ async def test_open_alerts_and_findings_close_as_left_the_fleet_and_never_as_fix
 
 
 async def test_a_retired_connection_is_never_contacted_and_every_refusal_says_why(fleet) -> None:
-    from app.mdm.collections import claim_due, run_one_collection
+    from app.mdm.collections import run_one_collection
 
     await fleet.sweep()
     await fleet.retire()
@@ -188,7 +189,7 @@ async def test_a_retired_connection_is_never_contacted_and_every_refusal_says_wh
         update(s.Collection).where(s.Collection.id == sweep.id).values(next_due_at=datetime.now(UTC) - timedelta(minutes=1))
     )
     await fleet.db.commit()
-    assert sweep.id not in [row.id for row, *_ in await claim_due(fleet.db)]
+    assert sweep.id not in [row.id for row, *_ in await claim_all(fleet.db, sweep.mdm_connection_id)]
     await fleet.db.refresh(sweep)
     assert sweep.last_run_status == "skipped"
     assert "was retired on" in json.dumps(sweep.last_run_summary) and "press Reconnect" in json.dumps(sweep.last_run_summary)

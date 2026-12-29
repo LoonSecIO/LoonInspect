@@ -38,7 +38,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -565,7 +565,8 @@ def reclaim_error() -> str:
 async def _reclaim_stale(db: AsyncSession) -> int:
     """Fail every run in this tenant whose process stopped heartbeating.
 
-    Runs on each acquisition rather than at startup. Startup was the wrong moment twice
+    Runs on each acquisition and at the top of each minute tick (`app.mdm.collections.
+    tick_tenant`) rather than at startup. Startup was the wrong moment twice
     over: it never fires in a process that stays up for a month, and the blanket version
     it replaces failed runs that a *different, healthy* instance was still performing
     during a rolling restart — while that instance carried on writing under a status
@@ -658,6 +659,57 @@ async def _reclaim_stale(db: AsyncSession) -> int:
         for row in reclaimed:
             await _record_reclaim(db, row, at=now, error=error)
     return len(reclaimed)
+
+
+async def _last_sweeps(db: AsyncSession, connection_ids: Sequence[int]) -> dict[int, str]:
+    """The status of each connection's device sweep: of the one running, or else of the newest."""
+    newest = (
+        select(Run.mdm_connection_id, Run.status)
+        .where(Run.lock_class == LOCK_DEVICE_SWEEP, Run.mdm_connection_id.in_(connection_ids))
+        .distinct(Run.mdm_connection_id)
+        .order_by(Run.mdm_connection_id, (Run.status == STATUS_RUNNING).desc(), Run.started_at.desc())
+    )
+    return dict((await db.execute(newest)).tuples().all())
+
+
+async def free_orphaned_syncing(db: AsyncSession) -> None:
+    """Take each connection off `syncing` when no device sweep is running on it.
+
+    A sweep whose process died never wrote how it ended, and the Connections page holds Sync now
+    disabled while a connection reads `syncing`. Asked of the run table on every tick, not only
+    where a run is reclaimed, so one that was missed is put right by the next. The connection
+    reads as its last sweep ended: `failed`, or `idle` after one that succeeded or that a stop
+    interrupted.
+
+    The rows are locked before the runs are read. A sweep acquires its run before it writes
+    `syncing`, so the run behind each row held here is already visible, and one that starts now
+    waits for this to commit before it writes (`app.mdm.service.set_sync_status` holds the row
+    too). A row being written this moment is left for the next tick, and so is everything when
+    this fails: a label is not worth the schedule.
+    """
+    freed: dict[int, str] = {}
+    try:
+        reads_syncing = select(MdmSyncState.mdm_connection_id).where(MdmSyncState.status == SyncStatus.syncing.value)
+        syncing = (await db.scalars(reads_syncing.with_for_update(skip_locked=True))).all()
+        last = await _last_sweeps(db, syncing) if syncing else {}
+        for connection_id in syncing:
+            if (ended := last.get(connection_id)) == STATUS_RUNNING:
+                continue
+            quiet = ended in (STATUS_SUCCEEDED, STATUS_INTERRUPTED)
+            freed[connection_id] = (SyncStatus.idle if quiet else SyncStatus.failed).value
+            await db.execute(
+                update(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id).values(status=freed[connection_id])
+            )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.exception(
+            "connections left reading as syncing could not be freed; Sync now stays unavailable on them until the next "
+            "tick tries again. Check database connectivity."
+        )
+        return
+    if freed:
+        logger.warning("connections read as syncing with no sweep running; Sync now is available again", extra={"freed": freed})
 
 
 async def _mark_collections_reclaimed(db: AsyncSession, reclaimed, *, error: str) -> None:
@@ -891,17 +943,6 @@ async def active_run(db: AsyncSession, connection_id: int, lock_class: str) -> R
     return result.scalars().first()
 
 
-async def active_connection_ids(db: AsyncSession, lock_class: str) -> set[int]:
-    """Connections currently holding a run of this class, for the tick's due check.
-
-    The tick uses this to leave a collection unclaimed rather than claim it and lose the
-    acquisition a moment later — claiming advances `next_due_at`, so a lost race would
-    push the next sweep a full day out instead of retrying next minute.
-    """
-    result = await db.execute(select(Run.mdm_connection_id).where(Run.lock_class == lock_class, Run.status == STATUS_RUNNING))
-    return set(result.scalars().all())
-
-
 @dataclass(frozen=True, slots=True)
 class Acquisition:
     """Either a run this caller started, or the one already holding the lock.
@@ -928,11 +969,12 @@ class AcquisitionBusy(RuntimeError):
         )
 
 
-def fence_write(db: AsyncSession) -> None:
-    """Require this run to still own its observations when their transaction commits."""
+def fence_write(db: AsyncSession, run_id: uuid.UUID | None = None) -> None:
+    """Require this run to still own its observations when their transaction commits. The run in
+    context, or `run_id` where one was acquired and is not entered."""
     context = get_run()
-    if context is not None:
-        db.info["run_write"] = context.id
+    if context is not None or run_id is not None:
+        db.info["run_write"] = run_id or context.id
 
 
 @event.listens_for(Session, "before_commit")
@@ -946,6 +988,14 @@ def _fence_run_commit(session: Session) -> None:
         held = session.scalar(select(Run.id).where(Run.id == run_id, Run.status == STATUS_RUNNING).with_for_update(read=True))
     if held is None:
         raise RunReclaimed(f"run {run_id} was reclaimed before its observations could be saved")
+
+
+async def hold_run(db: AsyncSession) -> None:
+    """`fence_write`, its lock taken now rather than at the commit. For a transaction that also
+    locks a collection: a reclaim takes the run and then the collection, as a delete does, and in
+    the other order each could hold what the other waits for."""
+    fence_write(db)
+    await db.run_sync(_fence_run_commit)
 
 
 @event.listens_for(Session, "after_transaction_end")
@@ -964,7 +1014,7 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
         if time.monotonic() - context.last_progress >= settings.run_stale_after_seconds:
             logger.warning(
                 "Run progress stopped; heartbeat keeper stopped. Check the last run log line and Jamf connectivity; "
-                "the next acquisition can reclaim this run after its heartbeat expires.",
+                "the next minute tick or acquisition can reclaim this run after its heartbeat expires.",
                 extra={"run_id": str(run_id), "connection_id": context.connection_id},
             )
             return
@@ -990,6 +1040,30 @@ async def _keep_alive(tenant_id: uuid.UUID, context: RunContext) -> None:
             )
 
 
+async def _whole(work: Coroutine[object, object, None]) -> None:
+    """Await `work` to its end, and only then a cancellation that came meanwhile. A commit cancelled on its way can still
+    land, after the stop has looked for its run and found none. How long to wait for it is the stop's to say, each time it
+    is called; a loop that closes cancels `work` too, which ends this."""
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait([task])
+        if not task.cancelled() and (failed := task.exception()):
+            logger.warning(
+                "stopping: the commit that starts a run failed. Unless it reached the database first, the collection stays "
+                "due. Check database connectivity.",
+                exc_info=failed,
+            )
+        raise
+
+
+def broken_constraint(exc: IntegrityError) -> str | None:
+    return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
+
+
 async def acquire(
     db: AsyncSession,
     connection: MdmConnection,
@@ -1000,6 +1074,8 @@ async def acquire(
     due_at: datetime | None = None,
     actor_label: str | None = None,
     on_acquired: Callable[[Run], None] | None = None,
+    claim: Callable[[], Awaitable[None]] | None = None,
+    poll: bool = False,
 ) -> Acquisition:
     """Take the run lock for this connection and class, or report who holds it.
 
@@ -1013,6 +1089,13 @@ async def acquire(
     not `uuid.uuid4()`, since #225: `jobID` — this same value — is a correlation key on
     the wire now, and a fan-out sourcetype's `eventstats max(jobID) by serialNumber`
     needs an id that sorts by creation time to mean anything.
+
+    `claim` is awaited with the lock taken, just before the commit, so what it writes stands or
+    falls with the run. An exception from it gives up both, once the caller rolls back.
+
+    `poll` says the run is a recent-activity one, which takes a device sweep's lock and is no full
+    sweep. The row says so from its first moment: its collection can be deleted, and the run can end
+    before it has a window to record.
     """
     # A losing caller owns its transaction and must finish it promptly: a raced
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
@@ -1032,6 +1115,7 @@ async def acquire(
             heartbeat_at=now,
             started_at=now,
             actor_label=actor_label,
+            **({"coverage_scope": {"poll": True}} if poll else {}),
         )
 
         try:
@@ -1042,8 +1126,7 @@ async def acquire(
                 db.add(run)
                 await db.flush()
         except IntegrityError as exc:
-            cause = getattr(exc.orig, "__cause__", None)
-            if getattr(cause, "constraint_name", None) != "uq_run_active_lock":
+            if broken_constraint(exc) != "uq_run_active_lock":
                 raise
             holder = await active_run(db, connection.id, lock_class)
             if holder is None:
@@ -1067,8 +1150,18 @@ async def acquire(
         # reload just this row after rollback, without ever closing a joined holder.
         if on_acquired is not None:
             on_acquired(run)
-        await db.commit()
-        await log(db, run, "info", "run started", trigger=trigger, comparison=run.comparison, lockClass=lock_class)
+        run_id = run.id  # a failed commit expires the row
+        if claim is not None:
+            await claim()
+            # Held from before the commit, not from its entry: a stop that comes during the commit or the
+            # line below leaves a run nobody entered, with the claim made, and has to find it.
+            _held[run_id] = _Held(run.tenant_id, lock_class, asyncio.current_task())
+        try:
+            await (db.commit() if claim is None else _whole(db.commit()))
+            await log(db, run, "info", "run started", trigger=trigger, comparison=run.comparison, lockClass=lock_class)
+        except Exception:  # not a cancellation
+            _held.pop(run_id, None)
+            raise
         return Acquisition(run=run, started=True)
 
 
@@ -1082,19 +1175,27 @@ class _Held:
     task: asyncio.Task | None
 
 
-# The runs this process is performing: entered (below) and not yet left.
+# The runs this process is performing: entered (below), or acquired with a claim (`acquire`), and not yet left.
 _held: dict[uuid.UUID, _Held] = {}
 # The runs the stop has taken from their tasks and not yet closed. Apart from `_held`, because a
 # cancelled task leaves `entered` — and so `_held` — before the stop reaches its row.
 _ending: dict[uuid.UUID, _Held] = {}
-# The tasks the stop cancelled, so their frames can tell its cancellation from anyone else's.
-_cancelled: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
-# From the first `stop_held_runs` until the application's own shutdown has made the last.
+# The tasks the stop cancelled, and how often, so their frames can tell its cancellations from anyone else's.
+_cancelled: weakref.WeakKeyDictionary[asyncio.Task, int] = weakref.WeakKeyDictionary()
+# From the first `stop_held_runs` until `allow_runs`, the last thing the application's shutdown does.
 _stopping = False
+
+
+def stopping() -> bool:
+    """Whether this process has begun to stop: a run entered from now on ends at once."""
+    return _stopping
+
 
 # How long the stop waits for the tasks it cancelled to unwind, and how long one tenant's
 # closing statements may take. Each is a bound, not a pause: a sweep waiting on Jamf unwinds
 # at once, and both together stay well inside the Mac shell's 15 seconds and Docker's 10.
+# Both calls of the stop against a database that has stopped answering do not: the process is then
+# killed, with nothing it could still have written.
 _STOP_SETTLE_SECONDS = 3.0
 _STOP_CLOSE_SECONDS = 3.0
 
@@ -1103,7 +1204,7 @@ def _end_for_stop(run_id: uuid.UUID, held: _Held) -> None:
     """Hand one held run to the stop: its row is the stop's to close, and its task is cancelled."""
     _ending[run_id] = held
     if held.task is not None and not held.task.done():
-        _cancelled.add(held.task)
+        _cancelled[held.task] = _cancelled.get(held.task, 0) + 1
         held.task.cancel()
 
 
@@ -1115,8 +1216,9 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
     the background task behind run-now takes the run from the request that acquired it,
     and a fresh task has a fresh context to establish.
 
-    The outermost entry is also what makes the run one this process holds (#1089): from here
-    until it is left, `stop_held_runs` can end it. One entered after this process began to
+    The outermost entry is also what makes the run one this process holds (#1089), unless
+    `acquire` already did because it was given a claim: from here until it is left,
+    `stop_held_runs` can end it. One entered after this process began to
     stop — a Sync now the server answered a moment before — ends at once, before any work.
     """
     context = RunContext(
@@ -1160,7 +1262,7 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
 
 def held_collection_runs() -> dict[uuid.UUID, list[uuid.UUID]]:
     """The collection runs this process is performing, run ids by tenant (#1089): each device sweep
-    and catalog refresh entered and not yet left or taken by the stop. They are what a stop ends as
+    and catalog refresh entered, or acquired with a claim, and not yet left or taken by the stop. They are what a stop ends as
     interrupted and what then runs again on its schedule, so they are what LoonInspect.app's shell
     asks about before an update is installed (`app.api.shell`). A webhook run, one computer's
     update and a re-emit are not collection runs and are not here."""
@@ -1191,7 +1293,16 @@ def interrupted_error(lock_class: str) -> str:
     return f"interrupted: {stopped} while this run was waiting on Jamf; {after}"
 
 
-async def stop_held_runs(*, last: bool = False) -> int:
+def allow_runs() -> None:
+    """Take the stop back. Nothing in this process starts a run after the application's shutdown; a process that
+    serves the application again (the tests do) starts with runs allowed."""
+    global _stopping
+    _stopping = False
+    _ending.clear()
+    _held.clear()
+
+
+async def stop_held_runs() -> int:
     """End every run this process holds as interrupted (#1089); the number closed.
 
     Called twice as the process stops. `app.serve`'s server calls it the moment it is told to
@@ -1199,12 +1310,14 @@ async def stop_held_runs(*, last: bool = False) -> int:
     the scheduler's included: a Sync now's sweep is a request's background task, and one waiting
     on Jamf held the drain past the Mac shell's 15 seconds, to be killed with its row still
     `running` — a lock the next start honoured for five minutes and then reclaimed as a failure.
-    The application's shutdown calls it last, as the backstop: for a run entered while uvicorn
+    The application's shutdown calls it again, as the backstop: for a run entered while uvicorn
     drained, and for every held run under a server other than `app.serve`'s, which never made
-    the first call.
+    the first call. Runs stay refused from the first call until `allow_runs`.
 
-    Each held task is cancelled where it stands, and given a moment to unwind; what its run had
-    committed stays. Then each row still `running` is closed `interrupted`, with its sentence on
+    Each held task is cancelled where it stands, but for the commit that takes a scheduled run, which
+    is finished first (`_whole`), and given a moment to unwind; what its run had committed stays. A
+    commit that outlasts the first call's wait is waited for again, and its run looked for again, by the second.
+    Then each row still `running` is closed `interrupted`, with its sentence on
     the row and in its log, and the release is committed before anything else is written — a
     finished row, not a stale one, so the next acquisition starts at once. Nothing reaches the
     wire: the run did not complete, and a quit pages nobody. A device sweep's connection stops
@@ -1212,7 +1325,8 @@ async def stop_held_runs(*, last: bool = False) -> int:
     next sweep. The collection keeps its last outcome: an interruption is neither a failure for
     Needs Attention to raise nor a success, and its schedule decides when it runs again.
 
-    A row the stop cannot close stays `running`, and the next start reclaims it as before.
+    A row the stop cannot close, or one committed after the last look, stays `running`, and the next
+    start reclaims it as before.
     """
     global _stopping
     _stopping = True
@@ -1236,13 +1350,7 @@ async def stop_held_runs(*, last: bool = False) -> int:
                 _STOP_SETTLE_SECONDS,
                 extra={"run_ids": sorted(str(waiting[task]) for task in unwinding)},
             )
-    closed = await _close_ending()
-    if last:
-        # Nothing in this process starts a run after the application's shutdown; a process that
-        # serves the application again (the tests do) starts with runs allowed.
-        _stopping = False
-        _ending.clear()
-    return closed
+    return await _close_ending()
 
 
 async def _close_ending() -> int:
@@ -1319,8 +1427,17 @@ async def _close_interrupted(db: AsyncSession, ending: list[tuple[uuid.UUID, _He
     return len(closed)
 
 
+def cancel_for_stop(cancel: Callable[[], object]) -> None:
+    """Call `cancel`, and count what it cancels, of the tasks the stop had cancelled already, as the stop's: the scheduler's
+    shutdown, which cancels a tick that outlasted both of the stop's waits (`app.main.Jobs`)."""
+    before = {task: task.cancelling() for task in _cancelled}
+    cancel()
+    for task, count in before.items():
+        _cancelled[task] += task.cancelling() - count
+
+
 def stop_cancelled() -> bool:
-    """Whether the cancellation unwinding this task is the stop's, taken back if so (#1089).
+    """Whether the cancellation unwinding this task is the stop's alone, each one it made taken back (#1089).
 
     For the frame at the top of a task that performs runs. True: the stop is closing this
     task's run as interrupted, and the task ends here, quietly, rather than reporting a crash
@@ -1329,8 +1446,9 @@ def stop_cancelled() -> bool:
     task = asyncio.current_task()
     if task is None or task not in _cancelled:
         return False
-    _cancelled.discard(task)
-    return task.uncancel() == 0
+    for _ in range(_cancelled.pop(task)):
+        task.uncancel()
+    return task.cancelling() == 0
 
 
 def ends_at_stop(work: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
@@ -1636,7 +1754,8 @@ async def finish(
             # has always been, and a non-zero count is the anomaly worth a field.
             **({"devicesFailed": devices_failed} if devices_failed else {}),
         )
-        if row.lock_class == LOCK_DEVICE_SWEEP and (row.coverage_scope or {}).get("kind") != "recent_activity":
+        scope = row.coverage_scope or {}
+        if row.lock_class == LOCK_DEVICE_SWEEP and not scope.get("poll") and scope.get("kind") != "recent_activity":
             # Deliberately narrower than RUN_COMPLETED_LOCK_CLASSES above: a posture snapshot
             # is a fleet-wide capture, and a webhook run touched exactly one device, so #224
             # widening run.completed did not widen this.

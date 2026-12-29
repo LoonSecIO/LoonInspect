@@ -28,6 +28,81 @@ function Language() {
   const { setLocale } = useLocale();
   return <button onClick={() => setLocale("de")}>switch to German</button>;
 }
+
+describe("Jamf departments and buildings", () => {
+  const connections = [
+    { id: 3, provider: "jamf", name: "London" },
+    { id: 8, provider: "jamf", name: "Berlin" },
+    { id: 11, provider: "addigy", name: "Preview" },
+  ];
+  const orgUnits = [
+    { connectionId: 3, kind: "department", name: "Sales", id: "7" },
+    { connectionId: 8, kind: "department", name: "Finance", id: "7" },
+    { connectionId: 8, kind: "building", name: "HQ", id: "28" },
+  ];
+  function catalogue(extra: object = {}) {
+    request.mockImplementation(async path => path.includes("scope-options")
+      ? { devices: 42, connections, groups: [], attributes: [], orgUnits, ...extra } : { available: false });
+  }
+  const choose = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const add = async (field: string) => {
+    await screen.findByText(/42 current Macs/);
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    choose("Condition 1 field", field);
+  };
+  it("selects both IDs for the right kind, permits typed values, and forgets the connection for unknown", async () => {
+    catalogue();
+    const apply = setup();
+    await add("department");
+    const picker = screen.getByLabelText("Condition 1 Choose by name");
+    expect(within(picker).getByText("Sales · London · #7")).toBeTruthy();
+    expect(within(picker).queryByText(/HQ/)).toBeNull();
+    const finance = within(picker).getByText("Finance · Berlin · #7") as HTMLOptionElement;
+    choose("Condition 1 Choose by name", finance.value);
+    const servers = screen.getByLabelText("Condition 1 Connection ID") as HTMLSelectElement;
+    expect(within(servers).queryByText(/Preview/)).toBeNull();
+    expect(servers.value).toBe("8");
+    const submit = () => {
+      fireEvent.click(screen.getByText("Apply device filter"));
+      return JSON.parse(apply.mock.lastCall![0]).rules[0];
+    };
+    expect(submit()).toEqual({ ...newRule("department"), value: "7", unitConnectionId: 8 });
+    choose("Condition 1 comparison", "is_not");
+    expect(screen.getByText(/Known IDs on other servers still match/)).toBeTruthy();
+    expect(submit()).toEqual({ ...newRule("department"), operator: "is_not", value: "7", unitConnectionId: 8 });
+    choose("Condition 1 comparison", "contains");
+    choose("Condition 1 value", "07");
+    expect(submit()).toEqual({ ...newRule("department"), operator: "contains", value: "07", unitConnectionId: 8 });
+    choose("Condition 1 comparison", "unknown");
+    expect(submit()).toEqual({ ...newRule("department"), operator: "unknown" });
+    expect(screen.queryByLabelText("Condition 1 Connection ID")).toBeNull();
+    choose("Condition 1 field", "building");
+    expect(screen.getByText("HQ · Berlin · #28")).toBeTruthy();
+  });
+  it("allows typed building IDs on a named server without a catalog", async () => {
+    catalogue({ orgUnits: [] });
+    const apply = setup();
+    await add("building");
+    choose("Condition 1 Connection ID", "3");
+    choose("Condition 1 value", "B-14");
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(apply.mock.calls[0][0]).rules).toEqual([{ ...newRule("building"), value: "B-14", unitConnectionId: 3 }]);
+    choose("Condition 1 Connection ID", "");
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(apply.mock.calls[1][0]).rules).toEqual([{ ...newRule("building"), value: "B-14" }]);
+    fireEvent.click(screen.getByText("switch to German"));
+    expect(screen.getByLabelText("Bedingung 1 – Verbindungs-ID")).toBeTruthy();
+  });
+  it("offers only a plain ID and the main connection filter on an older server", async () => {
+    const apply = setup();
+    await add("department");
+    expect(screen.getByText(/This server cannot match a unit ID/)).toBeTruthy();
+    expect(screen.queryByLabelText("Condition 1 Connection ID")).toBeNull();
+    choose("Condition 1 value", "7");
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(apply.mock.calls[0][0]).rules[0]).toEqual({ ...newRule("department"), value: "7" });
+  });
+});
 describe("device scope builder", () => {
   it("shows and applies an imported registry condition without replacing its key or comparison", async () => {
     const change = setup();
