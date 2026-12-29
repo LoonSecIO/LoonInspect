@@ -873,6 +873,7 @@ export function AISettingsPage() {
   // Save also stores these fields, but Send does not transmit them.
   const changed = !!stored && (
     testSettingsChanged ||
+    (isRouter && askApproval === askPair) !== !!stored.allowAsk ||
     serviceLabel.trim() !== (stored.serviceLabel ?? "").trim() ||
     (provider === "openai_compatible" && serviceKind !== (stored.serviceKind ?? "auto")) ||
     (provider !== "apple_fm" && (!validWindow ||

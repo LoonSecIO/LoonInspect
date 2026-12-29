@@ -131,7 +131,7 @@ it.each([
   ["en", "timeout", "no complete reply within 30 s", "The request timed out."]
 ] as const)("explains %s %s failures without losing the diagnosis (%s)", async (locale, kind, detail, message) => {
   await openCompatible(locale, kind, detail);
-  fireEvent.click(screen.getByRole("button", { name: locale === "de" ? "Senden" : "Send" }));
+  fireEvent.click(screen.getByRole("button", { name: locale === "de" ? "Mit gespeichertem Schlüssel testen" : "Test with saved key" }));
   const line = await screen.findByText(text => text.startsWith(message));
   expect(line.textContent?.toLowerCase()).toContain(detail.toLowerCase());
   expect(screen.queryByText(/^(timeout|unreachable):/)).toBeNull();
@@ -143,7 +143,7 @@ it.each(["label", "kind", "limit"])("keeps the unsaved %s badge without claiming
   if (field === "kind") fireEvent.change(screen.getByRole("option", { name: "Ollama" }).closest("select")!, { target: { value: "ollama" } });
   if (field === "limit") fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "4096" } });
   expect(screen.getByText("Unsaved changes")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  fireEvent.click(screen.getByRole("button", { name: "Test with saved key" }));
   await screen.findByText("Test reply");
   expect(screen.queryByText(/unsaved when you sent/)).toBeNull();
   expect(screen.getByText("Unsaved changes")).toBeTruthy();
@@ -172,8 +172,8 @@ it.each(["en", "de"])("links blocked actions to the missing input in %s", async 
 });
 
 it.each([
-  ["en", "Saved", "Unsaved changes", "Send", "Save", /unsaved when you sent/],
-  ["de", "Gespeichert", "Ungespeicherte Änderungen", "Senden", "Speichern", /Beim Senden dieses Tests/]
+  ["en", "Saved", "Unsaved changes", "Test with saved key", "Save", /unsaved when you sent/],
+  ["de", "Gespeichert", "Ungespeicherte Änderungen", "Mit gespeichertem Schlüssel testen", "Speichern", /Beim Senden dieses Tests/]
 ] as const)("separates the saved row from what was tested in %s", async (locale, saved, draft, send, save, warning) => {
   const model = await openCompatible(locale);
   const change = (value: string) => fireEvent.change(model, { target: { value } });

@@ -695,3 +695,10 @@ the order. An order that is paused already writes none.
 None of them carries the question, an answer or a value. A keep, a renewal, a stop or a delete
 that is refused writes none, and a stop of an order that is stopped already writes none. Audit events ride
 no destination yet, so no sourcetype changes.
+
+### AI settings audit additions for 1.11.0
+
+On `ai.config.saved`, the optional boolean `allow_ask` is present and true when the
+administrator approves the HTTPS router for Ask. Omission conveys no router approval.
+The built-in Apple Foundation Models connection uses `apple-fm://system` as its
+destination in place of an HTTP origin. The audit envelope and sourcetypes stay the same.

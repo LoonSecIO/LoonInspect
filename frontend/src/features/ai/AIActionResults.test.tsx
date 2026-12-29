@@ -374,6 +374,7 @@ it("uses the saved key only at the saved URL and binds router consent to the mod
   const approval = screen.getByRole("checkbox", { name: "Allow Ask to use this HTTPS router" }) as HTMLInputElement;
   expect(approval.checked).toBe(false);
   fireEvent.click(approval);
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
   fireEvent.click(button("Save"));
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/openai_compatible",
     expect.objectContaining({ json: expect.objectContaining({ allowAsk: true }) })));
