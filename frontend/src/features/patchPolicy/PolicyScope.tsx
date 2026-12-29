@@ -5,8 +5,8 @@ import { useAuthStore, useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { defaultScope, type ScopeRule } from "@/features/catalog/deviceScope";
 import { listApplications, type Application } from "@/features/devices/applicationsApi";
-import { ScopeBar } from "@/features/devices/ScopeBar";
-import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
+import { ScopeBar, ScopeBoundary } from "@/features/devices/ScopeBar";
+import { focusScope, useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import type { PatchPolicyApp } from "@/features/support/patchPolicyFeed";
 import { useLocale } from "@/i18n/LocaleContext";
 import { useKeptState } from "./useKeptState";
@@ -150,11 +150,11 @@ export function PolicyScope({ app, source, track, stop, calendar = "published", 
           onClick={() => setPlanning(!planning)}>{planning ? words.close : words.plan}</Button>}
       </div>
       {open && <>
-        <div className="flex flex-wrap items-center gap-2">
+        <ScopeBoundary><div className="flex flex-wrap items-center gap-2">
           <ScopeBar key={scope} filter={invalid ? { ...filter, scope: null } : filter} total={null} />
           {!invalid && !hasRecent && <Button type="button" variant="outline" size="sm" disabled={!filter.withRule(recent, true)}
-            onClick={() => filter.addRule(recent)}>{words.recent}</Button>}
-        </div>
+            onClick={event => { focusScope(event.currentTarget); filter.addRule(recent); }}>{words.recent}</Button>}
+        </div></ScopeBoundary>
         {!invalid && <div className="flex flex-wrap items-center justify-between gap-2">
           {bundles === "[]" ? <p role="status">{words.noBundle}</p>
             : apps === undefined ? <p role="status">{words.loading}</p>

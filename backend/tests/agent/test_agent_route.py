@@ -112,12 +112,12 @@ REFUSALS = {
     "ai_off": (409, run.OUTCOMES["ai_off"][0]),
     "no_card": (
         409,
-        "The agent needs a saved OpenAI-compatible card with one of its listed models. "
-        "An administrator adds it under Settings › AI.",
+        "Ask needs a saved OpenAI-compatible card. An administrator adds it under Settings › AI.",
     ),
     "card_not_local": (
         409,
-        "The agent runs only on a model on this machine or a private network. The OpenAI-compatible card points somewhere else.",
+        "Ask could not use this endpoint. Under Settings › AI, check the local address or "
+        "allow Ask on a saved HTTPS router with an API key and a pinned model.",
     ),
     "own_run": (429, "Your last question is still being answered. Wait for it or stop it, then ask again."),
     "other_run": (
@@ -213,8 +213,9 @@ def test_the_two_address_rules_are_the_products_own_and_this_file_judges_no_addr
 RULED = [
     "The agent is off for this organization. An administrator turns it on under Settings › Feature Flags.",
     "Your active organization changed. Reload the page before you ask again.",
-    "The agent needs a saved OpenAI-compatible card with one of its listed models. An administrator adds it under Settings › AI.",
-    "The agent runs only on a model on this machine or a private network. The OpenAI-compatible card points somewhere else.",
+    "Ask needs a saved OpenAI-compatible card. An administrator adds it under Settings › AI.",
+    "Ask could not use this endpoint. Under Settings › AI, check the local address or "
+    "allow Ask on a saved HTTPS router with an API key and a pinned model.",
     "Your last question is still being answered. Wait for it or stop it, then ask again.",
     "The agent is answering another question. It takes one at a time, and each ends within 120 seconds. Ask again then.",
     "This answer was read with permissions this account no longer holds.",
@@ -1110,7 +1111,12 @@ def test_the_application_ends_the_runs_it_holds_when_it_stops() -> None:
     """A run is a task and no request, so no drain waits for it. The application's own shutdown ends
     each as interrupted, after the sweeps it holds and before its tasks and connections go."""
     shutdown = inspect.getsource(main._application_lifespan).split("        yield\n", 1)[1]
-    assert shutdown.index("await stop_held_runs(last=True)") < shutdown.index("await agent_runs.stop_all()")
+    assert shutdown.index("await stop_held_runs()") < shutdown.index("await agent_runs.stop_all()")
+    # Runs may start again last of all: a tick can go on until the scheduler has cancelled it.
+    assert shutdown.index("await stop_held_runs()") < shutdown.index("scheduler.shutdown()")
+    assert shutdown.index("scheduler.shutdown()") < shutdown.index("await SIGN_INS.close_all()") < shutdown.index("allow_runs()")
+    assert "scheduler.shutdown()\n        await asyncio.sleep(0)" in shutdown, "it cancels them on the loop's next step"
+    assert isinstance(main.scheduler._lookup_executor("default"), main.Jobs), "what its shutdown cancels is the stop's"
     assert shutdown.index("await agent_runs.stop_all()") < shutdown.index("for task in (summary_task, history_task)")
 
 
@@ -1207,7 +1213,7 @@ def _answering(monkeypatch, answer) -> list[str]:
 
 
 def _saved(monkeypatch, base_url: str) -> SimpleNamespace:
-    card = SimpleNamespace(provider=Provider.openai_compatible.value, base_url=base_url, model="a")
+    card = SimpleNamespace(provider=Provider.openai_compatible.value, base_url=base_url, model="a", allow_ask=False)
 
     async def listed(db):
         return [card]

@@ -162,7 +162,10 @@ describe("Changes deterministic filters", () => {
     fireEvent.change(screen.getByLabelText("Section"), { target: { value: "operating_system" } });
     await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].section).toBe("operating_system"));
     fireEvent.change(screen.getByLabelText("Level"), { target: { value: "high" } });
-    fireEvent.click(screen.getByText("Found by a sweep"));
+    const chip = screen.getByText("Found by a sweep").closest("button")!;
+    chip.focus();
+    fireEvent.click(chip);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ level: "high", trigger: undefined }));
     expect([value("Observed from (inclusive)"), value("Observed until (exclusive)"), value("Department ID")])
       .toEqual(["2026-11-20T09:00", "2026-11-24T17:00", "870"]);
@@ -431,7 +434,10 @@ it("shows the device filter once, and its × takes it off", async () => {
   open("?" + new URLSearchParams({ deviceScope, changedTo: "27.2.1" }));
   await screen.findByText("51 matching changes · 3 distinct devices");
   expect(screen.getAllByText(en.scopeBar.title)).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: en.scopeBar.clear }));
+  const clearScope = screen.getByRole("button", { name: en.scopeBar.clear });
+  clearScope.focus();
+  fireEvent.click(clearScope);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].deviceScope).toBeUndefined());
   expect(screen.queryByText(en.scopeBar.title)).toBeNull();
   expect(vi.mocked(listChanges).mock.calls.at(-1)![0].changedTo).toBe("27.2.1");

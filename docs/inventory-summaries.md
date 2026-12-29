@@ -72,7 +72,7 @@ an already observed value also changed. A name-only app change is `metadata_chan
 
 **Extension attributes (#644).** A definition is compared by its `definitionId`, on its `values`
 only; the name is a label the admin can change in Jamf and is never a change of the device. The
-Change Log policy is the gate, and the only one: a definition muted under Settings → Change Log, or
+Change Log policy is the gate, and the only one: a definition muted under Settings → Change tracking, or
 one the current level would not log as updated, is not evidence, so no job and no model call. A
 quarantined definition (`docs/jamf-observations.md` §7) never reaches the snapshot at all. The
 first sight of a definition is that definition's baseline, not a briefing: an admin who creates an
@@ -125,6 +125,22 @@ needed for unchanged observations. Unlike a numeric high-water cursor, this cann
 source ID whose transaction commits later. A partial index covers eligible inventory intake by tenant,
 creation time and ID. Intake reads at most 500 snapshots since enablement, with a seven-day lookback.
 Malformed identity/time is counted and marked, so one bad event cannot starve the queue forever.
+
+**Device history before comparison.** While a receipt meets those intake conditions,
+its observation says the comparison is pending. A first comparison can produce a
+baseline, and a quiet one can produce *No updates*. Neither requires a model call.
+An older observation with no retained summary and no matching receipt awaiting
+comparison keeps its original wording. Opening history never starts inference.
+
+**Automatic queue.** A job awaiting its first placement can be queued behind other
+work. Check queue age on **Overview → Inventory AI**. If a worker found no eligible
+private service free for this queue in the last 30 seconds, history also explains
+that wait for untried jobs already in the queue. A service might be busy or
+unreachable. Test the saved connections under **Settings → AI**. This observation
+is local to the worker process and clears on restart. When it covers a job's
+deadline, history preserves the reason after the queue row is removed. A job with
+no evidence of a service wait keeps the generic expiration message. In every case,
+**View recorded changes** opens the underlying evidence.
 
 A tenant may have 1000 pending/leased changed jobs. Capacity drops record a counter and reason,
 not another full evidence row. With a manual choice and inference consent on, completed cache entries

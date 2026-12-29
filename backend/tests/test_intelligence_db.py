@@ -190,3 +190,21 @@ async def test_permission_checks_precede_activation_or_rotation(accounts, monkey
             assert ACT not in response.text
     finally:
         await client.aclose()
+
+
+async def test_complimentary_license_redeems_with_sharing_off_and_no_inventory(db, paid):
+    def complimentary(request):
+        if request.method == "GET":
+            return service(request)
+        assert request.url.path in {"/v2/activate", "/v2/intelligence", "/v2/rotate"}
+        # Reuse the paid fixture's exact inventory-free request checks and real corpus.
+        result = service(request).json()
+        return httpx.Response(200, json=result | {"state": "trial", "access_kind": "complimentary"})
+
+    transport = httpx.MockTransport(complimentary)
+    activated = await intelligence.activate(db, ACT, transport=transport)
+    assert activated["state"] == "complimentary" and activated["sharingTier"] == "off"
+    refreshed = await intelligence.refresh(db, transport=transport)
+    assert refreshed["state"] == "complimentary" and refreshed["selectedCorpus"] == SIGNATURE
+    assert refreshed["sharingTier"] == "off" and KEY not in json.dumps(refreshed)
+    assert (await earned_corpus(db)) is not NO_CORPUS

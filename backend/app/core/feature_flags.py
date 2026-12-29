@@ -64,9 +64,9 @@ FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
     AGENT_FLAG: {
         "label": "Ask",
         "description": (
-            "Let a signed-in person ask a question that a local model answers through the read-only "
-            "tools, as that person. It also needs AI features on, the AI-inference consent and a local "
-            "OpenAI-compatible model. A run in progress when this is turned off ends at its next model call."
+            "Let a signed-in person ask a question that a model answers through the read-only "
+            "tools, as that person. It also needs AI features on, the AI-inference consent and a local or explicitly approved "
+            "HTTPS OpenAI-compatible model. A run in progress when this is turned off ends at its next model call."
         ),
     },
     AI_FEATURES_FLAG: {

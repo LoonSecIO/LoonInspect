@@ -323,3 +323,23 @@ async def test_auditor_cannot_exercise_the_stored_secret_at_all(accounts, connec
 
     assert refused.status_code == 403, refused.text
     assert attempts == []
+
+
+async def test_user_agent_can_be_cleared_for_a_test_without_changing_the_saved_connection(
+    client, connection, db, monkeypatch
+) -> None:
+    from app.mdm.jamf.client import JamfClient
+
+    connection.user_agent_override = "Saved/1"
+    await db.commit()
+    seen = []
+
+    async def observe(self):
+        seen.append(self._user_agent_override)
+        return {"expires_in": 1799, "token_type": "Bearer"}
+
+    monkeypatch.setattr(JamfClient, "test_connection", observe)
+    for override in ({}, {"userAgentOverride": None}, {"userAgentOverride": ""}, {"userAgentOverride": "New/2"}, {}):
+        response = await client.post("/api/mdm/connections/test", json=_test_payload(connectionId=connection.id, **override))
+        assert response.status_code == 200 and response.json()["success"]
+    assert seen == ["Saved/1", None, None, "New/2", "Saved/1"]

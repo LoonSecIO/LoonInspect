@@ -853,10 +853,18 @@ to 2026-12-20, and the grant a run reads under is `auth-design.md` §4.11.
 
 A signed-in session sends one question, at most 500 characters once it is cut to plain text,
 in an organization whose `agent` switch is on. Nothing else of the request reaches a model: no
-page text, no selection, and no choice of model, card, tool or bound. A run starts only for the
-OpenAI-compatible card whose name, looked up when the question is asked, answers with addresses
-of this machine or a private network alone. The run dials one of them for every call, and it
-answers on the listed models alone. A process holds one run at a time.
+page text, no selection, and no choice of model, card, tool or bound. By default, Ask uses only
+the listed models on a local OpenAI-compatible card. A process holds one run at a time.
+
+From 1.11.0 (#1428), an administrator can opt in to a keyed HTTPS router for Ask on the
+OpenAI-compatible card. The settings page lists the fields that may leave and binds approval
+to the displayed address and pinned model. A router and its upstreams can receive the question
+and authorized tool results. Administrators should review the provider's handling of those
+data and confirm tool support. Model discovery cannot choose a substitute. This approval has
+no effect on other features' local-only rules. Every DNS answer must pass address checks,
+including metadata exclusions. One checked address is pinned for the run with the original
+TLS hostname and no environment proxy. Removing approval or changing the card stops further
+model calls under the same revision check described below.
 
 The run reads the fleet through the listed read-only tools, as the person who asked and with
 no more than they hold (P8). Fleet values in the tools' results are untrusted data in the next

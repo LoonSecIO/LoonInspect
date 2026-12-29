@@ -7,6 +7,18 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## 1.11.0 settings changes (#1427, #1428, #1429)
+
+- New Mac app Apple cards default to **Built-in**. The signed helper runs Foundation Models
+  over private process pipes. The separate **fm serve** setting keeps existing server cards and
+  container deployments working. The three requirements below apply independently to each mode.
+- A saved card can supply its key to **Test with saved key** and **Load models**. The client
+  sends the revision in `savedKeyUpdatedAt`. Only the server reads the encrypted key and only
+  for the same tenant, provider, base URL, host reach and revision. A typed key overrides it.
+- Ask stays local by default. An administrator can approve an HTTPS OpenAI-compatible router
+  and a pinned tool-calling model. The [agent boundary](ai-threat-model.md#agent-run-boundary-1169-2026-12-20)
+  explains the disclosure. See [troubleshooting](troubleshooting.md) §§13, 14 and 56 for setup.
+
 ## Changed (2026-12-19, #1185): Apple's on-device model has three requirements
 
 From 1.8.0 the Apple card is used only where the Mac that runs `fm serve` has all three:

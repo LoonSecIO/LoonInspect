@@ -2,8 +2,8 @@
 
 The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-12-14 to 2026-12-17):
 
-- A listed local model is asked through `complete_with_tools`, the one door. Apple's on-device
-  model and any wire but the OpenAI chat wire are refused before anything is sent or metered.
+- A listed local model or a pinned model on an approved HTTPS router is asked through `complete_with_tools`, the one door.
+  Apple's on-device model and any wire but the OpenAI chat wire are refused before anything is sent or metered.
 - Its tool calls go through `ToolBridge` one at a time. Each result goes back as one numbered
   JSON block, built from the bridge's own text. A call that returns again what an earlier call of
   the run returned goes back as a short block that names that call (`_REPEAT`).
@@ -173,6 +173,11 @@ _VERDICTS = ("completed", "unsupported", "unusable")
 _closing: set[asyncio.Task] = set()
 
 
+def ask_fields() -> list[str]:
+    """The union an administrator must see before allowing a router to handle Ask."""
+    return sorted({"query_text", *(field for tool in AGENT_TOOLS for field in TOOLS[tool].disclosure)})
+
+
 @dataclass(frozen=True)
 class ModelTarget:
     """What a route resolved: where the model is, what to ask it for, and the saved card."""
@@ -323,7 +328,7 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         tools=tools,
         system=state.system,
         api_key=target.api_key,
-        reasoning_effort=REASONING_EFFORT,
+        reasoning_effort=target.config.reasoning_effort if getattr(target.config, "allow_ask", False) else REASONING_EFFORT,
         max_tokens=MAX_REPLY_TOKENS,
         temperature=TEMPERATURE,
         host_header=target.host_header,
@@ -618,7 +623,8 @@ async def run_question(
         return ended("apple_model")
     if target.provider is Provider.anthropic or target.wire is not Wire.openai_chat:
         return ended("anthropic_route")
-    if target.model not in AGENT_MODELS:
+    approved = getattr(target.config, "allow_ask", False) and target.model == target.config.model
+    if target.model not in AGENT_MODELS and not approved:
         return ended("model_not_listed", detail="The agent runs on " + " or ".join(AGENT_MODELS) + ".")
     try:
         await require_ai(db, feature=FEATURE)  # the flag alone: nothing leaves yet, so nothing is logged

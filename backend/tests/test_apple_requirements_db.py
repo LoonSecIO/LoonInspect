@@ -627,3 +627,55 @@ async def test_the_summary_worker_asks_a_mac_that_meets_all_three(summary_db, mo
     assert tuple(job) == ("completed", None)
     assert [(call.url.host, call.url.port) for call in calls if call.method == "POST"] == [("127.0.0.1", 1976)]
     assert await session.scalar(select(ShareLog.id).where(ShareLog.tier == "ai")) is not None
+
+
+@pytest.mark.parametrize("probe", [True, False])
+async def test_built_in_apple_is_mac_only_and_never_falls_back_to_a_listener(client, db, fm, monkeypatch, probe):
+    from app.ai import adapters, host_detect
+    from app.ai.providers import BUILTIN_APPLE
+    from app.models.schema import AIUsageAttempt
+
+    async def chip():
+        return "Apple M3"
+
+    operations = []
+
+    async def framework(operation, body):
+        operations.append(operation)
+        if operation == "generate" and len(operations) == 2:
+            assert probe and body["max_tokens"] == 1
+            assert body["messages"][-1]["content"].split() == ["pebble"] * 8135
+            reply = {"choices": [{"message": {"content": "I"}}], "usage": {"prompt_tokens": 8191}}
+            return adapters._Reply(200, "application/json", json.dumps(reply).encode())
+        if operation == "generate":
+            assert body["messages"][-1]["content"] == "hi"
+        result = {
+            "context": {"requiresProbe": True} if probe else {"sufficient": True},
+            "models": {"data": [{"id": "system"}]},
+            "generate": {"choices": [{"message": {"content": "hello"}}]},
+        }
+        return adapters._Reply(200, "application/json", json.dumps(result[operation]).encode())
+
+    monkeypatch.setattr(adapters, "_framework", framework)
+    monkeypatch.setattr("app.api.ai.is_native_mac_app", lambda: False)
+    card = TEST_BOX | {"baseUrl": BUILTIN_APPLE, "hostReach": "custom"}
+    path = "/api/system/ai/configs/apple_fm"
+    assert (await client.put(path, json=card)).status_code == 422
+    monkeypatch.setattr("app.api.ai.is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "mac_chip", chip)
+    monkeypatch.setattr(host_detect, "mac_version", lambda: "27.3")
+    assert (await client.put(path, json=card | {"apiKey": "no"})).status_code == 422
+    assert (await client.put(path, json=card)).status_code == 200
+    assert (await client.post("/api/system/ai/test", json=card)).status_code == 409
+    attempts = select(AIUsageAttempt.id).where(
+        AIUsageAttempt.feature == requirements.FEATURE, AIUsageAttempt.dispatched_at.is_not(None)
+    )
+    before = set(await db.scalars(attempts))
+    assert (await client.post(CHECK)).json()["met"]
+    assert len(set(await db.scalars(attempts)) - before) == int(probe)
+    assert (await client.post("/api/system/ai/models", json=card)).json()["models"][0]["id"] == "system"
+    assert (await client.post("/api/system/ai/test", json=card)).json()["content"] == "hello"
+    assert operations == ["context", *(["generate"] if probe else []), "models", "generate"] and not fm.requests
+    assert (await client.put(path, json=TEST_BOX)).status_code == 200
+    assert not (await client.get(REQUIREMENTS)).json()["met"]

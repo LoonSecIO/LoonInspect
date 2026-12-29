@@ -10,7 +10,7 @@ import type { ScopeOptions } from "@/features/catalog/patchPlanTypes";
 import { DeviceTable } from "@/features/devices/DevicesPage";
 import { DeviceExport } from "@/features/devices/DeviceExport";
 import { deviceFilterParams } from "@/features/devices/api";
-import { ScopeBar } from "@/features/devices/ScopeBar";
+import { ScopeBar, ScopeBoundary } from "@/features/devices/ScopeBar";
 import { intersectRules, useDeviceScopeBar, useUnitOptions } from "@/features/devices/useDeviceScopeBar";
 import { useLocale } from "@/i18n/LocaleContext";
 import { handFocus } from "@/lib/handFocus";
@@ -170,6 +170,10 @@ function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; att
 }
 
 export function AttributeDetail() {
+  return <ScopeBoundary><ScopedRecord /></ScopeBoundary>;
+}
+
+function ScopedRecord() {
   const { t, locale } = useLocale();
   const location = useLocation();
   const { key = "" } = useParams();

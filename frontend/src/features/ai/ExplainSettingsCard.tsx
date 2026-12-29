@@ -90,6 +90,7 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
     <section className="space-y-3 rounded-lg border bg-card p-5">
       <h2 id="explain-this" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] outline-none text-lg font-semibold">{copy.title}</h2>
       {value && (<>
+        {!canWrite && <p className="text-sm text-muted-foreground">{copy.readOnly}</p>}
         <fieldset disabled={!canWrite || saving} className="space-y-3">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={value.enabled} onChange={(e) => edit({ ...value, enabled: e.target.checked })} />

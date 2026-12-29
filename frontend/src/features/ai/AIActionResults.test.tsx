@@ -356,3 +356,91 @@ describe("the keyboard keeps its place", () => {
     expect(document.activeElement).toBe(row);
   });
 });
+
+it("uses the saved key only at the saved URL and binds router consent to the model", async () => {
+  const router = { ...ollama, baseUrl: "https://router.example.com/v1" };
+  const saved = { ...router, ...kept, hasKey: true };
+  await open([router], {
+    "/system/ai/configs": () => ({ configs: [saved] }),
+    "/system/ai/test": () => ({ outcome: "answered", content: "OK", latencyMs: 5 }),
+    "/system/ai/configs/openai_compatible": () => ({ ...saved, allowAsk: true })
+  });
+  const test = await screen.findByRole("button", { name: "Test with saved key" });
+  fireEvent.click(test);
+  await screen.findByText("OK");
+  const sent = vi.mocked(apiRequest).mock.calls.find(([path]) => path === "/system/ai/test")?.[1]?.json;
+  expect(sent).toMatchObject({ savedKeyUpdatedAt: SAVED_AT, baseUrl: router.baseUrl });
+  expect(sent).not.toHaveProperty("apiKey");
+  const approval = screen.getByRole("checkbox", { name: "Allow Ask to use this HTTPS router" }) as HTMLInputElement;
+  expect(approval.checked).toBe(false);
+  fireEvent.click(approval);
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/openai_compatible",
+    expect.objectContaining({ json: expect.objectContaining({ allowAsk: true }) })));
+  fireEvent.change(screen.getByDisplayValue(router.model), { target: { value: "another" } });
+  expect(approval.checked).toBe(false);
+  fireEvent.change(screen.getByDisplayValue(router.baseUrl), { target: { value: "https://another.example.com" } });
+  expect(screen.queryByRole("button", { name: "Test with saved key" })).toBeNull();
+  expect(approval.disabled).toBe(true);
+});
+
+it("keeps saved fm serve addresses until an administrator switches to the built-in model", async () => {
+  await open([apple]);
+  fireEvent.click(screen.getByRole("radio", { name: "Built-in" }));
+  expect(screen.queryByDisplayValue(apple.baseUrl)).toBeNull();
+  expect(screen.getByText(/Save this connection to check/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "fm serve" }));
+  expect(screen.getByDisplayValue(apple.baseUrl)).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Built-in" }));
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/apple_fm",
+    expect.objectContaining({ json: expect.objectContaining({ baseUrl: "apple-fm://system", model: "system" }) })));
+});
+
+it("lets a container replace a restored Mac-only connection with fm serve", async () => {
+  const restored = { ...apple, baseUrl: "apple-fm://system" };
+  await open([restored], {
+    "/system/ai/host": () => ({ runtime: "docker_desktop", dockerDesktopOnMacos: true, aliasResolves: true, evidence: {} })
+  });
+  expect(screen.queryByRole("radio", { name: "Built-in" })).toBeNull();
+  expect(screen.getByText(/The built-in model requires the Mac app/)).toBeTruthy();
+  const baseUrl = "http://host.docker.internal:1976/v1";
+  fireEvent.change(screen.getByDisplayValue(restored.baseUrl), { target: { value: baseUrl } });
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/apple_fm",
+    expect.objectContaining({ json: expect.objectContaining({ baseUrl, model: "system" }) })));
+});
+
+it("keeps the saved key and lets an admin withdraw Ask approval after saving a trailing slash", async () => {
+  const router = { ...ollama, baseUrl: "https://router.example.com/v1" };
+  let saved = { ...router, ...kept, allowAsk: false };
+  await open([router], {
+    "/system/ai/configs": () => ({ configs: [saved] }),
+    "/system/ai/configs/openai_compatible": () => {
+      saved = { ...saved, allowAsk: true, hasKey: true, updatedAt: "2026-12-28T12:00:00Z" };
+      return saved;
+    },
+    "/system/ai/test": () => ({ outcome: "answered", content: "Part", finishReason: "length", latencyMs: 5 }),
+    "/system/ai/models": () => ({ models: [], latencyMs: 5 })
+  });
+  fireEvent.change(screen.getByDisplayValue(router.baseUrl), { target: { value: router.baseUrl + "/" } });
+  fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: "new-key" } });
+  const approval = screen.getByRole("checkbox", { name: "Allow Ask to use this HTTPS router" }) as HTMLInputElement;
+  fireEvent.click(approval);
+  fireEvent.click(button("Save"));
+  const test = await screen.findByRole("button", { name: "Test with saved key" });
+  await waitFor(() => expect(approval.disabled).toBe(false));
+  expect(approval.checked).toBe(true);
+  fireEvent.click(test);
+  await screen.findByText("Reply limit reached");
+  fireEvent.click(button("Load models"));
+  for (const path of ["/system/ai/test", "/system/ai/models"]) {
+    expect(apiRequest).toHaveBeenCalledWith(path, expect.objectContaining({
+      json: expect.objectContaining({ savedKeyUpdatedAt: saved.updatedAt })
+    }));
+  }
+  fireEvent.click(approval);
+  expect(approval.checked).toBe(false);
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+});

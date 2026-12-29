@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 
 from app.ai import host_detect
+from app.ai.providers import BUILTIN_APPLE
 from app.core.ai_configs import list_configs
 from app.core.ai_usage import queue_event
 from app.core.auth import as_utc
@@ -28,6 +29,20 @@ _MAX_COOLDOWNS = 1024
 # of the job's provider, which can change immediately after a refusal.
 _refused_until: dict[tuple[UUID, tuple[str, int]], datetime] = {}
 _LONGEST_PAUSE = timedelta(minutes=5)
+# A fresh job that tried every route and found none free ends the pass. Keep that observation
+# for jobs behind it. A service may just be busy, so this says nothing about an outage.
+_queue_wait: dict[UUID, datetime] = {}
+
+
+def queue_waited(job, at):
+    """Did a worker see this queue blocked during the job's lifetime, near the time in question?"""
+    blocked = _queue_wait.get(job.tenant_id)
+    return (
+        blocked is not None
+        and not job.attempts
+        and not job.correlation.get("automaticRoute")
+        and as_utc(job.created_at) <= blocked <= at < blocked + _REFUSAL_COOLDOWN
+    )
 
 
 class Fault(NamedTuple):
@@ -90,6 +105,8 @@ def record_fault(job, target, clock, reason):
 
 
 def record_answer(job, target):
+    # A reservation alone proves nothing. An answer ends the previous queue-wide wait.
+    _queue_wait.pop(job.tenant_id, None)
     _faulty.pop((job.tenant_id, _route(target)), None)
 
 
@@ -228,6 +245,8 @@ def still_eligible(job, targets):
 async def _can_be_tried(target):
     # A stopped loopback server on the Mac fails account proof before connecting, so it never enters
     # the transport retry cooldown. The adapter still checks again at the wire.
+    if target.base == BUILTIN_APPLE:  # The signed helper has no socket.
+        return True
     address, port = target.address
     local = host_detect.is_native_mac_app() and ip_address(address).is_loopback
     return not local or await host_detect.listening_in_this_account(address, port)
@@ -288,6 +307,11 @@ async def defer_job(db, job, clock, targets=()):
     `targets` are the services the job could have used. If one is paused, the wait says so: an
     administrator told only that every service is busy would never look for a rejected key.
     """
+    if job.automatic and not job.attempts and not job.correlation.get("automaticRoute"):
+        _queue_wait.pop(job.tenant_id, None)
+        while len(_queue_wait) >= _MAX_COOLDOWNS:
+            del _queue_wait[next(iter(_queue_wait))]
+        _queue_wait[job.tenant_id] = clock
     job.status = "pending"
     job.next_attempt_at = min(as_utc(job.expires_at), clock + timedelta(seconds=5))
     waiting, job.reason = job.reason in (WAITING, PAUSED), PAUSED if any(paused(job, t, clock) for t in targets) else WAITING

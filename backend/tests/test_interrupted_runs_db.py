@@ -92,7 +92,7 @@ async def holding(monkeypatch):
     """A Jamf that answers as `FakeJamf` does and holds every request under `path`, the way a tenant that signs in and
     then never answers does. `held` is set once one is waiting. Lifts the stop afterwards whatever the test did, so no
     later test in the session starts its runs into a stopping process."""
-    from app.core.runs import stop_held_runs
+    from app.core.runs import allow_runs, stop_held_runs
     from app.mdm.jamf.client import JamfClient
 
     fake = FakeJamf()
@@ -114,7 +114,8 @@ async def holding(monkeypatch):
         yield hold
     finally:
         hold.release.set()
-        await stop_held_runs(last=True)
+        await stop_held_runs()
+        allow_runs()
 
 
 async def _run(job_id: uuidlib.UUID):
@@ -139,7 +140,7 @@ async def test_stopping_the_server_ends_a_sync_waiting_on_jamf_as_interrupted(
 ) -> None:
     from app import serve
     from app.core.config import settings
-    from app.core.runs import LOCK_DEVICE_SWEEP, STATUS_INTERRUPTED, TRIGGER_MANUAL, acquire, stop_held_runs
+    from app.core.runs import LOCK_DEVICE_SWEEP, STATUS_INTERRUPTED, TRIGGER_MANUAL, acquire, allow_runs, stop_held_runs
     from app.main import app
     from app.models.schema import MdmSyncState
 
@@ -175,7 +176,8 @@ async def test_stopping_the_server_ends_a_sync_waiting_on_jamf_as_interrupted(
             server.force_exit = True
             await asyncio.wait({serving}, timeout=5)
     # And what the application's own shutdown does next, which `lifespan="off"` leaves to the test.
-    await stop_held_runs(last=True)
+    await stop_held_runs()
+    allow_runs()
 
     print(f"\nthe server stopped {stopped_in:.2f}s after it was told to, its sweep waiting on Jamf")  # shown with -s
     assert stopped_in < 5, f"the server took {stopped_in:.2f}s to stop; the Mac shell kills at 15"
@@ -202,7 +204,7 @@ async def test_stopping_the_server_ends_a_sync_waiting_on_jamf_as_interrupted(
 async def test_the_applications_shutdown_ends_the_ticks_run_and_leaves_its_collection_alone(db, connection, holding) -> None:
     """The tick's run is held by a task uvicorn never waits on; the application's shutdown ends it, and the
     collection keeps the outcome and schedule it had: a quit is not the failure Needs Attention raises."""
-    from app.core.runs import STATUS_INTERRUPTED, TRIGGER_SWEEP, ends_at_stop, stop_held_runs
+    from app.core.runs import STATUS_INTERRUPTED, TRIGGER_SWEEP, allow_runs, ends_at_stop, stop_held_runs
     from app.core.scheduling import KIND_DEVICE_SWEEP
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.core.tenant_jobs import tenant_job
@@ -229,7 +231,8 @@ async def test_the_applications_shutdown_ends_the_ticks_run_and_leaves_its_colle
 
     ticking = asyncio.create_task(tick())
     await asyncio.wait_for(holding.held.wait(), 30)
-    assert await stop_held_runs(last=True) == 1
+    assert await stop_held_runs() == 1
+    allow_runs()
     await asyncio.wait_for(ticking, 5)  # ended quietly: no CancelledError for the scheduler to log as a crash
 
     job_id = (await db.execute(select(Run.id).where(Run.collection_id == sweep.id))).scalars().one()
@@ -247,7 +250,7 @@ async def test_a_device_update_the_stop_cancels_reads_interrupted_and_pages_nobo
     """The device update closed its run `failed` when cancelled, right for a client that went away and wrong for a
     quit: a run.failed is an alarm. The stop's cancellation is the stop's to record."""
     from app.core.database import session_for_tenant
-    from app.core.runs import LOCK_DEVICE_REFRESH, STATUS_INTERRUPTED, stop_held_runs
+    from app.core.runs import LOCK_DEVICE_REFRESH, STATUS_INTERRUPTED, allow_runs, stop_held_runs
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.mdm.device_refresh import refresh_device
     from app.models.schema import MdmConnection, Run
@@ -260,7 +263,8 @@ async def test_a_device_update_the_stop_cancels_reads_interrupted_and_pages_nobo
 
     updating = asyncio.create_task(update())
     await asyncio.wait_for(holding.held.wait(), 30)
-    assert await stop_held_runs(last=True) == 1
+    assert await stop_held_runs() == 1
+    allow_runs()
     with pytest.raises(asyncio.CancelledError):
         await updating  # the request's own frame ends cancelled, as uvicorn's stop of it does
 

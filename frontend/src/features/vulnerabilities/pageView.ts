@@ -24,6 +24,8 @@ export interface PageView {
   banner: boolean;
   /** The search box, the heading, the table and the pager. */
   controls: boolean;
+  /** A scoped first read can fail before the Macs row exists. */
+  offerClear: boolean;
   /** The table's body is the settled answer for the inputs in hand. */
   rows: boolean;
   /** An epoch is answering and nothing here has been judged against it yet: one sentence
@@ -31,13 +33,14 @@ export interface PageView {
   notJudged: boolean;
 }
 
-export function pageView(load: Load, answer: Judged | null): PageView {
+export function pageView(load: Load, answer: Judged | null, scoped = false): PageView {
   // `silent` is the 409: nothing answers for this organization, so the banner and its *why*
   // block stand alone and an answer from before the tier moved may not outlive it.
   const answering = load !== "silent" && answer !== null && answer.vulnJudged;
   return {
     banner: load === "silent" || answer !== null,
     controls: answering,
+    offerClear: scoped && !answering && load === "failed",
     rows: answering && load === "ready",
     notJudged: load === "ready" && answer !== null && !answer.vulnJudged
   };

@@ -1,6 +1,6 @@
 # AI Activity
 
-**AI Activity** is a section of **Settings → AI** (since v1.10.0, #1396; it was a page of
+**AI Activity** is a section of **Settings → AI** (since v1.11.0, #1396; it was a page of
 its own before, and `/settings/ai/activity` still opens it). Open it from the Overview, from the
 links at the top of Settings → AI, or by its address, `/settings/ai#ai-activity`.
 The section needs system read access. Its **Provider setup** link goes to the endpoint settings

@@ -704,10 +704,10 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                         copy.summaries[summary?.status ?? "unavailable"] ?? copy.summaries.unavailable
                       )}
                       {summaryReason && <> {summaryReason}</>}
-                      {troubledService && <> · {troubledService}</>}
+                      {troubledService && <> · {troubledService}{!summaryCause && "."}</>}
                       {summaryCause && <>: {summaryCause}</>}
                       {summary?.expiresAt && (
-                        <> {copy.deadline} · <time dateTime={summary.expiresAt}>{date(summary.expiresAt)}</time></>
+                        <> {copy.deadline} · <time dateTime={summary.expiresAt}>{date(summary.expiresAt)}</time>.</>
                       )}
                       {detail.recordedSections?.length ? (
                         <>

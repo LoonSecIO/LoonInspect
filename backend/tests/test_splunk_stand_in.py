@@ -12,6 +12,7 @@ import stat
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from queue import SimpleQueue
 from types import SimpleNamespace
 
 import httpx
@@ -36,11 +37,28 @@ def start(tmp_path: Path) -> Iterator[Callable[..., SimpleNamespace]]:
         folder = tool.Folder(tmp_path / f"folder-{len(running)}")
         folder.make()
         folder.token.write_text("the-right-token\n")
-        server = tool.StandIn(("127.0.0.1", 0), folder, **settings)
+        # The server writes the response before printing the outcome. Count finished
+        # requests so assertions on captured output can wait for the handler too.
+        finished: SimpleQueue[None] = SimpleQueue()
+
+        class LoggedStandIn(tool.StandIn):
+            def process_request_thread(self, request, client_address):
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    finished.put(None)
+
+        def wait_for_output(count=1):
+            for _ in range(count):
+                finished.get(timeout=5)
+
+        server = LoggedStandIn(("127.0.0.1", 0), folder, **settings)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         running.append((server, thread))
-        return SimpleNamespace(folder=folder, url=f"http://127.0.0.1:{server.server_address[1]}{tool.COLLECTOR[0]}")
+        return SimpleNamespace(
+            folder=folder, wait_for_output=wait_for_output, url=f"http://127.0.0.1:{server.server_address[1]}{tool.COLLECTOR[0]}"
+        )
 
     yield _start
     for server, thread in running:
@@ -128,6 +146,7 @@ def test_a_request_without_the_token_is_refused_and_the_token_is_not_printed(sta
     answer = httpx.post(stand_in.url, json=ONE, headers=headers, timeout=5)
     assert (answer.status_code, answer.json()["code"]) == (status, code)
     assert _kept(stand_in.folder) == []
+    stand_in.wait_for_output()
     printed = capsys.readouterr().out
     assert f"{status}  " in printed
     assert "the-right-token" not in printed
@@ -252,6 +271,7 @@ def test_nothing_is_accepted_that_could_not_be_kept(start, capsys) -> None:
     assert statuses[0] == 200
     assert statuses[-1] == 503
     assert len(_kept(stand_in.folder)) == statuses.count(200)
+    stand_in.wait_for_output(len(statuses))
     assert "--max-mb" in capsys.readouterr().out
 
 
@@ -259,6 +279,7 @@ def test_an_unwritable_file_is_busy_and_says_why(start, capsys) -> None:
     stand_in = start()
     stand_in.folder.events.mkdir()
     assert _post(stand_in.url, json.dumps(ONE).encode()).status_code == 503
+    stand_in.wait_for_output()
     assert "could not be written" in capsys.readouterr().out
 
 
@@ -273,6 +294,7 @@ def test_what_it_keeps_is_readable_by_this_account_only(start) -> None:
 def test_a_senders_text_cannot_steer_the_terminal(start, capsys) -> None:
     stand_in = start()
     _post(stand_in.url, json.dumps({**ONE, "sourcetype": "loon\x1b[2J"}).encode())
+    stand_in.wait_for_output()
     assert "\x1b" not in capsys.readouterr().out
 
 
@@ -281,6 +303,7 @@ def test_an_unexpected_failure_is_one_line_and_no_answer(start, capsys) -> None:
     stand_in.folder.token.unlink()
     with pytest.raises(httpx.RemoteProtocolError):
         _post(stand_in.url, json.dumps(ONE).encode())
+    stand_in.wait_for_output()
     printed = capsys.readouterr()
     assert "the sender got no answer" in printed.out
     assert "Traceback" not in printed.out + printed.err

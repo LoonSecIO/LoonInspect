@@ -401,11 +401,10 @@ async def refuse_blocked_resolution(
     169.254.169.254 — and by `https://2852039166/`, which is not an IP literal to
     `ipaddress` but is one to `getaddrinfo`. This closes both.
 
-    It is a speed bump, not a wall, and the difference is worth stating: the address a
-    name resolves to here is not necessarily the one httpx connects to later, so a DNS
-    rebind still gets through. Pinning the resolved address into the transport would
-    close that, and was rejected for this change as a rewrite of every outbound path
-    for the last increment of a threat that already requires connection:write.
+    This lookup alone cannot vouch for the address a transport subsequently reaches.
+    Direct Jamf Pro and Addigy connections also check the connected peer before sending
+    a request (app.mdm.transport). For a proxied connection the operator's proxy controls
+    the final hop. Other callers that need a guarantee must bind or check the address too.
 
     Fails *open* when resolution fails or times out. An operator can legitimately save
     a connection before the name resolves from inside the container — split-horizon

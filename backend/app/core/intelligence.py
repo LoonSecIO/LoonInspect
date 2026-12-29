@@ -168,6 +168,9 @@ async def request(
             result = json.loads(raw)
         if not isinstance(result, dict) or result.get("contract") != "v2" or result.get("state") not in STATES:
             raise ValueError("invalid response")
+        # The server preserves the v2 trial state for clients predating complimentary grants.
+        if result["state"] == "trial" and result.get("access_kind") == "complimentary":
+            result["state"] = "complimentary"
         timestamp(result.get("updates_until"))
         if path in {"activate", "rotate"}:
             token = result.get("credential")

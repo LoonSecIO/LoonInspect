@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createConnection, getProviders, updateConnection } from "@/features/mdm/api";
+import { createConnection, getProviders, testConnection, updateConnection } from "@/features/mdm/api";
 import type { MdmConnection, ProviderInfo } from "@/features/mdm/types";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
@@ -9,7 +9,7 @@ import { LocaleProvider, useLocale } from "@/i18n/LocaleContext";
 import { ConnectionForm } from "./ConnectionForm";
 
 const lastSuccessfulAuthAt = "2026-10-12T16:30:00Z", credentialsRotatedAt = "2026-09-01T09:15:00Z";
-vi.mock("@/features/mdm/api", () => ({ getProviders: vi.fn(async () => []), createConnection: vi.fn(), updateConnection: vi.fn() }));
+vi.mock("@/features/mdm/api", () => ({ getProviders: vi.fn(async () => []), testConnection: vi.fn(), createConnection: vi.fn(), updateConnection: vi.fn() }));
 afterEach(() => {
   cleanup();
   localStorage.removeItem("locale");
@@ -88,23 +88,23 @@ it.each([["left empty", ""], ["filled in", "CustomAgent/1.0"]])("adds a connecti
   expect(["userAgentOverride" in sent, sent.userAgentOverride]).toEqual(typed ? [true, typed] : [false, undefined]);
 });
 
-// Deleting the connection being edited takes its row from under the open form, which keeps its values and
-// becomes an add. The override it shows was never changed here, and still has to be what is added.
-it("adds the User-Agent override it still shows after the connection being edited is deleted", async () => {
+it("keeps an edit as an edit when the connection is deleted elsewhere", async () => {
   localStorage.setItem("locale", "en");
   const deleted = {
     id: 1, name: "Jamf", provider: "jamf", baseUrl: "https://jamf.example", credentialFieldsSet: [], userAgentOverride: "CustomAgent/1.0"
   } as unknown as MdmConnection;
-  const onSaved = vi.fn();
-  const form = (connection?: MdmConnection) => <LocaleProvider><ConnectionForm connection={connection} onSaved={onSaved} onCancel={vi.fn()} /></LocaleProvider>;
+  const form = (connection?: MdmConnection) => <LocaleProvider><ConnectionForm connection={connection} onSaved={vi.fn()} onCancel={vi.fn()} /></LocaleProvider>;
   const { rerender } = render(form(deleted));
+  fireEvent.change(screen.getByLabelText(en.connectionForm.name), { target: { value: "Draft" } });
   rerender(form());
-  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.advancedSettings }));
-  expect(screen.getByPlaceholderText<HTMLInputElement>(en.connectionForm.userAgentPlaceholder).value).toBe("CustomAgent/1.0");
-  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.addConnectionButton }));
-  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("button", { name: en.connectionForm.addConnectionButton })).toBeNull();
+  expect(await screen.findByText(en.settings.connectionDeleted("Jamf"))).toBeTruthy();
+  expect(screen.getByDisplayValue("Draft")).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: en.connectionForm.saveChanges });
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(save.form!);
+  expect(createConnection).not.toHaveBeenCalled();
   expect(updateConnection).not.toHaveBeenCalled();
-  expect(vi.mocked(createConnection).mock.calls[0][0]).toHaveProperty("userAgentOverride", "CustomAgent/1.0");
 });
 
 it.each([["en", en], ["de", de]] as const)("says the credential fields could not be read in %s", async (locale, t) => {
@@ -170,4 +170,20 @@ it("still says when pasted JSON has none of the fields it read", async () => {
   fireEvent.click(screen.getByRole("button", { name: en.connectionForm.pasteJson }));
   fireEvent.change(screen.getByPlaceholderText(en.connectionForm.jsonPlaceholder), { target: { value: '{"other": "a"}' } });
   expect(screen.getByText(en.connectionForm.jsonNoMatch("clientId"))).toBeTruthy();
+});
+
+it("tests a cleared override as an explicit reset before saving (#1357)", async () => {
+  localStorage.setItem("locale", "en");
+  vi.mocked(getProviders).mockResolvedValueOnce([jamf]);
+  vi.mocked(testConnection).mockResolvedValueOnce({ success: true, message: "OK" });
+  const connection = { id: 1, name: "Jamf", provider: "jamf", baseUrl: "https://jamf.example",
+    credentialFieldsSet: ["clientSecret"], userAgentOverride: "Saved/1" } as MdmConnection;
+  render(<LocaleProvider><ConnectionForm connection={connection} onSaved={vi.fn()} onCancel={vi.fn()} /></LocaleProvider>);
+  fireEvent.change(await screen.findByLabelText(/Client ID/), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.advancedSettings }));
+  fireEvent.change(screen.getByDisplayValue("Saved/1"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.testConnection }));
+  await screen.findByText("OK");
+  expect(testConnection).toHaveBeenCalledWith(expect.objectContaining({ connectionId: 1, userAgentOverride: null }));
+  expect(updateConnection).not.toHaveBeenCalled();
 });

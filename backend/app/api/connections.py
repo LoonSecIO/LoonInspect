@@ -387,7 +387,10 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         article = "a" if payload.provider is MdmProvider.jamf else "an"
         return MdmConnectionTestResult(success=False, message=f"Enter {article} {noun} to test.")
 
-    user_agent_override = payload.user_agent_override or (existing.user_agent_override if existing else None)
+    # Omission lets older clients reuse the saved value. Explicit null or empty clears it for this test only.
+    user_agent_override = payload.user_agent_override or None
+    if existing is not None and "user_agent_override" not in payload.model_fields_set:
+        user_agent_override = existing.user_agent_override
     # The sentence, the detail and the audit reason for each failure are the MDM's own (app.mdm.factory.check_connection).
     check = await check_connection(payload.provider, base_url, supplied, user_agent_override)
     if not check.success:

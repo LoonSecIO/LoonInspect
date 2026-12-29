@@ -21,13 +21,13 @@ export function InventoryPanel({ title, hint, actions, children }: {
 
 /** The device filter a page applies, read-only. `onClear` adds the one control a page with no
  *  scope bar of its own needs: taking the filter off. */
-export function AppliedScope({ note, onClear }: { note?: string; onClear?: () => void }) {
+export function AppliedScope({ note, onClear }: { note?: string; onClear?: (button: HTMLButtonElement) => void }) {
   const [params] = useSearchParams();
   const { t } = useLocale();
   const scope = scopeFromSearchParams(params);
   if (!scopeIsShown(params)) return null;
   const clear = onClear && <button type="button" className="rounded px-1 text-muted-foreground hover:text-foreground"
-    aria-label={t.scopeBar.clear} title={t.scopeBar.clear} onClick={onClear}>×</button>;
+    aria-label={t.scopeBar.clear} title={t.scopeBar.clear} onClick={event => onClear(event.currentTarget)}>×</button>;
   if (!scope) return <p className="text-destructive">{t.scopeBar.invalid} {clear}</p>;
   return <div className="flex flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]">
     <span className="font-medium">{t.scopeBar.title}</span>

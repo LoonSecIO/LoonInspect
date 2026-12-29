@@ -1,4 +1,5 @@
 import { previewSelection, type Selection } from "./api";
+import { conflictText } from "./configConcurrency";
 import { ActionResult } from "./ActionResult";
 import { BUSY, came, failed, type Result } from "./pressResult";
 import { ExplainSettingsCard } from "./ExplainSettingsCard";
@@ -64,6 +65,9 @@ import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
 import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
+const BUILTIN_APPLE = "apple-fm://system";
+// Match the backend's saved and tested base URL, without changing its origin or path.
+const cardUrl = (url: string) => url.trim().replace(/\/+$/, "");
 
 /** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
  *  margin is the pinned header's height as measured. */
@@ -183,8 +187,6 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
-const errorLine = (error: TestError) => (error.status === null ? `${error.kind}: ${error.message}` : error.message);
-
 /** Why the Ollama preview chose the model it names, or chose none. */
 function previewReason(reason: string, de: boolean): string {
   const reasons: Record<string, string> = {
@@ -221,6 +223,16 @@ function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading,
  */
 export function AISettingsPage() {
   const { t, locale } = useLocale();
+  function errorLine(error: TestError) {
+    if (error.status !== null || (error.kind !== "timeout" && error.kind !== "unreachable")) return error.message;
+    // A timeout can occur while waiting for a local slot. Keep the server's
+    // specific diagnosis without attributing every failure to the provider.
+    const summary = error.kind === "timeout" ? t.ai.requestTimedOut : t.ai.requestFailed;
+    const detail = error.message.trim();
+    if (!detail || detail === summary) return summary;
+    const sentence = detail[0].toUpperCase() + detail.slice(1);
+    return summary + " " + sentence + (/[.!?]$/.test(sentence) ? "" : ".");
+  }
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
 
@@ -258,6 +270,7 @@ export function AISettingsPage() {
 
   const [provider, setProvider] = useState<Provider>("apple_fm");
   const [baseUrl, setBaseUrl] = useState("");
+  const [serveUrl, setServeUrl] = useState("");
   const [model, setModel] = useState("");
   const [windowTokens, setWindowTokens] = useState("");
   const [serviceLabel, setServiceLabel] = useState("");
@@ -284,6 +297,9 @@ export function AISettingsPage() {
   const previewed = preview?.identity === previewIdentity ? preview : undefined;
   const previewBusy = previewing === previewIdentity;
   const [apiKey, setApiKey] = useState("");
+  const [askApproval, setAskApproval] = useState<string | null>(null);
+  const askPair = JSON.stringify([cardUrl(baseUrl), model]);
+  const isRouter = provider === "openai_compatible" && baseUrl.trim().startsWith("https://") && !ollamaPolicy;
   const [reasoningEffort, setReasoningEffort] = useState<string>("");
   const [prompt, setPrompt] = useState(t.ai.promptDefault);
 
@@ -296,6 +312,7 @@ export function AISettingsPage() {
   // What the last press of each control came to, shown beside that control (`ActionResult`).
   const [modelsResult, setModelsResult] = useState<Result | null>(null);
   const [sendResult, setSendResult] = useState<Result | null>(null);
+  const [sentDraft, setSentDraft] = useState(false);
   const [consentResult, setConsentResult] = useState<Result | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
 
@@ -305,7 +322,13 @@ export function AISettingsPage() {
   const [statusReading, setStatusReading] = useState<StatusReading>(null);
   const [savingConfig, setSavingConfig] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [configResult, setConfigResult] = useState<Result | null>(null);
+  // Background reads can refresh the Saved pill without replacing the draft. Only a fill or our
+  // own successful write may advance the revision used by that draft.
+  const [draftRevision, setDraftRevision] = useState<string | null>();
+  const [reloadingCard, setReloadingCard] = useState(false);
+  // A conflict and its reload action belong to the same card. A late opening read can fill
+  // that card after a Remove, and a consent read can move the page off it altogether.
+  const [configResult, setConfigResult] = useState<(Result & { conflict?: boolean }) | null>(null);
   // The buttons' row stays while the buttons in it change, so it holds the keyboard's place between
   // them: Remove gives way to its question, and the question to what is left (#1195).
   const buttons = useRef<HTMLDivElement>(null);
@@ -476,17 +499,21 @@ export function AISettingsPage() {
     const entry = loaded.entries.find((e) => e.provider === next);
     if (!entry) return false;
     const kept = savedLatest.current[next];
+    setDraftRevision(kept?.updatedAt ?? null);
+    if (next !== providerLatest.current) setConfigResult(line => line?.conflict ? null : line);
     const defaults = providerDefaults(entry, seen);
     clearModelListing();
     providerLatest.current = next;
     setProvider(next);
     setBaseUrl(kept?.baseUrl ?? defaults.baseUrl);
+    setServeUrl("");
     setModel(kept?.model ?? defaults.model);
     const reach = endpointReach(entry, seen, kept, kept?.baseUrl ?? defaults.baseUrl);
     const window = kept?.verifiedWindow;
     setWindowTokens(window && (kept.hostReach ?? reach) === reach && (window.hostReach ?? reach) === reach ? String(window.tokens) : "");
     setServiceLabel(kept?.serviceLabel ?? "");
     setServiceKind(kept?.serviceKind ?? "auto");
+    setAskApproval(kept?.allowAsk ? JSON.stringify([cardUrl(kept.baseUrl), kept.model]) : null);
     setPreferLoaded(Boolean(kept?.ollamaPolicy));
     setPreferences((kept?.ollamaPolicy?.preferences??[]).join(", "));
     setFallback(kept?.ollamaPolicy?.fallback??"");
@@ -533,6 +560,30 @@ export function AISettingsPage() {
     setWindowTokens("");
   }
 
+  function reportConflict(error: unknown) {
+    const message = conflictText(error, locale);
+    if (!message) return false;
+    if (providerLatest.current === provider) setConfigResult({ ...failed(message), conflict: true });
+    return true;
+  }
+
+  async function reloadCard() {
+    if (!providers || savingConfig) return;
+    setSavingConfig(true);
+    setReloadingCard(true);
+    try {
+      const latest = await readSaved();
+      if (!latest || latest !== savedLatest.current) return;
+      followOffer();
+      selectCard(providers, detectionLatest.current, providerLatest.current);
+      setConfigResult(came(de ? "Karte neu geladen." : "Card reloaded."));
+      saveButton.current?.focus();
+    } finally {
+      setReloadingCard(false);
+      setSavingConfig(false);
+    }
+  }
+
   async function handleSave() {
     if (!providers || !cardsRead || savingConfig || appleMeasuring) return;
     const entry = providers.entries.find((e) => e.provider === provider);
@@ -542,9 +593,11 @@ export function AISettingsPage() {
     try {
       const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
       const config = await saveConfig(provider, {
+        expectedUpdatedAt: draftRevision ?? null,
         verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
+        ...(isRouter && askApproval === askPair ? { allowAsk: true } : {}),
         ollamaPolicy,
         hostReach,
         baseUrl,
@@ -554,6 +607,7 @@ export function AISettingsPage() {
         // Blank keeps the stored key; the server never sends it back to compare.
         apiKey: apiKey.trim() ? apiKey.trim() : null
       });
+      setDraftRevision(config.updatedAt);
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
@@ -562,6 +616,10 @@ export function AISettingsPage() {
       appleSavedNow = provider === "apple_fm";
       await reloadSaved();
     } catch (error) {
+      if (reportConflict(error)) {
+        setSavingConfig(false);
+        return;
+      }
       // reloadSaved() reports its own failures, so this catch is the save's.
       setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
     }
@@ -582,13 +640,32 @@ export function AISettingsPage() {
   async function handleRemove() {
     if (savingConfig || appleMeasuring) return;
     const target = provider;
+    // Remove can be offered while the opening provider read is still pending.
+    const revision = draftRevision === undefined ? saved[target]?.updatedAt : draftRevision;
+    if (!revision) {
+      holdPlace("beside");
+      setConfirmRemove(false);
+      const message = de
+        ? "Die gespeicherte Karte fehlt in Ihrem Entwurf. Kopieren Sie Ihre Änderungen und laden Sie die Karte neu."
+        : "Your draft did not include this saved card. Copy your changes and reload the card.";
+      setConfigResult({ ...failed(message), conflict: true });
+      return;
+    }
     setSavingConfig(true);
     setConfigResult(null);
     try {
-      const answer: RemoveAnswer = await deleteConfig(target).then(
-        () => REMOVED,
-        (error: unknown) => removeAnswer(error, t.ai.configRemoveFailed)
-      );
+      let answer: RemoveAnswer;
+      try {
+        await deleteConfig(target, revision);
+        answer = REMOVED;
+      } catch (error) {
+        if (reportConflict(error)) {
+          holdPlace("beside");
+          return;
+        }
+        answer = removeAnswer(error, t.ai.configRemoveFailed);
+      }
+      if (answer.kind !== "failed") setDraftRevision(null);
       holdPlace(answer.kind === "failed" ? "beside" : "save");
       // A 204 or a 404 is the server saying the card is gone: its pill and its Remove go
       // now, and a status line naming it with them, whatever the re-reads do.
@@ -612,6 +689,15 @@ export function AISettingsPage() {
     }
   }
 
+  const stored = saved[provider];
+  // A background read can update the Saved pill without replacing the draft.
+  const savedKey = stored?.hasKey && cardUrl(stored.baseUrl) === cardUrl(baseUrl) && !apiKey.trim() && provider !== "apple_fm"
+    && (!ollamaPolicy || stored.ollamaPolicy)
+    ? draftRevision : null;
+  const testCredentials = savedKey
+    ? { savedKeyUpdatedAt: savedKey, hostReach: stored?.hostReach ?? undefined }
+    : { apiKey: apiKey.trim() || undefined };
+
   async function handleLoadModels() {
     if (!providers || loadingModels) return;
     const entry = providers.entries.find((e) => e.provider === provider);
@@ -623,7 +709,7 @@ export function AISettingsPage() {
         provider,
         hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
         baseUrl,
-        apiKey: apiKey.trim() || undefined
+        ...testCredentials
       });
       if (read !== modelReads.current) return;
       setLoaded(result);
@@ -667,7 +753,11 @@ export function AISettingsPage() {
     setPreviewing(identity);
     setPreview(undefined);
     try {
-      const found = await previewSelection({ provider, baseUrl, model, ollamaPolicy, apiKey: apiKey.trim() || undefined });
+      const found = await previewSelection({
+        provider, baseUrl, model, ollamaPolicy,
+        hostReach: endpointReach(providers?.entries.find(e => e.provider === provider), detection, stored, baseUrl),
+        ...testCredentials
+      });
       const text = `${found.model ? `${found.model} · ` : ""}${previewReason(found.reason, de)}.`;
       land({ result: found, line: (found.reason === "discovery_failed" ? failed : came)(text) });
     } catch (e) {
@@ -677,10 +767,17 @@ export function AISettingsPage() {
     }
   }
 
+  function capped(reply: TestResponse) {
+    return reply.finishReason === "length" && reply.outcome !== "budget_exhausted_thinking";
+  }
+  const cappedLabel = de ? "Antwortlimit erreicht" : "Reply limit reached";
+
   async function handleSend() {
     if (!providers || sending) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     const send = ++sends.current;
+    // The operator can edit or save while waiting for the answer.
+    setSentDraft(!stored || testSettingsChanged);
     setSending(true);
     setSendResult(null);
     setResult(null);
@@ -692,13 +789,14 @@ export function AISettingsPage() {
         hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
         baseUrl,
         model,
-        apiKey: apiKey.trim() ? apiKey.trim() : undefined,
+        ...testCredentials,
         prompt,
         reasoningEffort: effortToSend(provider, reasoningEffort)
       });
       if (send !== sends.current) return;
       setResult(response);
-      setSendResult((response.outcome === "answered" ? came : failed)(t.ai.resultBelow(t.ai.outcome[response.outcome])));
+      const describe = response.outcome === "answered" && !capped(response) ? came : failed;
+      setSendResult(describe(t.ai.resultBelow(capped(response) ? cappedLabel : t.ai.outcome[response.outcome])));
     } catch (error) {
       if (send === sends.current) setSendResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.sendFailed));
     } finally {
@@ -727,20 +825,25 @@ export function AISettingsPage() {
   const cardHelp = (candidate: Provider) =>
     candidate === "openai_compatible" && openaiAway === true ? t.ai.openaiHelpNoLocalDefault : t.ai.providerHelp[candidate];
   const switchesOn = canWrite && flagOn && consent === true;
-  const appleUnmet = provider === "apple_fm" && !apple.met;
+  // A database restored into a container must still have an editable fm serve address.
+  const builtIn = provider === "apple_fm" && detection?.runtime === "mac_app" && baseUrl === BUILTIN_APPLE;
+  const modeChanged = provider === "apple_fm" && builtIn !== ((appleSaved?.baseUrl ?? entry?.baseUrl) === BUILTIN_APPLE);
+  const appleUnmet = provider === "apple_fm" && (!apple.met || modeChanged);
   // Everything Send needs except Apple's requirements, which have their own sentence beside it.
-  const sendReady =
-    (!ollamaPolicy || !!previewed?.result?.model) &&
-    switchesOn &&
-    baseUrl.trim() !== "" &&
-    model.trim() !== "" &&
-    prompt.trim() !== "";
-  const canSend = sendReady && !appleUnmet;
+  const loadBlock = !canWrite ? t.ai.needsWrite
+    : !flagOn ? t.ai.needsFlag
+    : consent === null ? t.ai.consentUnknown
+    : !consent ? t.ai.needsConsent
+    : !baseUrl.trim() ? t.ai.needsUrl : null;
+  const previewBlock = loadBlock ?? (!model.trim() ? t.ai.needsModel : null);
+  const sendBlock = previewBlock ?? (ollamaPolicy && !previewed?.result?.model ? t.ai.needsPreview
+    : !prompt.trim() ? t.ai.sendBlocked : null);
+  const canSend = !sendBlock && !appleUnmet;
   // Beside Save and Send, what the Requirements block further up is doing or has just found
   // (#1326): a Save can start a measurement that takes a minute, and the person who pressed it
   // is looking here. Plain text, because the block's own status region and alerts announce it.
-  const appleCopy = appleRequirementsCopy(locale);
-  const appleNear = !appleShown
+  const appleCopy = appleRequirementsCopy(locale, builtIn);
+  const appleNear = !appleShown || modeChanged
     ? null
     : apple.checking
       ? appleCopy.nearMeasuring
@@ -751,7 +854,6 @@ export function AISettingsPage() {
           : apple.reading.requirements.met
             ? appleCopy.nearMet
             : appleCopy.nearUnmet;
-  const canLoadModels = switchesOn && baseUrl.trim() !== "";
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);
   // On the Apple card a model it does not list is refused, not maybe accepted, and says so (#738).
@@ -762,13 +864,32 @@ export function AISettingsPage() {
   // server judges the URL and the key rule exactly as Send does. What it saves is the card
   // the page is on, and `followOffer` keeps that one of the cards the row shows — so a Save
   // pressed after a Remove cannot quietly write back the settings the Remove took off.
-  const stored = saved[provider];
   const validWindow = !windowTokens || (
     /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
   );
+  // Compare the fields that Save would write. An empty key keeps the stored secret.
+  // The test prompt and Apple's measured window are not editable card settings.
+  const policy = stored?.ollamaPolicy;
+  const testSettingsChanged = !!stored && (
+    cardUrl(baseUrl) !== cardUrl(stored.baseUrl) ||
+    model.trim() !== stored.model.trim() || !!apiKey.trim() ||
+    reasoningEffort !== cardEffort(provider, stored, null) ||
+    !!ollamaPolicy !== !!policy ||
+    (ollamaPolicy?.fallback ?? null) !== (policy?.fallback ?? null) ||
+    JSON.stringify(ollamaPolicy?.preferences ?? []) !== JSON.stringify(policy?.preferences ?? [])
+  );
+  // Save also stores these fields, but Send does not transmit them.
+  const changed = !!stored && (
+    testSettingsChanged ||
+    (isRouter && askApproval === askPair) !== !!stored.allowAsk ||
+    serviceLabel.trim() !== (stored.serviceLabel ?? "").trim() ||
+    (provider === "openai_compatible" && serviceKind !== (stored.serviceKind ?? "auto")) ||
+    (provider !== "apple_fm" && (!validWindow ||
+      (windowTokens ? Number(windowTokens) : null) !== (stored.verifiedWindow?.tokens ?? null)))
+  );
   const cardComplete = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
   const canSave = cardsRead && cardComplete;
-  const canRemove = canWrite && !savingConfig && stored !== undefined;
+  const canRemove = canWrite && !savingConfig && Boolean(stored?.updatedAt);
   // A Save's or a Remove's line is about the card it was pressed on, and lands under
   // whichever card is showing; so the cards hold still until it has landed — the operator's
   // hand, at least. A Remove that takes its own card off the row still moves the page
@@ -897,16 +1018,17 @@ export function AISettingsPage() {
                 disabled={cardsLocked}
                 onChange={() => providers && selectCard(providers, detection, candidate)}
               />
-              <span className="flex items-start justify-between gap-2">
+              <span className="flex flex-wrap items-start justify-between gap-2">
                 <span className="text-sm font-medium">{t.ai.providerLabels[candidate]}</span>
                 {saved[candidate] && (
                   <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                    {t.ai.savedPill}
+                    {candidate === provider && changed ? t.ai.unsavedPill : t.ai.savedPill}
                   </span>
                 )}
               </span>
               <span className="text-xs text-muted-foreground">{candidate === "apple_fm" && detection?.runtime === "mac_app" ? t.ai.nativeAppleHelp : cardHelp(candidate)}</span>
-              {saved[candidate]?.updatedAt && (
+              {/* A newer server revision still identifies the other administrator's save. */}
+              {saved[candidate]?.updatedAt && !(candidate === provider && changed && draftRevision === stored?.updatedAt) && (
                 <span className="text-xs text-muted-foreground">
                   {t.ai.savedBy(new Date(saved[candidate].updatedAt).toLocaleString(locale), saved[candidate].updatedBy)}
                 </span>
@@ -936,8 +1058,43 @@ export function AISettingsPage() {
         )}
       </div>
 
-      {appleShown && (
+      {appleShown && detection?.runtime === "mac_app" && (
+        <fieldset className="space-y-2 rounded-lg border bg-card p-4 text-sm" disabled={!canWrite || cardsLocked || appleMeasuring}>
+          <legend className="px-1 font-medium">{de ? "Verbindung zu Apple Foundation Models" : "Apple Foundation Models connection"}</legend>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <label className="flex items-center gap-2">
+              <input type="radio" name="apple-mode" checked={builtIn} onChange={() => {
+                setServeUrl(baseUrl);
+                clearModelListing();
+                editEndpoint(setBaseUrl, BUILTIN_APPLE);
+                setModel("system");
+              }} />
+              {de ? "Integriert" : "Built-in"}
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="radio" name="apple-mode" checked={!builtIn} onChange={() => {
+                clearModelListing();
+                editEndpoint(setBaseUrl, serveUrl || "http://127.0.0.1:1976/v1");
+              }} />
+              fm serve
+            </label>
+          </div>
+          <p className="text-muted-foreground">{builtIn
+            ? de ? "Das Modell system läuft direkt auf diesem Mac. Kein Server erforderlich." : "Use the system model directly on this Mac. No server required."
+            : de ? "Starten Sie fm serve in diesem Benutzerkonto. Prüfen Sie die Basis-URL unten." : "Start fm serve in this macOS account and check the base URL below."}</p>
+        </fieldset>
+      )}
+      {appleShown && !builtIn && baseUrl === BUILTIN_APPLE && (
+        <p role="status" className="text-sm">{de
+          ? "Für das integrierte Modell ist die Mac-App erforderlich. Tragen Sie die Basis-URL von fm serve ein und speichern Sie die Verbindung."
+          : "The built-in model requires the Mac app. Enter the fm serve base URL below and save the connection."}</p>
+      )}
+      {appleShown && modeChanged && (builtIn || baseUrl !== BUILTIN_APPLE) && (
+        <p role="status" className="text-sm">{de ? "Speichern Sie die Verbindung, um ihre Voraussetzungen zu prüfen." : "Save this connection to check its requirements."}</p>
+      )}
+      {appleShown && !modeChanged && (
         <AppleRequirementsBlock
+          builtIn={builtIn}
           reading={apple.reading}
           checking={apple.checking}
           canCheck={switchesOn && !cardsLocked}
@@ -947,29 +1104,34 @@ export function AISettingsPage() {
         />
       )}
 
-      <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="font-medium">{de ? "Dienstname für KI-Aktivität" : "Service label for AI Activity"}</span>
           <Input value={serviceLabel} maxLength={64} disabled={!canWrite || cardsLocked} placeholder={de ? "Automatischer Name" : "Automatic label"} onChange={event => setServiceLabel(event.target.value)} />
           <span className="block text-xs text-muted-foreground">{de ? "Optionaler kurzer Name, keine URL. Neue Aufrufe erhalten diesen Namen; ältere behalten ihren bisherigen Namen." : "Optional short name, without a URL. New calls use this label; historical calls keep their recorded label."}</span>
         </label>
         {provider === "openai_compatible" && <label className="space-y-1 text-sm"><span className="block font-medium">{de ? "Art des Dienstes" : "Service type"}</span>
-          <select className="rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
+          <select className="block w-full min-w-0 rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
             <option value="auto">{de ? "Automatisch" : "Automatic"}</option><option value="openai">OpenAI</option><option value="ollama">Ollama</option>
             <option value="compatible">{de ? "Anderer kompatibler Dienst" : "Another compatible service"}</option>
           </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Mit Ollama kann Erklären das aktive Kontextlimit eines festen Modells abfragen." : "Identifies the service in AI Activity. Choose Ollama to let Explain check the active context limit of a pinned model."}</span>
         </label>}
       </div>
 
-      <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
-        <label className="space-y-1 text-sm">
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
+        {builtIn ? (
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">{de ? "Verbindung" : "Connection"}</p>
+            <p className="text-muted-foreground">{de ? "Apple Foundation Models auf diesem Mac" : "Apple Foundation Models on this Mac"}</p>
+          </div>
+        ) : <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input value={baseUrl} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
+          <Input value={baseUrl} disabled={reloadingCard} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
             <span className="block text-xs text-muted-foreground">{t.ai.baseUrlNoLocalDefault}</span>
           )}
-        </label>
+        </label>}
         <div className="space-y-1 text-sm">
           <div className="flex items-center justify-between gap-2">
             <label className="font-medium" htmlFor="ai-model">
@@ -980,19 +1142,21 @@ export function AISettingsPage() {
               variant="outline"
               size="sm"
               className={BUSY}
-              disabled={!canLoadModels}
+              disabled={!!loadBlock}
+              aria-describedby={loadBlock ? "ai-load-block" : undefined}
               aria-disabled={loadingModels || undefined}
               onClick={() => void handleLoadModels()}
             >
               {loadingModels ? t.ai.loadingModels : t.ai.loadModels}
             </Button>
           </div>
+          {loadBlock && <p id="ai-load-block" className="text-xs text-muted-foreground">{loadBlock}</p>}
           {provider === "openai_compatible" && (
             <div className="space-y-2">
               <label>
                 {de ? "Modellauswahl" : "Model selection"}{" "}
-                <select
-                  value={preferLoaded ? "loaded" : "pinned"}
+                <select className="block w-full min-w-0 max-w-full rounded-md border bg-background p-2"
+                  disabled={reloadingCard} value={preferLoaded ? "loaded" : "pinned"}
                   onChange={(e) => setPreferLoaded(e.target.value === "loaded")}
                 >
                   <option value="pinned">{de ? "Festes Modell" : "Pinned model"}</option>
@@ -1005,16 +1169,18 @@ export function AISettingsPage() {
                 <>
                   <label className="block">
                     {de ? "Reihenfolge (kommagetrennt)" : "Preference order (comma-separated)"}{" "}
-                    <Input value={preferences} onChange={(e) => setPreferences(e.target.value)} />
+                    <Input disabled={reloadingCard} value={preferences} onChange={(e) => setPreferences(e.target.value)} />
                   </label>
                   <label className="block">
                     {de ? "Ersatzmodell (optional)" : "Fallback model (optional)"}{" "}
-                    <Input value={fallback} onChange={(e) => setFallback(e.target.value)} />
+                    <Input disabled={reloadingCard} value={fallback} onChange={(e) => setFallback(e.target.value)} />
                   </label>
-                  <Button type="button" className={BUSY} disabled={!switchesOn || !model || !baseUrl} aria-disabled={previewBusy || undefined}
+                  <Button type="button" className={BUSY} disabled={!!previewBlock}
+                    aria-describedby={previewBlock ? "ai-preview-block" : undefined} aria-disabled={previewBusy || undefined}
                     onClick={() => void handlePreview()}>
                     {previewBusy ? t.ai.loadingModels : de ? "Auswahl prüfen" : "Preview model selection"}
                   </Button>
+                  {previewBlock && <p id="ai-preview-block" className="text-xs text-muted-foreground">{previewBlock}</p>}
                   <ActionResult result={previewed?.line ?? null} />
                   {previewed?.result && (
                     <div>
@@ -1032,7 +1198,8 @@ export function AISettingsPage() {
           )}
           <Input
             id="ai-model"
-            value={model}
+            readOnly={builtIn}
+            disabled={reloadingCard} value={model}
             onChange={(e) => editEndpoint(setModel, e.target.value)}
             list={loaded ? undefined : "ai-models"}
             spellCheck={false}
@@ -1045,7 +1212,7 @@ export function AISettingsPage() {
           {loaded && !loaded.error && loaded.models.length > 0 && (
             <label className="block space-y-1">
               <span>{t.ai.listedModels}</span>
-              <select className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
+              <select disabled={reloadingCard} className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
                 onChange={event => editEndpoint(setModel, event.target.value)}>
                 <option value="" disabled>{t.ai.chooseListedModel}</option>
                 {loaded.models.map(m => <option key={m.id} value={m.id}>{m.id}</option>)}
@@ -1060,7 +1227,7 @@ export function AISettingsPage() {
         {provider !== "apple_fm" && (
           <label className="space-y-1 text-sm">
             <span className="font-medium">{t.ai.verifiedContext}</span>
-            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow}
+            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow} aria-describedby={!validWindow ? "ai-save-block" : undefined}
               disabled={!canWrite || cardsLocked} onChange={(e) => setWindowTokens(e.target.value)} />
             <span className="block text-xs text-muted-foreground">{t.ai.verifiedContextHelp}</span>
           </label>
@@ -1072,7 +1239,7 @@ export function AISettingsPage() {
             </span>
             <Input
               type="password"
-              value={apiKey}
+              disabled={reloadingCard} value={apiKey}
               onChange={(e) => {
                 clearModelListing();
                 changeKey(e.target.value);
@@ -1082,6 +1249,22 @@ export function AISettingsPage() {
             {stored?.hasKey && <span className="block text-xs text-muted-foreground">{t.ai.keySaved}</span>}
           </label>
         )}
+        {isRouter && (
+          <div className="min-w-0 space-y-2 rounded-md border p-3 text-sm md:col-span-2">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={askApproval === askPair} disabled={!canWrite || cardsLocked || (askApproval !== askPair && (!model.trim() || !(savedKey || apiKey.trim())))}
+                onChange={event => setAskApproval(event.target.checked ? askPair : null)} />
+              {de ? "Diesen HTTPS-Router für Fragen zulassen" : "Allow Ask to use this HTTPS router"}
+            </label>
+            <p className="break-all font-mono text-xs">{baseUrl} · {model}</p>
+            <p className="text-muted-foreground">{de
+              ? "API-Schlüssel eintragen oder den gespeicherten verwenden. Nach dem Speichern erhält dieses Modell die Frage und die erlaubten Werkzeugergebnisse. Der Router kann diese Daten weiterleiten. Das Modell muss Werkzeugaufrufe unterstützen."
+              : "Enter an API key or use the saved key. Once saved, this model receives the question and permitted tool results. The router may forward this data. Choose a model that supports tool calls."}</p>
+            <details><summary className="cursor-pointer">{de ? "Mögliche Datenfelder" : "Fields Ask can send"}</summary>
+              <p className="mt-1 text-xs">{providers?.askFields?.join(" · ")}</p>
+            </details>
+          </div>
+        )}
         {/* Not on the Apple card: fm serve refuses any reasoning effort on its system
             model, so a control there could only set up a call that fails. */}
         {takesReasoningEffort(provider) && (
@@ -1089,7 +1272,7 @@ export function AISettingsPage() {
             <span className="font-medium">{t.ai.reasoningEffort}</span>
             <select
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              value={reasoningEffort}
+              disabled={reloadingCard} value={reasoningEffort}
               onChange={(e) => setReasoningEffort(e.target.value)}
             >
               <option value="">{t.ai.reasoningDefault}</option>
@@ -1115,10 +1298,10 @@ export function AISettingsPage() {
           />
         </label>
         <div ref={buttons} tabIndex={-1} className="flex flex-wrap items-center gap-3 outline-none md:col-span-2">
-          <Button className={BUSY} disabled={!canSend} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
-            {sending ? t.ai.sending : t.ai.send}
+          <Button className={BUSY} disabled={!canSend} aria-describedby={sendBlock && !sending ? "ai-send-block" : undefined} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
+            {sending ? t.ai.sending : savedKey ? de ? "Mit gespeichertem Schlüssel testen" : "Test with saved key" : t.ai.send}
           </Button>
-          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
+          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-describedby={!canSave ? "ai-save-block" : undefined} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
             {savingConfig && !confirmRemove ? t.ai.saving : t.ai.save}
           </Button>
           {stored &&
@@ -1155,14 +1338,22 @@ export function AISettingsPage() {
         </div>
         <div className="-mt-2 space-y-1 md:col-span-2">
           <ActionResult result={configResult} />
+          {configResult?.conflict && (
+            <Button variant="outline" className={BUSY} aria-disabled={cardsLocked || undefined} onClick={() => void reloadCard()}>
+              {de ? "Karte neu laden und Entwurf verwerfen" : "Reload card and discard draft"}
+            </Button>
+          )}
           <ActionResult result={sendResult} />
+          {sendResult && sentDraft && <p role="status" className="text-sm">{t.ai.testedDraft}</p>}
         </div>
         {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
-        {!sendReady && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
+        {sendBlock && !sending && <p id="ai-send-block" className="text-xs text-muted-foreground md:col-span-2">{sendBlock}</p>}
         {appleUnmet && !sending && !apple.checking && (
           <p className="text-xs text-muted-foreground md:col-span-2">{appleCopy.sendBlocked}</p>
         )}
-        {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}</p>}
+        {!canSave && <p id="ai-save-block" className="text-xs text-muted-foreground md:col-span-2">
+          {!validWindow ? t.ai.invalidLimit : cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}
+        </p>}
       </div>
 
       {result && (
@@ -1171,12 +1362,17 @@ export function AISettingsPage() {
             <h2 className="font-semibold">{t.ai.resultHeading}</h2>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                result.outcome === "answered" ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"
+                result.outcome === "answered" && !capped(result) ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"
               }`}
             >
-              {t.ai.outcome[result.outcome]}
+              {capped(result) ? cappedLabel : t.ai.outcome[result.outcome]}
             </span>
           </div>
+          {capped(result) && (
+            <p className="text-sm text-muted-foreground">{de
+              ? "Die Antwort hat das Tokenlimit erreicht und kann unvollständig sein. Bitten Sie um eine kürzere Antwort."
+              : "The reply reached its token limit and may be incomplete. Ask for a shorter answer."}</p>
+          )}
           {result.outcome === "budget_exhausted_thinking" && (
             <p className="text-sm text-muted-foreground">
               {result.wire === "anthropic_messages" ? t.ai.anthropicBudgetHelp : t.ai.budgetExhaustedHelp}

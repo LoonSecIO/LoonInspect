@@ -1,9 +1,10 @@
+import { handFocus } from "@/lib/handFocus";
 import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
 import { inventoryCopy, pageLoadError } from "../devices/inventoryCopy";
 import { resultsLink } from "../devices/inventoryNavigation";
 import { scopeIsShown } from "../devices/useDeviceScopeBar";
 import { ExplainRow } from "@/features/explain/ExplainMark";
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
 import { InventoryLink } from "../devices/InventoryLink";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -46,6 +47,8 @@ export function ChangesPage() {
   const back = resultsLink(location, "/devices");
   const c = inventoryCopy[locale];
   const tc = t.changes;
+  const apply = useRef<HTMLButtonElement>(null);
+  const artifactSearch = useRef<HTMLInputElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const filters = useMemo(() => filtersFromParams(searchParams), [searchParams]);
   const [rows, setRows] = useState<DeviceChange[]>([]);
@@ -333,7 +336,7 @@ export function ChangesPage() {
         title={<span role="status">{loading ? tc.loading : error ? "—" : tc.matching(total, devicesTotal)}</span>}
         hint={!loading && !error && rows[0]?.observedAt && c.newest + " · " + new Date(rows[0].observedAt).toLocaleString(locale)}
         actions={back.restores && <Link className="underline" to={back.to} state={back.state}>{c.results}</Link>}>
-        <AppliedScope note={c.changeNote} onClear={() => update({ deviceScope: undefined })} />
+        <AppliedScope note={c.changeNote} onClear={button => { handFocus(button, apply.current); update({ deviceScope: undefined }); }} />
         <form
           className="flex flex-wrap items-start gap-3"
           onSubmit={(event) => {
@@ -355,7 +358,7 @@ export function ChangesPage() {
               <input
                 className={`${inputClasses} pr-8`}
                 maxLength={FILTER_TEXT_MAX}
-                value={draftArtifact}
+                ref={artifactSearch} value={draftArtifact}
                 onChange={(e) => setDraftArtifact(e.target.value)}
                 placeholder={tc.artifactPlaceholder}
               />
@@ -363,7 +366,7 @@ export function ChangesPage() {
                 <button
                   type="button"
                   className="absolute inset-y-0 right-0 px-2 text-muted-foreground hover:text-foreground"
-                  onClick={() => update({ artifact: undefined })}
+                  onClick={event => { handFocus(event.currentTarget, artifactSearch.current); update({ artifact: undefined }); }}
                   aria-label={tc.clearFilter}
                 >
                   ✕
@@ -424,12 +427,12 @@ export function ChangesPage() {
               ))}
             </select>
           </label>
-          <Button type="submit" variant="outline" size="sm" className="mt-6">
+          <Button ref={apply} type="submit" variant="outline" size="sm" className="mt-6">
             {tc.apply}
           </Button>
           {/* Quieter than Apply, which it undoes. Disabled with nothing to clear
               (`hasSomethingToClear`), so the page never offers a press that does nothing. */}
-          <Button type="button" variant="ghost" size="sm" className="mt-6" disabled={!canClear} title={tc.clearAllTitle} onClick={clearAll}>
+          <Button type="button" variant="ghost" size="sm" className="mt-6" disabled={!canClear} title={tc.clearAllTitle} onClick={event => { handFocus(event.currentTarget, apply.current); clearAll(); }}>
             {tc.clearAll}
           </Button>
           {/* Under the controls, on a row of its own: the Change filter the operator set
@@ -465,9 +468,11 @@ export function ChangesPage() {
                 key={chip.key}
                 type="button"
                 className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-                onClick={() => chip.key === "department"
-                  ? applyHistorical({ department: undefined, connectionId: filters.connectionId })
-                  : update({ [chip.key]: undefined })}
+                onClick={event => {
+                  handFocus(event.currentTarget, apply.current);
+                  if (chip.key === "department") applyHistorical({ department: undefined, connectionId: filters.connectionId });
+                  else update({ [chip.key]: undefined });
+                }}
               >
                 {chip.label}
                 <span aria-hidden="true">×</span>
@@ -484,7 +489,7 @@ export function ChangesPage() {
           <button
             type="button"
             className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-            onClick={clearSubject}
+            onClick={event => { handFocus(event.currentTarget, apply.current); clearSubject(); }}
           >
             {tc.subjectChip(rows[0]?.subjectLabel ?? filters.subjectId)}
             <span aria-hidden="true">×</span>
