@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate
 from pathlib import Path
 
+from apscheduler.executors.asyncio import AsyncIOExecutor
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -109,7 +110,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, ends_at_stop, purge_runs, stop_held_runs
+from app.core.runs import AcquisitionBusy, allow_runs, cancel_for_stop, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -136,7 +137,15 @@ configure_logging()
 
 logger = logging.getLogger(__name__)
 
-scheduler = AsyncIOScheduler(timezone=settings.sync_timezone)
+
+class Jobs(AsyncIOExecutor):
+    """The scheduler's executor. Its shutdown cancels the jobs still running, as part of the stop (`cancel_for_stop`)."""
+
+    def shutdown(self, wait: bool = True) -> None:
+        cancel_for_stop(lambda: super(Jobs, self).shutdown(wait))
+
+
+scheduler = AsyncIOScheduler(timezone=settings.sync_timezone, executors={"default": Jobs()})
 
 
 async def sign_in_tick() -> None:
@@ -185,8 +194,8 @@ async def sign_in_tick() -> None:
 @ends_at_stop
 async def collections_tick() -> None:
     """The minute tick that replaced the single nightly cron (#27, docs/ingest-scheduling.md
-    §5): ask the database which collections are due, claim each with a conditional
-    UPDATE, run it. Schedule changes are ordinary row writes; no live scheduler state,
+    §5): ask the database which collections are due, claim each with its run as its turn
+    comes, run it. Schedule changes are ordinary row writes; no live scheduler state,
     identical behaviour on one process or six. Runs sequentially within a tick, and
     APScheduler's max_instances=1 keeps ticks from overlapping, so a long sweep simply
     delays the next tick rather than doubling up. A tick the process's stop cancels mid-sweep
@@ -826,7 +835,7 @@ async def _application_lifespan(app: FastAPI):
     async with app.state.mcp.lifespan():
         yield
 
-    # The last stop (#1089), the backstop. app.serve's server already ended every run this process held
+    # The application's own stop (#1089), the backstop. app.serve's server already ended every run this process held
     # when it was told to stop, the tick's included, before uvicorn drained its requests. This one closes
     # a run entered during that drain, and every held run under a server other than app.serve's (a test's,
     # `uvicorn app.main:app`), which never made the first stop. Before the scheduler stops, whose shutdown
@@ -834,7 +843,11 @@ async def _application_lifespan(app: FastAPI):
     # tick starts one meanwhile.
     if scheduler.running:
         scheduler.pause()
-    await stop_held_runs(last=True)
+    await stop_held_runs()
+    if scheduler.running:
+        scheduler.shutdown()
+        await asyncio.sleep(0)  # it does so on the loop's next step, and `allow_runs` below must come after it
+        logger.info("scheduler stopped")
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
     await agent_runs.stop_all()
@@ -845,14 +858,12 @@ async def _application_lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await task
 
-    if scheduler.running:
-        scheduler.shutdown()
-        logger.info("scheduler stopped")
-
     # Every Perpetual cache renewal stopped and every pooled connection to Jamf closed,
     # rather than left for the event loop to find mid-teardown (#412).
     await SIGN_INS.close_all()
 
+    # Not before the scheduler has cancelled its tasks: a tick still waiting on the database would claim a collection.
+    allow_runs()
     logger.info("shutdown complete")
 
 

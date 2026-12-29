@@ -308,7 +308,7 @@ async def sweep_jamf_connection(
         # I/O, and the docstring above is a contract: a failure here has to come back as a
         # failed sweep on this connection, not as an exception unwinding through
         # `run_enabled_collections` (which catches only `RunReclaimed`) into `collections_tick`'s
-        # blanket handler, abandoning the rest of that tenant's due collections and leaving
+        # blanket handler, abandoning that tenant's tick with collections still due and leaving
         # the claimed run row to the reclaim.
         await read_tenant_tier(db)
         client = get_mdm_client(connection)

@@ -175,6 +175,21 @@ it.each([
   });
 });
 
+// The server and the list read a missing hour as midnight. Sent as another, a rename would move the schedule.
+it.each([
+  ["a daily one saved without an hour", { ...daily, atHour: null }, "", 0],
+  ["an hourly one, which has none", { ...daily, frequency: "hourly", atHour: null }, "", null],
+  ["an hourly one made daily", { ...daily, frequency: "hourly", atHour: null }, "daily", 1]
+])("saves the hour of %s", async (_what, row, frequency, atHour) => {
+  answers.GET = () => [row];
+  await open();
+  await pressEdit(0);
+  fireEvent.change(nameField(), { target: { value: "Renamed" } });
+  if (frequency) fireEvent.change(screen.getByLabelText(words.form.frequency), { target: { value: frequency } });
+  await press(words.form.save);
+  expect(patches()[0][1]?.json).toMatchObject({ name: "Renamed", atHour });
+});
+
 // While a save is on its way no other form can take its place: a late one would close that form over what was
 // typed in it, and a refused one would have nowhere to say so.
 it.each([

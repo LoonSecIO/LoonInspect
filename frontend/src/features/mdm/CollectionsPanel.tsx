@@ -446,7 +446,8 @@ function CollectionForm({ connectionId, scheduleOnly, collection: current, delet
   const [frequency, setFrequency] = useState<CollectionFrequency>(
     collection?.frequency ?? (collection?.kind === "catalog" ? "hourly" : "daily")
   );
-  const [atHour, setAtHour] = useState<number>(collection?.atHour ?? 1);
+  // One saved without an hour runs at midnight. 1 is what a new schedule starts from, and an hourly one has none.
+  const [atHour, setAtHour] = useState<number>(collection?.atHour ?? (collection && collection.frequency !== "hourly" ? 0 : 1));
   const [atMinute, setAtMinute] = useState<number>(collection?.atMinute ?? 0);
   const [weekday, setWeekday] = useState<number>(collection?.weekday ?? 0);
   const [intervalN, setIntervalN] = useState<number>(collection?.intervalN ?? 2);

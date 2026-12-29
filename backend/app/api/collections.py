@@ -1,3 +1,12 @@
+"""A connection's collections over HTTP: list, create, read, edit, delete, and run one now.
+
+Owns what an operator may save, which is a scope the provider can read and a schedule its kind may
+keep, and that saving leaves a collection waiting its turn where it stands, unless it moves when the
+collection runs or switches it off. The rows, the minute
+tick and the run itself are app.mdm.collections, the schedule arithmetic is app.core.scheduling, the
+shapes are app.schemas.collections, and the connection they hang from is app.api.connections.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -16,7 +25,15 @@ from app.core.database import get_db, session_for_tenant
 from app.core.diagnostics import error_text
 from app.core.permissions import Permission
 from app.core.runs import STATUS_RUNNING, RunReclaimed, acquire, ends_at_stop, entered, finish
-from app.core.scheduling import KIND_CATALOG, KIND_DEVICE_SWEEP, KIND_RECENT, KIND_WEBHOOK, ScheduleError, stale_after
+from app.core.scheduling import (
+    KIND_CATALOG,
+    KIND_DEVICE_SWEEP,
+    KIND_RECENT,
+    KIND_WEBHOOK,
+    ScheduleError,
+    fires_at,
+    stale_after,
+)
 from app.core.tenancy import reset_tenant_id, set_tenant_id
 from app.mdm.addigy.contract import SECTIONS as ADDIGY_SECTIONS
 from app.mdm.collections import (
@@ -133,7 +150,7 @@ def _validate_scope(collection: Collection) -> None:
     ]
 
 
-def _finalize(collection: Collection, provider: str) -> None:
+def _finalize(collection: Collection, provider: str, now: datetime) -> None:
     if provider == MdmProvider.addigy.value:
         # An Addigy sweep reads one fixed set, so the schedule is what there is to choose. A choice it would not honor is
         # refused rather than saved and ignored.
@@ -150,7 +167,7 @@ def _finalize(collection: Collection, provider: str) -> None:
     else:
         _validate_scope(collection)
     try:
-        apply_schedule(collection, datetime.now(UTC))
+        apply_schedule(collection, now)
     except ScheduleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -246,7 +263,7 @@ async def create_collection(connection_id: int, payload: CollectionCreate, db: A
         weekday=payload.weekday,
         timezone=payload.timezone,
     )
-    _finalize(row, connection.provider)
+    _finalize(row, connection.provider, datetime.now(UTC))
     db.add(row)
     try:
         await db.commit()
@@ -286,6 +303,7 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
     row = await _collection_or_404(collection_id, db)
     connection = await _connection_or_404(row.mdm_connection_id, db)
     data = payload.model_dump(exclude_unset=True, mode="json")
+    now, due, terms = datetime.now(UTC), row.next_due_at, (row.enabled, fires_at(schedule_of(row)))
 
     for key in (
         "name",
@@ -304,7 +322,11 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
         if key in data:
             setattr(row, key, data[key])
 
-    _finalize(row, connection.provider)
+    _finalize(row, connection.provider, now)
+    if due is not None and due <= now and (row.enabled, fires_at(schedule_of(row))) == terms:
+        # It waits its turn, and when it runs has not changed: the next time, just worked out
+        # from now, would take that turn.
+        row.next_due_at = due
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -462,6 +484,7 @@ async def run_collection_now(
         lock_class=LOCK_CLASS_FOR_KIND[row.kind],
         collection_id=row.id,
         actor_label=principal.account.email,
+        poll=row.kind == KIND_RECENT,
     )
     if not acquisition.started:
         return CollectionRunResult(collection_id=row.id, job_id=acquisition.run.id, status="running", started=False)

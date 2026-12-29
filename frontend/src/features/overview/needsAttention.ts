@@ -233,10 +233,14 @@ export interface AttentionResult {
  * How late a collection may be before the tick is presumed dead.
  *
  * An hour, ruled with the issue. `next_due_at` is advanced **at claim**, not at
- * completion, so a row that is still past due means the scheduler never picked the
- * collection up — a dead tick or a dead worker — rather than a sweep running long. The
- * grace absorbs a minute tick that was busy, a container restart, and a sweep that
- * claimed late; an hour of nothing having been claimed is not any of those.
+ * completion, so a row that is still past due means the scheduler has not picked the
+ * collection up: a dead tick or a dead worker, or a queue. Collections run one after
+ * another and each is claimed as its turn comes, so one behind an hour of other sweeps is
+ * past due too, until it is reached. So is one the tick leaves due on purpose: its
+ * connection has a run in flight that it waits for (a device sweep and recent activity wait
+ * for each other), a run by hand failed and its rate floor has not passed, or this server
+ * cannot read its schedule. The grace absorbs a minute tick that was busy, a container
+ * restart, and a sweep that claimed late.
  */
 export const OVERDUE_GRACE_MS = 3_600_000;
 
@@ -473,7 +477,7 @@ export function composeAttention(inputs: AttentionInputs): AttentionResult {
   // Worth being precise about what this catches, because the English is misleading:
   // `next_due_at` advances at claim time, so an overdue row means the collection was
   // never picked up. A sweep that is running long is *not* here, and should not be — it
-  // is being watched by the hero.
+  // is being watched by the hero. What waits behind it is.
   const overdue: CollectionSummary[] = [];
   for (const collection of collections) {
     if (!collection.enabled || collection.nextDueAt === null) continue;
@@ -484,15 +488,12 @@ export function composeAttention(inputs: AttentionInputs): AttentionResult {
 
   // One row for the storm, not one row per collection.
   //
-  // `claim_due` walks every due collection in a single pass and advances `next_due_at`
-  // before any work starts, so one dead minute tick puts *every* enabled collection past
-  // the grace inside the same hour. Rendered one-per-collection that is five identical
+  // One tick claims for every collection, so one dead minute tick puts *every* enabled
+  // collection past the grace inside the same hour. Rendered one-per-collection that is five identical
   // `normal` rows naming five collections, eating the whole cap, and nothing on screen
   // naming the one thing that is actually broken. (The honest reading of the collapsed
-  // sentence is "nothing claimed them" — a long-running sweep holding its connection's
-  // lock can also keep a second sweep on that connection from being claimed — but the
-  // scheduler is far and away the likeliest cause and is the right place to send someone
-  // looking.)
+  // sentence is "nothing claimed them" — a queue behind long sweeps reads the same until
+  // it is reached, and docs/troubleshooting.md §60 tells the two apart.)
   //
   // Oldest due instant, because the ranking within a level is oldest-first and the storm
   // is as old as the first thing it swallowed.

@@ -34,6 +34,8 @@ _PAGE_SENTENCES = (
     "Not judged yet",
     "not reported",
     "Deliveries are failing",
+    "Nothing started it",
+    "collections came due and nothing started them",
     "Last sync failed",
     "Needs attention:",
     "AI search unavailable — the filters below still work.",
