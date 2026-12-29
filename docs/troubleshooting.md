@@ -926,7 +926,7 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 the date the library was generated; grey has no date, because there is nothing to date.
 
 Community vulnerability updates require no license key. Where the paid preview is enabled,
-an administrator can check **Settings › Intelligence Access** for activation and the selected
+an administrator can check **Settings › Data Sharing › Intelligence Access** for activation and the selected
 corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).
 
 **On a default installation, grey has two causes.** Either this container holds
@@ -3442,15 +3442,29 @@ line's `cause` names it. Find the sentence:
 
 ## Paid intelligence preview (#622)
 
-Settings > Intelligence Access separates licensed feed updates from upload consent. The
-sidebar lists it, for accounts that can read system settings, where the instance offers
-this preview or [contribution receipts](#contribution-receipts-622), and, for
-administrators, while this organization holds a case (a coverage request or match
-report) neither withdrawn nor expired, nor closed over 90 days ago
-([§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
-step 9); Data sharing links to it where the preview or receipts are on. Otherwise, or
-after a failed read (below), the entry hides and the page still opens at
-`/settings/intelligence-access`. Activation and rotation are explicit administrator
+Settings > Data Sharing > Intelligence Access separates licensed feed updates from upload consent. It is
+the last section of Settings > Data Sharing, and until v1.11.0 it was a page of its own (#1396). For
+accounts that can read system settings, the page draws it when any one of three things holds, each on
+its own:
+
+1. **The address names it:** `/settings/data-sharing#intelligence-access`.
+2. **The instance offers something there.** `GET /api/system/intelligence`, asked once as the signed-in
+   pages load, answered with this preview on (`enabled`), with
+   [contribution receipts](#contribution-receipts-622) on (`receipts`) or, for administrators, with a
+   case (a coverage request or match report) neither withdrawn nor expired, nor closed over 90 days ago
+   (`casesToWithdraw`;
+   [§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
+   step 9).
+3. **The sharing status says a receipt matters.** `GET /api/system/data-sharing`, the page's own read,
+   reports under `participation` that receipts are on, that a receipt is held, or that a withdrawal
+   still waits.
+
+The top of the page points down at the section where the preview or receipts are on (2). A read that
+fails takes only its own condition away. With the read in 2 failed, the section is still drawn by 1 or
+3. With the page's own sharing read failed, the page says so in one line and the section is still drawn
+by 1 or 2. With none of the three, the page leaves the section out; open it by its address. The
+address it had as a page,
+`/settings/intelligence-access`, opens the same place. Activation and rotation are explicit administrator
 actions; no MDM connection license is transmitted, and activation never enables
 inventory sharing.
 
@@ -3565,9 +3579,25 @@ inventory sharing.
   have finished, with the method, the time and the `status_code`. The scheduled exchange does not
   wait for any of this: it uses the list that is stored when it runs.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
-  panel's read of `GET /api/system/intelligence` failed, and this sentence stands in its
-  place. The sidebar entry needs the same read, so it hides too once a reload fails, and
-  the page stays at `/settings/intelligence-access`. Still there after a reload:
+  panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
+  panel's place. The panel reads its status once, when the page opens. A read that failed is not
+  tried again until the page is reloaded, and changing the language reads nothing. After that the
+  status changes only with an answer to one of the panel's own operations (activate, refresh,
+  rotate, stop) that holds a status. A refresh the publisher refused is answered that way too: the
+  status comes back with the refusal's sentence in it, and with a new state where the refusal
+  means one (*Revoked*, for example). A request that brings no status, because the app refused it
+  outright or never answered, leaves the status that was shown.
+  The panel does not read again after **Send now** above it. An exchange that was sent can select
+  another corpus, so from then on the panel says under its list *Since the status above was read,
+  Send now on this page sent an exchange, or got no readable answer to one…*, until one of its own
+  operations that was started after that exchange answers with a status, or the page is reloaded:
+  reload the page to see the corpus named here. The rest
+  of the section, *Community contribution* and the case list, reads its
+  own routes and is not affected. Whether the page draws the section at all is a separate
+  matter (the three conditions above). The page asks this same route once as it loads, so if a
+  reload fails too, that condition is gone and the section is drawn only where its address names it,
+  `/settings/data-sharing#intelligence-access`, or the sharing status reports receipts on, a held
+  receipt or a withdrawal that waits. Still there after a reload:
   `docker compose logs app --since 30m | grep '"/api/system/intelligence"'`. No line
   from the reload means the read never reached the app: it was restarting or
   unreachable, or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered for
@@ -3617,15 +3647,16 @@ This build earns, stores, redeems and withdraws receipts.
   `ENCRYPTION_KEY` on the consent row. It never appears in the share log, a log line, a
   support bundle or the browser. `GET /api/system/data-sharing` reports its presence,
   dates and withdrawal progress under `participation`.
-- **Where to read it.** Settings › Intelligence Access shows the receipt in its
+- **Where to read it.** Settings › Data Sharing › Intelligence Access shows the receipt in its
   *Community contribution* panel, beside *Paid access*: whether one is held (never the
   receipt), its state in words, when the contribution was accepted, *Updates authorized
   until*, the last and next fetch with the receipt, the withdrawal's progress while it
   waits, and the last error sentence (`participation.error`). The panel needs receipts,
-  not the paid preview, and the sidebar lists the page wherever receipts are on
+  not the paid preview, and Data Sharing draws the section wherever receipts are on
   ([the whole rule](#paid-intelligence-preview-622)). The panel is absent where receipts
-  are off, unless a receipt is still held or a withdrawal still waits. Those two do not
-  list the page, so where nothing else does, open `/settings/intelligence-access`.
+  are off, unless a receipt is still held or a withdrawal still waits. Those two draw the
+  section as well (since v1.11.0, #1396), so the panel is on Data Sharing whenever it has
+  something to say.
   - ***No receipt yet* after an exchange:** press Send now on Data sharing and read the
     payload of the row it shows (a `sent` row in the share log from after receipts were
     turned on serves too). Without `"participation_receipt": true` this instance did not
@@ -3663,8 +3694,9 @@ This build earns, stores, redeems and withdraws receipts.
   receipt had already expired or was unknown to the service, so nothing was left to
   withdraw.
 - **"Upload held: sharing was switched off earlier…"** appears as a failed share-log row
-  with no payload; nothing left the box. Sharing was turned back on before the service
-  acknowledged the earlier withdrawal. The withdrawal must land first, or it could cancel
+  with no payload; no upload was tried, and nothing of the inventory left the box. **Send now**
+  shows the same row as *Not uploaded: the attempt at … stopped before it tried an upload*.
+  Sharing was turned back on before the service acknowledged the earlier withdrawal. The withdrawal must land first, or it could cancel
   the receipt the new upload earns. The *Community contribution* panel it names shows the
   reason as its last error sentence (`participation.error`), and so does the container
   log's `contribution withdrawal not acknowledged` line:
@@ -3831,7 +3863,7 @@ remove the factor. Report the account's email (§8); the account keeps its data 
 
 A case (#623) leaves under a key this instance keeps encrypted and never shows. The dialog behind *Request
 coverage* and *Report an incorrect match*, on Posture › Vulnerabilities, shows each refusal as the server's
-sentence. The case list on Settings › Intelligence Access, for administrators, shows each case's state, the
+sentence. The case list on Settings › Data Sharing › Intelligence Access, for administrators, shows each case's state, the
 reviewer's note and its last failure as one sentence: `state`, `note` and `lastError` on `GET /api/submissions`,
 and `submission case not settled` in `docker compose logs app`. A case reads `pending` (*Not yet received*)
 until the service acknowledges it. The audit log has `submission.*` for each act.
@@ -3889,13 +3921,15 @@ that log, then repeat the act.
    *Request coverage* is on a row that page's *Outside the corpus* chip lists (`unknown_app`). *Report an
    incorrect match* is on a row with findings while the heading reads *Vulnerability corpus as of …*: the page's
    answer then names the release behind them (`corpusRelease`), which the report sends. While the preview is
-   off the case list stays on Settings › Intelligence Access, to refresh and withdraw, and the sidebar keeps the
-   entry for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
-   ago (`casesToWithdraw` on `GET /api/system/intelligence`), or where contribution receipts are on; with
-   neither, the entry hides and the list stays at `/settings/intelligence-access`. The service deletes a case 90
+   off the case list stays on Settings › Data Sharing › Intelligence Access, to refresh and withdraw, and the page keeps
+   drawing that section for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
+   ago (`casesToWithdraw` on `GET /api/system/intelligence`), where contribution receipts are on, or where the
+   sharing status still holds a receipt or a withdrawal that waits
+   ([the three conditions](#paid-intelligence-preview-622)); with none of those, the page leaves the section out
+   and the list stays at `/settings/data-sharing#intelligence-access`. The service deletes a case 90
    days after it closes (step 7), so once a case expired or closed that long ago a withdrawal has nothing left to
    delete there, and the nightly cleanup clears what was written on it here (step 11).
-   With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the entry and the case list stay, and the list says
+   With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the section and the case list stay, and the list says
    *New cases cannot be sent…*.
 10. ***"…has U+200B at character 12, which a case cannot carry…"*** (any code point, any place), under a
     field of the dialog while *Preview* stays off, or as Preview's or Send's refusal: that field holds a

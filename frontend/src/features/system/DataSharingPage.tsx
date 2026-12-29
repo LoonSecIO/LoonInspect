@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { create } from "zustand";
 import { Download, RefreshCw, Send } from "lucide-react";
+import { HeadingsDown } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { PERMISSIONS } from "@/features/auth/types";
 import { useHasPermission } from "@/features/auth/store";
@@ -27,8 +28,14 @@ import { endpointHost, sendNowAvailability } from "@/features/system/sendNow";
 import { ApiError } from "@/config/api";
 import { env } from "@/config/env";
 import { handFocus } from "@/lib/handFocus";
+import { useHashSection } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
-import { sharingPointer, useIntelligenceStore } from "@/features/system/intelligenceStore";
+import { INTELLIGENCE_ACCESS_SECTION, IntelligenceAccessPage } from "@/features/system/IntelligenceAccessPage";
+import { INTELLIGENCE_ACCESS, sharingPointer, useIntelligenceStore } from "@/features/system/intelligenceStore";
+import { receiptShown } from "@/features/system/receiptState";
+
+/** The one section of this page an address can name. */
+const SECTIONS = [INTELLIGENCE_ACCESS_SECTION] as const;
 
 const TIERS: SharingTier[] = ["reveal", "keys", "off"];
 
@@ -87,7 +94,28 @@ export function DataSharingPage() {
   const { t, locale } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const pointer = useIntelligenceStore((state) => sharingPointer(state.enabled, state.receipts));
-  const [settings, setSettings] = useState<DataSharingSettings | null>(null);
+  // Intelligence Access is this page's last section (#1396). Three things draw it:
+  // - it has something for this reader: the paid preview, contribution receipts, or a case to withdraw.
+  //   That is the verdict its own Settings entry was listed by (`intelligenceStore`);
+  // - the address names it. Its own address always opened its page, listed or not, and that is where an
+  //   administrator still reads a case that expired or closed long ago;
+  // - the sharing status holds a receipt or a withdrawal that still waits (`receiptShown`), with the
+  //   receipt switches off. That withdrawal holds uploads, and the sentence that says so sends the
+  //   operator to this section's Community contribution, so the section has to be there to be found.
+  // It is drawn whatever became of this page's own read of the sharing status, as its page was: a
+  // sharing read that fails does not take paid access, the receipt or the case list with it.
+  const intelligenceListed = useIntelligenceStore((state) => state.answering.has(INTELLIGENCE_ACCESS));
+  const intelligenceNamed = useLocation().hash === `#${INTELLIGENCE_ACCESS_SECTION}`;
+
+  const [settings, setSettingsAsRead] = useState<DataSharingSettings | null>(null);
+  // When the status the page holds was read. It is for the Intelligence Access section under the sharing
+  // controls (#1396), whose receipt panel judges a deadline against it.
+  const [settingsReadAt, setSettingsReadAt] = useState(0);
+  /** Every status the page takes, from its read or from an answer to a change, with the moment it came. */
+  function setSettings(read: DataSharingSettings) {
+    setSettingsAsRead(read);
+    setSettingsReadAt(Date.now());
+  }
   // The page could not read what the instance holds after a change whose answer it could not take.
   // Until a status is read the page says so, marks no tier as the one in force, and sends nothing.
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -114,6 +142,10 @@ export function DataSharingPage() {
   // Send now (#408): the row the last send wrote, which replaces the preview in the box,
   // and the server's refusal when a click meets one the page could not foresee.
   const [sent, setSent] = useState<ShareLogEntry | null>(null);
+  // How many exchanges this page has sent, or may have: the ones that left and the ones whose answer
+  // never came, not the ones refused or failed. For the paid panel in the section below (#1396), since
+  // an exchange that was sent can select another corpus.
+  const [sends, setSends] = useState(0);
   const [sending, setSending] = useState(false);
   // Why the last Send now gave no row: the server's own sentence, or which of the page's two sentences
   // stands for it. Kept as that fact and worded when drawn, so it reads in the language the page is in.
@@ -347,12 +379,14 @@ export function DataSharingPage() {
       setError(null);
       const result = await taking(() => sendExchangeNow(settings.tier, draftGlobs()), (answer) => answer.settings);
       setSent(result.exchange);
+      if (result.exchange.outcome === "sent") setSends((count) => count + 1);
       setPreview(null);
     } catch (caught) {
       // A refusal comes before anything was attempted, and a 409's detail is the sentence. Anything
       // else leaves it unknown whether the exchange ran: the app records an exchange before it
       // answers, so no answer, one cut off, or a 5xx can follow one that was sent.
       const notStarted = refused(caught);
+      if (!notStarted) setSends((count) => count + 1);
       setSendRefusal(
         caught instanceof ApiError && caught.status === 409 && caught.detail
           ? { said: caught.detail }
@@ -366,13 +400,28 @@ export function DataSharingPage() {
   // The box holds exactly the exclusions of the status the page holds.
   const exclusionsSaved = settings !== null && sameGlobs(globsIn(globsDraft), settings.excludeGlobs);
 
+  const intelligenceDrawn = intelligenceNamed || intelligenceListed || receiptShown(settings?.participation);
+  // The section sits under everything the settings draw, so it is looked for again once they have.
+  useHashSection(SECTIONS, `${intelligenceDrawn}:${settings !== null}`);
+  // Keyed, so it is one section across both of this page's layouts: the one before the sharing status
+  // has come and the one after. What a person typed into it, a confirmation they opened and an
+  // operation still out all stay when the cards above it arrive.
+  const intelligence = intelligenceDrawn && (
+    <HeadingsDown key="intelligence-access">
+      <IntelligenceAccessPage page={{ sharing: settings, readAt: settingsReadAt, sends }} />
+    </HeadingsDown>
+  );
+
   if (!settings) {
+    // The sharing status has not come, or will not. The page's heading and that one line stand for
+    // everything it would have drawn, and the section that needs none of it is under them.
     return (
       <div className="max-w-3xl space-y-8">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{t.nav.dataSharing}</h1>
           <p role={error ? "alert" : "status"} className="mt-1 text-sm text-muted-foreground">{error ? t.system.sharing.loadFailed : t.auth.loading}</p>
         </div>
+        {intelligence}
       </div>
     );
   }
@@ -421,11 +470,12 @@ export function DataSharingPage() {
         <p className="mt-1 text-sm text-muted-foreground">{t.system.sharing.pageDescription}</p>
       </div>
 
-      {/* Paid access and the contribution receipt have their own page (#622, #706): sharing describes uploads only. */}
-      {pointer && (
+      {/* Paid access and the contribution receipt have their own section, last on this page (#622, #706,
+          #1396): the controls between here and there describe uploads only. */}
+      {pointer && intelligenceListed && (
         <p className="text-sm">
           {t.intelligence.pointer[pointer]}{" "}
-          <Link to="/settings/intelligence-access" className="underline underline-offset-4">
+          <Link to={`#${INTELLIGENCE_ACCESS_SECTION}`} className="underline underline-offset-4">
             {t.nav.intelligenceAccess}
           </Link>
         </p>
@@ -764,6 +814,7 @@ export function DataSharingPage() {
         </Button>
       </section>
 
+      {intelligence}
     </div>
   );
 }

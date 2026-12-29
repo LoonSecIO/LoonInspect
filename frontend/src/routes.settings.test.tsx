@@ -19,7 +19,7 @@ import { AppRoutes } from "@/routes";
  * role, with the AI switch either way, and walked back and forward. Every page is a
  * stand-in that prints its own address, so a test reads which page a route drew.
  *
- * Two AI addresses now open sections of the same page (#1396). The page that
+ * Since #1396 three of the thirteen addresses are sections of another page. The page that
  * holds AI's three is the product's own (`AIPage`), with a stand-in for each section that
  * prints its section, so a test reads which sections an account was shown.
  */
@@ -54,7 +54,7 @@ vi.mock("@/features/mcp/McpSettingsPage", () => ({
   McpSettingsPage: ({ section, embedded }: { section?: string; embedded?: boolean }) => <p id={section} tabIndex={-1}>{embedded ? `section ${section}` : "alone connections"}</p>
 }));
 vi.mock("@/features/system/DataSharingPage", () => ({ DataSharingPage: () => <p>page /settings/data-sharing</p> }));
-vi.mock("@/features/system/IntelligenceAccessPage", () => ({ IntelligenceAccessPage: () => <p>page /settings/intelligence-access</p> }));
+vi.mock("@/features/system/IntelligenceAccessPage", () => ({ INTELLIGENCE_ACCESS_SECTION: "intelligence-access", IntelligenceAccessPage: () => <p>section intelligence-access</p> }));
 vi.mock("@/features/accounts/AccountsPage", () => ({ AccountsPage: () => <p>page /settings/accounts</p> }));
 vi.mock("@/features/tokens/ApiTokensPage", () => ({ ApiTokensPage: () => <p>page /settings/api-tokens</p> }));
 vi.mock("@/features/accounts/MyAccountPage", () => ({ MyAccountPage: () => <p>page /settings/my-account</p> }));
@@ -75,11 +75,14 @@ type Role = keyof typeof ROLES;
 
 const settings = navigationItems.find(item => item.labelKey === "settings");
 const DECLARED = (settings?.children ?? []).map(child => child.to);
-/** The two AI addresses that were pages until #1396, and where each one's section is now. */
+/** The three addresses that were pages until #1396, and where each one's section is now. */
 const MOVED = {
   "/settings/ai/activity": "/settings/ai#ai-activity",
-  "/settings/ai-connections": "/settings/ai#ai-connections"
+  "/settings/ai-connections": "/settings/ai#ai-connections",
+  "/settings/intelligence-access": "/settings/data-sharing#intelligence-access"
 } as const;
+/** What `intelligenceStore` hands the list while Intelligence Access has something to show. No entry
+ *  follows it since #1396, and these tests hold it at yes to show that. */
 const ANSWERING = new Set(["intelligenceAccess"]);
 const flags = (ai: boolean) => new Set(ai ? ["ai_features"] : []);
 const listed = (role: Role, ai: boolean) =>
@@ -133,7 +136,7 @@ afterEach(() => {
 });
 
 describe("a saved Settings link", () => {
-  it("the route table holds the Settings addresses in the list and the two AI redirects, and no other", () => {
+  it("the route table holds the ten Settings addresses the list declares and the three that became sections, and no other", () => {
     const paths: string[] = [];
     const walk = (node: ReactNode) => Children.forEach(node, child => {
       if (!isValidElement<{ path?: string; children?: ReactNode }>(child)) return;
@@ -142,7 +145,7 @@ describe("a saved Settings link", () => {
     });
     walk(AppRoutes());
     const routed = paths.filter(path => path.startsWith("settings/")).map(path => "/" + path).sort();
-    expect(routed).toHaveLength(13);
+    expect(DECLARED).toHaveLength(10);
     expect(routed).toEqual([...DECLARED, ...Object.keys(MOVED)].sort());
     // Six top-level entries, as in 1.8. Grouping happens inside Settings and adds none.
     expect(navigationItems.map(item => item.labelKey)).toEqual(["overview", "ask", "devices", "patchPlans", "posture", "settings"]);
@@ -174,7 +177,7 @@ describe("a saved Settings link", () => {
   });
 });
 
-describe("the two AI addresses that became sections (#1396)", () => {
+describe("the three addresses that became sections (#1396)", () => {
   it.each(Object.entries(MOVED))("%s opens %s", (old, now) => {
     open([old], "admin");
     expect(screen.getByRole("status").textContent).toBe(now);

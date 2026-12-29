@@ -25436,7 +25436,7 @@
     },
     "/api/system/intelligence": {
       "get": {
-        "description": "The panel's state, and what lists Settings > Intelligence Access (#706): `enabled`, the paid preview;\n`receipts`; or `casesToWithdraw`. Only an administrator withdraws a case (every submissions route needs\nSYSTEM_WRITE), so for any other reader that one is false and nothing is asked.",
+        "description": "The panel's state, and one of three things that each draw the Intelligence Access section of Settings >\nData Sharing (#706, #1396): `enabled`, the paid preview; `receipts`; or `casesToWithdraw`. Only an administrator\nwithdraws a case (every submissions route needs SYSTEM_WRITE), so for any other reader that one is false and\nnothing is asked. The other two are the section's own address, and `participation` on\n`GET /api/system/data-sharing` reporting receipts on, a held receipt or a withdrawal that waits.",
         "operationId": "access_status_api_system_intelligence_get",
         "responses": {
           "200": {

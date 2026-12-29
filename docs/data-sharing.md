@@ -708,9 +708,9 @@ license terms, not request throttling.
 
 ### Paid intelligence preview (v2, #622)
 
-The default-off paid client has its own page, Settings › Intelligence Access, listed in
-the sidebar and linked from this page where the preview or contribution receipts (below)
-are enabled ([the whole rule](troubleshooting.md#paid-intelligence-preview-622)).
+The default-off paid client has its own section, Settings › Data Sharing › Intelligence Access, the last
+on this page (#1396). The page draws it, and points down at it from the top, where the preview or
+contribution receipts (below) are enabled ([the whole rule](troubleshooting.md#paid-intelligence-preview-622)).
 Payment never enables consent. With tenant selection enabled, expiry and
 withdrawal of upload consent preserve acquired intelligence and assessment evidence.
 The paid wire sends only an activation secret or bearer, protocol/client version
@@ -795,7 +795,7 @@ reads only this page.
   sharing back on is a new consent: the next accepted upload earns a new receipt, after the
   withdrawal has been acknowledged.
 - **What a receipt is not.** Not a paid credential, and never linked to one: the paid route
-  (Settings › Intelligence Access) is separate and needs no sharing, and either route keeps
+  (Settings › Data Sharing › Intelligence Access) is separate and needs no sharing, and either route keeps
   update eligibility on its own (`backend/tests/test_v2_release_gate_db.py`). Not anonymity:
   the receipt is linkable to this instance's submission UUID.
 

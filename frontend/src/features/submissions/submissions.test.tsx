@@ -102,7 +102,7 @@ describe("Send", () => {
     expect(button(view(dialog(ready, { type: "asked" })), copy.send)).toContain('disabled=""');
     const pending = moves.reduce(dialog, ready);
     expect(canSend(pending, SHOWN.body)).toBe(true);
-    for (const shape of [copy.state("pending"), html(lastError), 'href="/settings/intelligence-access"']) expect(view(pending)).toContain(shape);
+    for (const shape of [copy.state("pending"), html(lastError), 'href="/settings/data-sharing#intelligence-access"']) expect(view(pending)).toContain(shape);
     const received = dialog(pending, { type: "sent", sent: CASE });
     expect(canSend(received, SHOWN.body)).toBe(false);
     expect(button(view(received), copy.send)).toBe("");
