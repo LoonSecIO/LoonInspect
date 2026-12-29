@@ -412,6 +412,21 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=ollama-original#ai-activity");
   });
 
+  it("leaving a bookmarked activity report keeps the report until returning to the section", async () => {
+    const report = "/settings/ai?start=2026-12-01&end=2026-12-07#ai-activity";
+    section(report);
+    const result = await screen.findByRole("button", { name: "Apple Foundation Models" });
+    expect(historyReads()).toBe(1);
+    fireEvent.click(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe(report.replace("#ai-activity", "#ai-endpoint"));
+    expect(historyReads()).toBe(1);
+    expect(screen.getByRole("button", { name: "Apple Foundation Models" })).toBe(result);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(historyReads()).toBe(2));
+    expect(address()).toBe(report);
+  });
+
   it("a filter edited where the address named no section, then the provider setup, then back: coming back reads the history again", async () => {
     section("/settings/ai?start=2026-12-01&end=2026-12-07");
     await waitFor(() => expect(historyReads()).toBe(1));

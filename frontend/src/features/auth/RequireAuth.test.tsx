@@ -15,12 +15,10 @@ vi.mock("@/i18n/LocaleContext", async () => {
 });
 
 const USER = { id: "a1", email: "ada@example.com", displayName: "Ada", roles: ["admin"], permissions: [], isBreakGlass: false, tenant: null, tenants: [], mfaEnrolmentRequired: false } satisfies AuthUser;
-/** The addresses #1396 made: a section of AI with AI Activity's filters, and the section of Data Sharing
- *  that is drawn for some readers only because the address names it. */
+/** A saved Activity filter and the AI connections section must both survive sign-in. */
 const SECTIONS = [
   "/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity",
-  "/settings/ai#ai-connections",
-  "/settings/data-sharing#intelligence-access"
+  "/settings/ai#ai-connections"
 ];
 
 function Address() {

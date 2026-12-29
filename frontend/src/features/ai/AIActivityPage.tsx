@@ -43,14 +43,17 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  // One visit to the section: a move that comes to an address naming it, which reads the history again.
-  // A filter edit is not one. It is made within the visit it found and carries that visit with it, so
-  // what it reads is decided by its search alone, as on the page of its own: an edit that leaves the
-  // search as it was, such as a drilldown that is already selected, reads nothing and redraws nothing.
-  // What an edit carried counts for the move that made its entry. Coming back or forward to that entry,
-  // or reloading it, is a visit of its own, named by the entry: the settings can have changed since.
-  const carried = useNavigationType() === "POP" ? undefined : (location.state as { visit?: unknown } | null)?.visit;
-  const visit = !section || location.hash !== `#${section}` ? "" : typeof carried === "string" ? carried : location.key;
+  // Keep the report when leaving Activity. A link or a history traversal back to the
+  // section starts a new visit, even on Back to an entry we saw before. Filter edits
+  // carry the current visit so only a changed query causes another read.
+  const navigation = useNavigationType();
+  const [entry, setEntry] = useState({ key: location.key, visit: 0 });
+  const { visit } = entry;
+  if (entry.key !== location.key) {
+    const carried = (location.state as { visit?: unknown } | null)?.visit;
+    const entering = section && location.hash === `#${section}` && (navigation === "POP" || carried !== visit);
+    setEntry({ key: location.key, visit: entering ? visit + 1 : visit });
+  }
   const query = activityQuery(params);
   const queryString = query.toString();
   // Every change of a filter goes through here. As a page of its own the search changes and nothing else
