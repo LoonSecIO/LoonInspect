@@ -35,7 +35,7 @@ async def resolve_grant(db: AsyncSession, raw: str, *, require_enabled: bool = T
             raise HTTPException(403, "AI features are off. An administrator can enable them in Settings > Feature Flags.")
         if not await access_enabled(db):
             raise HTTPException(
-                403, "MCP access is off for this organization. Review and enable it in Settings > AI connections."
+                403, "MCP access is off for this organization. Review and enable it in Settings > AI > AI connections."
             )
     return principal
 
