@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/config/api";
@@ -70,13 +70,16 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   // The webhook row whose setup panel is open (#406) — under its row, like the run panel.
   const [setupOpenId, setSetupOpenId] = useState<number | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  // A second row's action can finish before the first row's toggle.
+  const [busy, setBusy] = useState<number[]>([]);
   const [queuedId, setQueuedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The list could not be read (#1337). Not kept in `error`, which the panel's next action
   // clears: only a read that succeeds takes this back, the poll's below included. A flag and
   // not its sentence, so a language switch redraws the words and nothing has to be re-read.
   const [loadFailed, setLoadFailed] = useState(false);
+  const rowLocked = (id: number) => saving || loading || loadFailed || busy.includes(id);
   // Run now that joined a run already in flight (#582). Not an error, and not styled as
   // one: nothing went wrong, and nothing was queued behind the run it names.
   // An answer to one click, cleared by the next action the panel takes — the same life
@@ -85,19 +88,29 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   // staleness, so the sentence points at Recent runs for the live view instead.
   const [notice, setNotice] = useState<string | null>(null);
 
-  /** The one read of this connection's collections, as a promise chain rather than
-   *  `await`: the first read is started by the effect below, and an effect body is the
-   *  one place React asks callers not to set state (#15). `loading` starts true; only
-   *  `refresh` turns it back on. */
+  // A late poll from before a save must never put the old rows back (#1354).
+  const latestRead = useRef(0);
+  const reading = useRef(false);
   const load = useCallback(
-    () =>
-      listCollections(connection.id)
+    (poll = false) => {
+      if (poll && reading.current) return Promise.resolve();
+      reading.current = true;
+      const request = ++latestRead.current;
+      return listCollections(connection.id)
         .then((collections) => {
+          if (request !== latestRead.current) return;
           setRows(collections);
           setLoadFailed(false);
         })
-        .catch(() => setLoadFailed(true))
-        .finally(() => setLoading(false)),
+        .catch(() => {
+          if (!poll && request === latestRead.current) setLoadFailed(true);
+        })
+        .finally(() => {
+          if (request !== latestRead.current) return;
+          reading.current = false;
+          setLoading(false);
+        });
+    },
     [connection.id]
   );
 
@@ -117,19 +130,14 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     let ticks = 0;
     const handle = setInterval(() => {
       ticks += 1;
-      listCollections(connection.id)
-        .then((collections) => {
-          setRows(collections);
-          setLoadFailed(false);
-        })
-        .catch(() => undefined);
+      void load(true);
       if (ticks >= 20) setQueuedId(null);
     }, 3000);
     return () => clearInterval(handle);
-  }, [queuedId, connection.id]);
+  }, [queuedId, load]);
 
   async function handleRun(id: number) {
-    setBusyId(id);
+    setBusy(current => [...current, id]);
     setError(null);
     setNotice(null);
     try {
@@ -143,12 +151,12 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     } catch (caught) {
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.runError);
     } finally {
-      setBusyId(null);
+      setBusy(current => current.filter(item => item !== id));
     }
   }
 
   async function handleToggle(row: Collection) {
-    setBusyId(row.id);
+    setBusy(current => [...current, row.id]);
     setError(null);
     setNotice(null);
     try {
@@ -157,23 +165,26 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     } catch (caught) {
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.form.error);
     } finally {
-      setBusyId(null);
+      setBusy(current => current.filter(item => item !== row.id));
     }
   }
 
   async function handleDelete(id: number) {
-    setBusyId(id);
+    setDeleting(true);
+    setBusy(current => [...current, id]);
     setError(null);
     setNotice(null);
     try {
       await deleteCollection(id);
+      setFormMode((current) => current === id ? "closed" : current);
       setPendingDeleteId(null);
       await refresh();
     } catch (caught) {
       // refresh() reports its own failures, so this catch is the delete call's.
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.errorDeleting);
     } finally {
-      setBusyId(null);
+      setDeleting(false);
+      setBusy(current => current.filter(item => item !== id));
     }
   }
 
@@ -257,6 +268,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
           connectionId={connection.id}
           scheduleOnly={scheduleOnly}
           collection={editing}
+          deleting={deleting && pendingDeleteId === formMode}
           onSaving={setSaving}
           onSaved={() => {
             setFormMode("closed");
@@ -267,9 +279,12 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
       )}
 
       {loadFailed && (
-        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {rows.length > 0 ? tc.errorRefreshing : tc.errorLoading}
-        </p>
+        <div className="space-y-2">
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            {rows.length > 0 ? tc.errorRefreshing : tc.errorLoading}
+          </p>
+          <Button variant="outline" size="sm" disabled={loading} onClick={refresh}>{tc.retry}</Button>
+        </div>
       )}
 
       <div className="overflow-x-auto">
@@ -322,10 +337,10 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                     {pendingDeleteId === row.id ? (
                       <div className="flex items-center justify-end gap-2">
                         <span className="text-xs text-muted-foreground">{tc.deleteConfirm(row.name)}</span>
-                        <Button variant="destructive" size="sm" disabled={busyId === row.id} onClick={() => handleDelete(row.id)}>
+                        <Button variant="destructive" size="sm" disabled={deleting || rowLocked(row.id)} onClick={() => handleDelete(row.id)}>
                           {t.settings.confirm}
                         </Button>
-                        <Button variant="outline" size="sm" onClick={() => setPendingDeleteId(null)}>
+                        <Button variant="outline" size="sm" disabled={deleting} onClick={() => setPendingDeleteId(null)}>
                           {t.settings.cancel}
                         </Button>
                       </div>
@@ -335,7 +350,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === row.id || !row.enabled || !connection.isActive || Boolean(connection.unavailableReason)}
+                            disabled={busy.includes(row.id) || !row.enabled || !connection.isActive || Boolean(connection.unavailableReason)}
                             onClick={() => handleRun(row.id)}
                           >
                             {queuedId === row.id ? (
@@ -362,14 +377,14 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                                 receive switch under Set up is the off switch. A row already
                                 off can still be switched back on. */}
                             {(row.kind !== "webhook" || !row.enabled) && (
-                              <Button variant="outline" size="sm" disabled={busyId === row.id} onClick={() => handleToggle(row)}>
+                              <Button variant="outline" size="sm" disabled={rowLocked(row.id) || formMode === row.id} onClick={() => handleToggle(row)}>
                                 {row.enabled ? tc.disable : tc.enable}
                               </Button>
                             )}
-                            <Button variant="outline" size="sm" disabled={saving} onClick={() => setFormMode(row.id)}>
+                            <Button variant="outline" size="sm" disabled={rowLocked(row.id)} onClick={() => setFormMode(row.id)}>
                               {tc.edit}
                             </Button>
-                            <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(row.id)}>
+                            <Button variant="destructive" size="sm" disabled={deleting || rowLocked(row.id)} onClick={() => setPendingDeleteId(row.id)}>
                               {tc.delete}
                             </Button>
                           </>
@@ -403,18 +418,24 @@ interface CollectionFormProps {
   /** Only the name, the switch and the schedule can be changed. */
   scheduleOnly: boolean;
   collection?: Collection;
+  deleting: boolean;
   onSaved: () => void;
   onCancel: () => void;
   /** Told when a save is sent and when it is answered: until then no other form may take this one's place. */
   onSaving: (saving: boolean) => void;
 }
 
-function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCancel, onSaving }: CollectionFormProps) {
+function CollectionForm({ connectionId, scheduleOnly, collection: current, deleting, onSaved, onCancel, onSaving }: CollectionFormProps) {
   const { t } = useLocale();
   const tf = t.collections.form;
   const tc = t.collections;
 
-  const [sectionsAvailable, setSectionsAvailable] = useState<SectionInfo[]>([]);
+  const [opened] = useState(current);
+  const [notFound, setNotFound] = useState(false);
+  const collection = current ?? opened;
+  const deleted = notFound || Boolean(opened && !current);
+  const [sectionRead, setSectionRead] = useState<SectionInfo[] | "loading" | "failed">("loading");
+  const sectionsAvailable = Array.isArray(sectionRead) ? sectionRead : [];
   const [name, setName] = useState(collection?.name ?? "");
   const [kind, setKind] = useState<CollectionKind>(collection?.kind ?? "device_sweep");
   const [enabled, setEnabled] = useState(collection?.enabled ?? true);
@@ -435,18 +456,23 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
 
   useEffect(() => {
     if (scheduleOnly) return;
+    let cancelled = false;
     listJamfSections()
       .then((available) => {
-        setSectionsAvailable(available);
+        if (cancelled) return;
+        setSectionRead(available);
         // A new device sweep or webhook starts with everything selected.
-        if (!collection && sections.length === 0) setSections(available.map((s) => s.name));
+        if (!opened) setSections(available.map((s) => s.name));
       })
-      .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      .catch(() => {
+        if (!cancelled) setSectionRead("failed");
+      });
+    return () => { cancelled = true; };
+  }, [opened, scheduleOnly]);
 
   const scheduled = kind !== "webhook";
   const usesSections = kind !== "catalog" && !scheduleOnly;
+  const saveBlocked = deleted || deleting || submitting || (usesSections && sectionsAvailable.length === 0);
   const usesFilter = (kind === "device_sweep" || kind === "recent_activity") && !scheduleOnly;
 
   // Extension attributes are reported inside the section an admin displays them under,
@@ -464,6 +490,7 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (saveBlocked) return;
     setSubmitting(true);
     onSaving(true);
     setError(null);
@@ -490,7 +517,8 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
       else await createCollection(connectionId, input);
       onSaved();
     } catch (caught) {
-      setError(caught instanceof ApiError && caught.detail ? caught.detail : tf.error);
+      if (collection && caught instanceof ApiError && caught.status === 404) setNotFound(true);
+      else setError(caught instanceof ApiError && caught.detail ? caught.detail : tf.error);
     } finally {
       setSubmitting(false);
       onSaving(false);
@@ -500,6 +528,7 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
   return (
     <form onSubmit={handleSubmit} className="space-y-4 rounded-md border bg-background p-4">
       <h4 className="font-medium">{collection ? tf.editTitle : tf.createTitle}</h4>
+      {deleted && collection && <p role="alert" className="text-sm text-destructive">{tc.collectionDeleted(collection.name)}</p>}
 
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
@@ -537,7 +566,7 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
       {kind === "webhook" && <p className="text-xs text-muted-foreground">{tf.enabledWebhookHelp}</p>}
 
       {usesSections && (
-        <fieldset className="space-y-2 text-sm">
+        <fieldset className="space-y-2 text-sm" disabled={sectionsAvailable.length === 0}>
           <div className="flex items-center justify-between">
             <legend className="font-medium">{tf.sections}</legend>
             <div className="flex gap-2">
@@ -549,6 +578,9 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
               </Button>
             </div>
           </div>
+          {sectionRead === "loading" && <p role="status">{t.settings.loading}</p>}
+          {sectionRead === "failed" && <p role="alert" className="text-destructive">{tc.sectionsFailed}</p>}
+          {Array.isArray(sectionRead) && sectionRead.length === 0 && <p role="status">{tc.noSections}</p>}
           <div className="grid gap-1 sm:grid-cols-2 md:grid-cols-3">
             {sectionsAvailable.map((section) => {
               const forced = eaSelected && section.carriesExtensionAttributes;
@@ -702,7 +734,7 @@ function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCan
       )}
 
       <div className="flex gap-2">
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={saveBlocked}>
           {submitting ? tf.saving : tf.save}
         </Button>
         <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>

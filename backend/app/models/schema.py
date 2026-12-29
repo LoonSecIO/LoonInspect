@@ -1304,13 +1304,7 @@ class Account(Base):
     # does not carry this one — so a credential committed after the containment, by a sign-in
     # or a mint that authenticated before it, is ended with the rest (app.core.auth).
     credential_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), default=0)
-    # Written by two routes only, an administrator's removal of this account's second factor
-    # (`DELETE /api/accounts/{id}/mfa`) and of its passkeys (`DELETE /api/accounts/{id}/passkeys`):
-    # each ended every session the account had, and this is the latest moment any of those was
-    # made. Null until one of them runs. It is not a record of every act that ends sessions: a
-    # sign-out, a disable, a password reset or change, and a person's own removal of a passkey
-    # do not write it. A standing order kept or last renewed from a session made at or before
-    # it is held until its author renews it from a new sign-in (`app.core.auth.order_standing`).
+    # Legacy sign-in marker for the retired scheduler (#1393). Unused in v1.10.0.
     sessions_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     identities: Mapped[list[AuthIdentity]] = relationship(back_populates="account", cascade="all, delete-orphan", lazy="selectin")
@@ -2667,10 +2661,6 @@ class AgentRun(Base):
     it runs. `answer` is the checked answer and `trail` the tool calls the model asked for: no tool
     result is stored and none of the model's turns. Row-level security knows the tenant and not the
     person, so `app.agent.runs.read` is the one read, and it filters on `account_id`.
-
-    A standing order's run (`app.agent.worker`) is a row of its author's, and `order_id` names the
-    order; a question a person asked has none. The organization's daily budget for standing orders
-    sums the rows that have one (`app.agent.runs.order_tokens`).
     """
 
     __tablename__ = "agent_runs"
@@ -2698,25 +2688,12 @@ class AgentRun(Base):
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
     answer_trimmed: Mapped[bool] = mapped_column(Boolean, default=False)
     calls_left_out: Mapped[int] = mapped_column(Integer, default=0)
-    # The standing order this run was started for; no foreign key, the order can go first.
+    # Legacy reference retained for schema compatibility (#1393). New runs have none.
     order_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class AgentOrder(Base):
-    """A standing order: one question the agent asks again every 24 hours for the person who kept it (#1169).
-
-    Kept from a run of that person's that had just ended `answered`, never from typed text
-    (`app.agent.orders`). The row is what stands in for a sign-in when nobody is signed in: the
-    account, its home organization, and how that session had signed in, when that session was
-    made, the credential generation and the read permissions as they stood at the keep or the
-    last renewal. `last_answer` is the checked facts of the last run that ended `answered`, which
-    the next one is compared with.
-    `last_answer_permissions` is what that run read with, which can be less than `permissions`; a
-    read of the answer refuses a person who no longer holds all of it.
-
-    Row-level security knows the tenant and not the person. Every read and write that is a
-    person's own filters on `account_id`.
-    """
+    """Unused in v1.10.0. Retain the mapped schema for upgrades until the v1.11.0 cleanup (#1393)."""
 
     __tablename__ = "agent_orders"
     __table_args__ = (
@@ -2731,18 +2708,12 @@ class AgentOrder(Base):
     author_label: Mapped[str] = mapped_column(String(320))  # the email as it was, as an audit actor's label is kept
     question: Mapped[str] = mapped_column(String(500))
     from_run_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # the run it was kept from; no foreign key, the run's row goes first
-    # How the session that kept or last renewed it had signed in, as `UserSession.auth_method` holds it:
-    # what the second-factor rule asks of a sign-in, kept because an order's run has no session to ask.
     auth_method: Mapped[str] = mapped_column(String(32))
-    # When that session was made, as `UserSession.created_at` holds it: what an administrator's
-    # removal of the author's second factor or passkeys is compared with (`Account.sessions_ended_at`),
-    # kept because the session's own row goes a day after it ends.
     session_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     credential_generation: Mapped[int] = mapped_column(Integer)
     permissions: Mapped[list] = mapped_column(JSONB)  # the most a run of this order may read with
     state: Mapped[str] = mapped_column(String(16), default="active")
     state_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    # When an administrator stopped it: a stopped order goes 30 days after this (`app.agent.orders.purge`).
     stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     renewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -2760,18 +2731,7 @@ class AgentOrder(Base):
 
 
 class AgentFinding(Base):
-    """What differed between two checked answers to one standing order (#1169).
-
-    `changes` is written by code from the two answers' facts: where each fact is, its value before
-    and its value after, and how each was read. No words of the model's are stored. `provider`,
-    `model` and `tools` say what produced the later answer. A row goes with its order, and an order
-    keeps its latest 30. `run_id` has no foreign key: a run's row goes after 30 days and a finding
-    can outlive it.
-
-    Its author alone reads it. Row-level security holds the tenant and not the person, so the one
-    read of this table filters on `account_id`. `permissions` is every permission either of its two
-    answers was read with, so that read can refuse an author who has since lost one.
-    """
+    """Unused in v1.10.0. Drop with its parent agent_orders in the v1.11.0 cleanup (#1393)."""
 
     __tablename__ = "agent_findings"
     __table_args__ = (Index("ix_agent_findings_tenant_order_created", "tenant_id", "order_id", "created_at"),)

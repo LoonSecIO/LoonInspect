@@ -127,8 +127,8 @@ def test_s1_the_ai_layer_imports_neither_the_wire_nor_the_database() -> None:
 
 # The agent asks a model as app.ai does, and it reads the database and the tools, so the line is
 # drawn for it in both directions (#1169): nothing that observes or sends the fleet imports it, and
-# it imports neither the outbox nor the exchange. What a standing order finds is a row its author
-# reads, never an event. The ORM is not barred: the agent reads and writes its own tables.
+# it imports neither the outbox nor the exchange. The agent stores each answer for the
+# person who asked it.
 _UNREACHABLE_FROM_AGENT = ("app.core.outbox", "app.core.sharing")
 
 
@@ -152,22 +152,22 @@ def test_s1_nothing_that_observes_or_sends_the_fleet_imports_the_agent() -> None
 
 def test_s1_the_agent_imports_neither_the_outbox_nor_the_exchange() -> None:
     files = list(_python_files(_AGENT))
-    # Vacuity guard: the worker that runs standing orders is one of the files read.
-    assert _AGENT / "worker.py" in files and _AGENT / "findings.py" in files, "S1 no longer reads the agent's package"
+    # Vacuity guard: check the model loop and the run store.
+    assert _AGENT / "run.py" in files and _AGENT / "runs.py" in files, "S1 no longer reads the agent's package"
     offenders = {_rel(path): names for path, names in _reaching_the_wire(files).items()}
     assert offenders == {}, (
-        f"S1: app.agent must not import {', '.join(_UNREACHABLE_FROM_AGENT)}; a run's answer or a standing order's "
-        f"finding is stored for its author and sent nowhere: {offenders}"
+        f"S1: app.agent must not import {', '.join(_UNREACHABLE_FROM_AGENT)}; a run's answer "
+        f"is stored for its author and sent nowhere: {offenders}"
     )
 
 
 @pytest.mark.parametrize(
     "line",
     [
-        "from app.agent import findings\n",
-        "import app.agent.worker\n",
+        "from app.agent import runs\n",
+        "import app.agent.run\n",
         "from app import agent\n",
-        "from app.agent.orders import due\n",
+        "from app.agent.runs import read\n",
     ],
 )
 def test_s1_a_fenced_module_that_imports_the_agent_is_caught(tmp_path: Path, line: str) -> None:
@@ -189,10 +189,10 @@ def test_s1_a_fenced_module_that_imports_the_agent_is_caught(tmp_path: Path, lin
     ],
 )
 def test_s1_an_agent_module_that_imports_the_outbox_or_the_exchange_is_caught(tmp_path: Path, line: str) -> None:
-    path = tmp_path / "worker.py"
-    path.write_text("import importlib\nfrom app.agent import findings\n" + line)
+    path = tmp_path / "runs.py"
+    path.write_text("import importlib\nfrom app.agent import runs\n" + line)
     assert list(_reaching_the_wire([path])) == [path]
-    path.write_text("import importlib\nfrom app.agent import findings\nfrom app.core import audit\n")
+    path.write_text("import importlib\nfrom app.agent import runs\nfrom app.core import audit\n")
     assert _reaching_the_wire([path]) == {}
 
 

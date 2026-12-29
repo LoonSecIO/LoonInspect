@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +15,7 @@ from app.core.context import Actor, reset_actor, set_actor
 from app.core.database import get_db, session_for_tenant
 from app.core.diagnostics import error_text
 from app.core.permissions import Permission
-from app.core.runs import RunReclaimed, acquire, ends_at_stop, entered, finish
+from app.core.runs import STATUS_RUNNING, RunReclaimed, acquire, ends_at_stop, entered, finish
 from app.core.scheduling import KIND_CATALOG, KIND_DEVICE_SWEEP, KIND_RECENT, KIND_WEBHOOK, ScheduleError, stale_after
 from app.core.tenancy import reset_tenant_id, set_tenant_id
 from app.mdm.addigy.contract import SECTIONS as ADDIGY_SECTIONS
@@ -330,6 +331,10 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
 async def delete_collection(collection_id: int, db: AsyncSession = Depends(get_db)) -> None:
     row = await _collection_or_404(collection_id, db)
     name, kind, connection_id = row.name, row.kind, row.mdm_connection_id
+    # Its run first, as a reclaim and the run's own outcome take them (`app.core.runs.hold_run`):
+    # the delete clears the collection from that run.
+    held = select(Run.id).where(Run.collection_id == collection_id, Run.status == STATUS_RUNNING).with_for_update()
+    await db.execute(held)
     await db.delete(row)
     await db.commit()
     audit(
