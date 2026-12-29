@@ -221,11 +221,14 @@ function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading,
 export function AISettingsPage() {
   const { t, locale } = useLocale();
   function errorLine(error: TestError) {
-    if (error.status === null) {
-      if (error.kind === "timeout") return t.ai.requestTimedOut;
-      if (error.kind === "unreachable") return t.ai.serviceUnreachable;
-    }
-    return error.message;
+    if (error.status !== null || (error.kind !== "timeout" && error.kind !== "unreachable")) return error.message;
+    // A timeout can occur while waiting for a local slot. Keep the server's
+    // specific diagnosis without attributing every failure to the provider.
+    const summary = error.kind === "timeout" ? t.ai.requestTimedOut : t.ai.requestFailed;
+    const detail = error.message.trim();
+    if (!detail || detail === summary) return summary;
+    const sentence = detail[0].toUpperCase() + detail.slice(1);
+    return summary + " " + sentence + (/[.!?]$/.test(sentence) ? "" : ".");
   }
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
@@ -746,7 +749,7 @@ export function AISettingsPage() {
     const entry = providers.entries.find((e) => e.provider === provider);
     const send = ++sends.current;
     // The operator can edit or save while waiting for the answer.
-    setSentDraft(!stored || changed);
+    setSentDraft(!stored || testSettingsChanged);
     setSending(true);
     setSendResult(null);
     setResult(null);
@@ -836,17 +839,21 @@ export function AISettingsPage() {
   // Compare the fields that Save would write. An empty key keeps the stored secret.
   // The test prompt and Apple's measured window are not editable card settings.
   const policy = stored?.ollamaPolicy;
-  const changed = !!stored && (
+  const testSettingsChanged = !!stored && (
     baseUrl.trim().replace(/\/+$/, "") !== stored.baseUrl.trim().replace(/\/+$/, "") ||
     model.trim() !== stored.model.trim() || !!apiKey.trim() ||
-    serviceLabel.trim() !== (stored.serviceLabel ?? "").trim() ||
-    (provider === "openai_compatible" && serviceKind !== (stored.serviceKind ?? "auto")) ||
     reasoningEffort !== cardEffort(provider, stored, null) ||
-    (provider !== "apple_fm" && (!validWindow ||
-      (windowTokens ? Number(windowTokens) : null) !== (stored.verifiedWindow?.tokens ?? null))) ||
     !!ollamaPolicy !== !!policy ||
     (ollamaPolicy?.fallback ?? null) !== (policy?.fallback ?? null) ||
     JSON.stringify(ollamaPolicy?.preferences ?? []) !== JSON.stringify(policy?.preferences ?? [])
+  );
+  // Save also stores these fields, but Send does not transmit them.
+  const changed = !!stored && (
+    testSettingsChanged ||
+    serviceLabel.trim() !== (stored.serviceLabel ?? "").trim() ||
+    (provider === "openai_compatible" && serviceKind !== (stored.serviceKind ?? "auto")) ||
+    (provider !== "apple_fm" && (!validWindow ||
+      (windowTokens ? Number(windowTokens) : null) !== (stored.verifiedWindow?.tokens ?? null)))
   );
   const cardComplete = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
   const canSave = cardsRead && cardComplete;

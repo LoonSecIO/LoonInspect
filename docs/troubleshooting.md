@@ -2093,7 +2093,10 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      The Mac answers one model request at a time for every app on it, so another app using Apple
      Intelligence makes this one wait: ask again. If it never answers, the Base URL reaches
      something that is not `fm serve` (`gateway.docker.internal`, for one, answers this way);
-     **Send** on Settings › AI with the same card shows the same sentence.
+     **Send** on Settings › AI shows the timeout followed by the server’s diagnosis.
+   - *No AI request slot became available in time* → LoonInspect was still waiting for a
+     free request slot when the timer expired. Wait for a running request to finish and try
+     again. This message alone says nothing about the model service’s response time.
    - *Another AI request from this account is still running …* → nothing was sent and nothing
      waited: this account already had a question with the model. LoonInspect sends at most two AI
      requests at a time for the whole instance, and one at a time for each account, so that one

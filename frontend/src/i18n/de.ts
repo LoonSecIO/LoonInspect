@@ -2993,8 +2993,8 @@ export const de: Translations = {
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",
     verifiedContext: "Bestätigtes Kontextlimit (Token)",
-    requestTimedOut: "Der Dienst hat nicht rechtzeitig geantwortet. Versuchen Sie es erneut.",
-    serviceUnreachable: "Der Dienst ist nicht erreichbar. Prüfen Sie die Basis-URL und die Netzwerkverbindung.",
+    requestTimedOut: "Die Zeit für die Anfrage ist abgelaufen.",
+    requestFailed: "Die Anfrage ist fehlgeschlagen.",
     needsWrite: "Für diese Aktion benötigen Sie die Berechtigung system:write.",
     needsFlag: "Aktivieren Sie die Funktion ai_features auf dem Server.",
     needsConsent: "Erteilen Sie oben die Einwilligung für KI-Anfragen.",

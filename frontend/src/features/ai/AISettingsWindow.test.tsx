@@ -95,7 +95,7 @@ it.each([[[], "claude-sonnet-5-6"], [["claude-fable-5-2"], "claude-fable-5-2"]])
     }));
   });
 
-async function openCompatible(locale = "en", errorKind?: string) {
+async function openCompatible(locale = "en", errorKind?: string, message = "Network error") {
   localStorage.setItem("locale", locale);
   const card = { provider: "openai_compatible", baseUrl: "http://localhost:11434/v1", model: "stored-model",
     hostReach: "custom", hasKey: true, reasoningEffort: null, updatedAt: "2026-12-20T00:00:00Z", updatedBy: "Operator" };
@@ -105,7 +105,7 @@ async function openCompatible(locale = "en", errorKind?: string) {
     "/system/ai/providers": { entries: [entry], reaches: [], reasoningEfforts: [] },
     "/system/ai/configs": { configs: [card] },
     "/system/ai/test": { ...card, wire: "openai_chat", latencyMs: 10, outcome: errorKind ? "error" : "answered",
-      content: errorKind ? "" : "Test reply", error: errorKind ? { status: null, kind: errorKind, message: "Network error" } : null }
+      content: errorKind ? "" : "Test reply", error: errorKind ? { status: null, kind: errorKind, message } : null }
   };
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
     if (opts?.method === "PUT") {
@@ -121,16 +121,32 @@ async function openCompatible(locale = "en", errorKind?: string) {
 
 afterEach(() => localStorage.removeItem("locale"));
 
+const tls = "TLS certificate verification failed. Check the endpoint certificate, hostname and trust chain.";
+const noSlot = "no AI request slot became available in time";
 it.each([
-  ["en", "timeout", "Send", /did not respond in time/],
-  ["de", "timeout", "Senden", /nicht rechtzeitig/],
-  ["en", "unreachable", "Send", /could not be reached/],
-  ["de", "unreachable", "Senden", /Dienst ist nicht erreichbar/]
-] as const)("explains transport failures in %s without code prefixes", async (locale, kind, send, sentence) => {
-  await openCompatible(locale, kind);
-  fireEvent.click(screen.getByRole("button", { name: send }));
-  await screen.findByText(sentence);
+  ["en", "timeout", noSlot, "The request timed out."],
+  ["de", "timeout", noSlot, "Die Zeit für die Anfrage ist abgelaufen."],
+  ["en", "unreachable", tls, "The request failed."],
+  ["de", "unreachable", tls, "Die Anfrage ist fehlgeschlagen."],
+  ["en", "timeout", "no complete reply within 30 s", "The request timed out."]
+] as const)("explains %s %s failures without losing the diagnosis (%s)", async (locale, kind, detail, message) => {
+  await openCompatible(locale, kind, detail);
+  fireEvent.click(screen.getByRole("button", { name: locale === "de" ? "Senden" : "Send" }));
+  const line = await screen.findByText(text => text.startsWith(message));
+  expect(line.textContent?.toLowerCase()).toContain(detail.toLowerCase());
   expect(screen.queryByText(/^(timeout|unreachable):/)).toBeNull();
+});
+
+it.each(["label", "kind", "limit"])("keeps the unsaved %s badge without claiming Send used that edit", async field => {
+  await openCompatible();
+  if (field === "label") fireEvent.change(screen.getByPlaceholderText("Automatic label"), { target: { value: "Office" } });
+  if (field === "kind") fireEvent.change(screen.getByRole("option", { name: "Ollama" }).closest("select")!, { target: { value: "ollama" } });
+  if (field === "limit") fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "4096" } });
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("Test reply");
+  expect(screen.queryByText(/unsaved when you sent/)).toBeNull();
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
 });
 
 it.each(["en", "de"])("links blocked actions to the missing input in %s", async locale => {

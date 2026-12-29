@@ -3098,8 +3098,8 @@ export const en = {
     appleModelOnly:
       "The Apple card uses only Apple's on-device model, system: Send and Save refuse any other. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the card again with the model system.",
     verifiedContext: "Verified context limit (tokens)",
-    requestTimedOut: "The service did not respond in time. Try again.",
-    serviceUnreachable: "The service could not be reached. Check the base URL and network connection.",
+    requestTimedOut: "The request timed out.",
+    requestFailed: "The request failed.",
     needsWrite: "This action requires the system:write permission.",
     needsFlag: "Enable the ai_features flag on the server.",
     needsConsent: "Grant consent for AI requests above.",
