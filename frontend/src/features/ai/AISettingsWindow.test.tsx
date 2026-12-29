@@ -94,3 +94,39 @@ it.each([[[], "claude-sonnet-5-6"], [["claude-fable-5-2"], "claude-fable-5-2"]])
       method: "PUT", json: expect.objectContaining({ model: "claude-fable-5-2", reasoningEffort: null })
     }));
   });
+
+async function openCompatible(locale = "en", errorKind?: string) {
+  localStorage.setItem("locale", locale);
+  const card = { provider: "openai_compatible", baseUrl: "http://localhost:11434/v1", model: "stored-model",
+    hostReach: "custom", hasKey: true, reasoningEffort: null, updatedAt: "2026-12-20T00:00:00Z", updatedBy: "Operator" };
+  const entry = { ...card, key: "optional", models: [], usesHostReach: true };
+  const reads: Record<string, unknown> = {
+    "/system/data-sharing": { aiInference: true }, "/system/ai/host": { evidence: {} },
+    "/system/ai/providers": { entries: [entry], reaches: [], reasoningEfforts: [] },
+    "/system/ai/configs": { configs: [card] },
+    "/system/ai/test": { ...card, wire: "openai_chat", latencyMs: 10, outcome: errorKind ? "error" : "answered",
+      content: errorKind ? "" : "Test reply", error: errorKind ? { status: null, kind: errorKind, message: "Network error" } : null }
+  };
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+    if (opts?.method === "PUT") {
+      const saved = { ...card, model: "draft-model" };
+      reads["/system/ai/configs"] = { configs: [saved] };
+      return saved;
+    }
+    return reads[path];
+  });
+  render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+  return screen.findByDisplayValue(card.model);
+}
+
+afterEach(() => localStorage.removeItem("locale"));
+
+it.each([
+  ["en", "timeout", "Send", /did not respond in time/],
+  ["de", "unreachable", "Senden", /Dienst ist nicht erreichbar/]
+] as const)("explains transport failures in %s without code prefixes", async (locale, kind, send, sentence) => {
+  await openCompatible(locale, kind);
+  fireEvent.click(screen.getByRole("button", { name: send }));
+  await screen.findByText(sentence);
+  expect(screen.queryByText(/^(timeout|unreachable):/)).toBeNull();
+});

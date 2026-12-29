@@ -184,8 +184,6 @@ function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => str
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
-const errorLine = (error: TestError) => (error.status === null ? `${error.kind}: ${error.message}` : error.message);
-
 /** Why the Ollama preview chose the model it names, or chose none. */
 function previewReason(reason: string, de: boolean): string {
   const reasons: Record<string, string> = {
@@ -222,6 +220,13 @@ function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading,
  */
 export function AISettingsPage() {
   const { t, locale } = useLocale();
+  function errorLine(error: TestError) {
+    if (error.status === null) {
+      if (error.kind === "timeout") return t.ai.requestTimedOut;
+      if (error.kind === "unreachable") return t.ai.serviceUnreachable;
+    }
+    return error.message;
+  }
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
 
@@ -955,7 +960,7 @@ export function AISettingsPage() {
                 disabled={cardsLocked}
                 onChange={() => providers && selectCard(providers, detection, candidate)}
               />
-              <span className="flex items-start justify-between gap-2">
+              <span className="flex flex-wrap items-start justify-between gap-2">
                 <span className="text-sm font-medium">{t.ai.providerLabels[candidate]}</span>
                 {saved[candidate] && (
                   <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
@@ -1005,20 +1010,20 @@ export function AISettingsPage() {
         />
       )}
 
-      <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="font-medium">{de ? "Dienstname für KI-Aktivität" : "Service label for AI Activity"}</span>
           <Input value={serviceLabel} maxLength={64} disabled={!canWrite || cardsLocked} placeholder={de ? "Automatischer Name" : "Automatic label"} onChange={event => setServiceLabel(event.target.value)} />
           <span className="block text-xs text-muted-foreground">{de ? "Optionaler kurzer Name, keine URL. Neue Aufrufe erhalten diesen Namen; ältere behalten ihren bisherigen Namen." : "Optional short name, without a URL. New calls use this label; historical calls keep their recorded label."}</span>
         </label>
         {provider === "openai_compatible" && <label className="space-y-1 text-sm"><span className="block font-medium">{de ? "Art des Dienstes" : "Service type"}</span>
-          <select className="rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
+          <select className="block w-full min-w-0 rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
             <option value="auto">{de ? "Automatisch" : "Automatic"}</option><option value="openai">OpenAI</option><option value="ollama">Ollama</option>
             <option value="compatible">{de ? "Anderer kompatibler Dienst" : "Another compatible service"}</option>
           </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Mit Ollama kann Erklären das aktive Kontextlimit eines festen Modells abfragen." : "Identifies the service in AI Activity. Choose Ollama to let Explain check the active context limit of a pinned model."}</span>
         </label>}
       </div>
 
-      <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
           <Input value={baseUrl} disabled={reloadingCard} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
@@ -1049,7 +1054,7 @@ export function AISettingsPage() {
             <div className="space-y-2">
               <label>
                 {de ? "Modellauswahl" : "Model selection"}{" "}
-                <select
+                <select className="block w-full min-w-0 max-w-full rounded-md border bg-background p-2"
                   disabled={reloadingCard} value={preferLoaded ? "loaded" : "pinned"}
                   onChange={(e) => setPreferLoaded(e.target.value === "loaded")}
                 >
