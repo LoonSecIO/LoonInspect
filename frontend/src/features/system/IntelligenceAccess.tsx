@@ -31,9 +31,23 @@ export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
   }, [copy.loadFailed]);
 
   async function perform(action: "activate" | "rotate" | "refresh" | "disconnect") {
+    let activation = secret.trim();
+    if (action === "activate" && activation.startsWith("{")) {
+      // Only the one-time secret leaves this form. The issuer's references stay in the file.
+      try {
+        const handoff = JSON.parse(activation);
+        if (typeof handoff.activation_secret !== "string" || !/^loon_act_[A-Za-z0-9_-]{43}$/.test(handoff.activation_secret)) {
+          throw new Error();
+        }
+        activation = handoff.activation_secret;
+      } catch {
+        setSecret("");
+        setError(copy.invalidFile);
+        return;
+      }
+    }
     setBusy(true);
     setError(null);
-    const activation = secret;
     setSecret("");
     try {
       setAccess(await apiRequest<Access>(`/system/intelligence/${action}`, {
@@ -54,7 +68,7 @@ export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
   return <section className="space-y-3 rounded-md border p-4" aria-label={copy.paidTitle}>
     <h2 className="font-semibold">{copy.paidTitle}</h2>
     <p className="text-sm text-muted-foreground">{copy.description}</p>
-    <dl className="grid grid-cols-2 gap-2 text-sm">
+    <dl className="grid gap-2 text-sm sm:grid-cols-2 [&_dd]:min-w-0 [&_dd]:break-words [&_dt]:text-muted-foreground">
       <dt>{copy.state}</dt><dd>{state}</dd>
       <dt>{copy.credential}</dt><dd>{access.credentialPresent ? copy.present : copy.none}</dd>
       <dt>{copy.until}</dt><dd>{displayTime(access.updatesUntil)}</dd>
@@ -68,11 +82,12 @@ export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
     {(error || access.error) && <p role="alert" className="text-sm text-destructive">{error || access.error}</p>}
     {canWrite && <>
       <label className="block text-sm" htmlFor="intelligence-activation">{copy.activation}</label>
-      <input id="intelligence-activation" type="password" autoComplete="off" value={secret}
+      <input id="intelligence-activation" type="password" autoComplete="off" aria-describedby="activation-help" value={secret}
         onChange={(event) => setSecret(event.target.value)} disabled={busy}
         className="w-full rounded-md border bg-background px-3 py-2" />
+      <p id="activation-help" className="text-xs text-muted-foreground">{copy.activationHelp}</p>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || !secret} onClick={() => void perform("activate")}>{copy.activate}</Button>
+        <Button disabled={busy || !secret.trim()} onClick={() => void perform("activate")}>{copy.activate}</Button>
         <Button variant="outline" disabled={busy || !access.credentialPresent}
           onClick={() => void perform("refresh")}>{copy.refreshNow}</Button>
         <Button variant="outline" disabled={busy || !access.credentialPresent}

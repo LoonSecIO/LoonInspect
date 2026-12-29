@@ -3375,7 +3375,7 @@ line's `cause` names it. Find the sentence:
 
 ## Paid intelligence preview (#622)
 
-Settings > Intelligence Access separates paid update access from upload consent. The
+Settings > Intelligence Access separates licensed feed updates from upload consent. The
 sidebar lists it, for accounts that can read system settings, where the instance offers
 this preview or [contribution receipts](#contribution-receipts-622), and, for
 administrators, while this organization holds a case (a coverage request or match
@@ -3399,9 +3399,13 @@ inventory sharing.
   name; set the operator-confirmed staging origin for a pilot against staging.
   `https://api.loonsec.io` is not yet that service and answers `403` until the name is
   reclaimed. Endpoint redirects are refused.
-- **Activation:** enter the one-time `loon_act_` secret from support. It is sent
-  only with protocol/client version, not inventory or submission identity. The
-  returned paid credential is encrypted using this instance's `ENCRYPTION_KEY` and
+- **Activation.** For a paid or complimentary license, paste the one-time `loon_act_`
+  secret from Support or, from 1.11.0, the contents of the license JSON file. Choose
+  **Activate and refresh** within seven days of issue. The browser extracts the secret
+  locally. Activation sends only that secret and the protocol and client versions.
+  A complimentary license authorizes updates through its agreed end date with no
+  renewal grace. Older apps show it as *Trial* and accept the raw secret. The
+  returned credential is encrypted using this instance's `ENCRYPTION_KEY` and
   never returned to the browser. A successful activation immediately attempts a
   refresh. A lost response can consume the activation without saving its result;
   obtain a new activation from support rather than repeatedly reusing it.
