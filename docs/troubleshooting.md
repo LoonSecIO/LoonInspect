@@ -2520,6 +2520,18 @@ and a page reload. Report the connection's `id`, the row from
 
 
 ## 13. "Settings › AI is missing, or says AI features are off"
+**Testing a saved endpoint in 1.11.0.** Open its card under **Settings › AI**. Leave
+the API key blank, enter a short prompt and select **Test with saved key**. **Load
+models** can also use that key. The server checks the saved address and revision.
+If another administrator changed the card, reload the page. If you changed the
+address, enter the key for that address. Typing a new key tests it without replacing
+the saved one until you choose **Save**. AI features and AI-inference consent are
+required for the test.
+
+**Reply limit reached** means the test reply used its token budget and may be
+incomplete. Ask for a shorter answer. This label also applies to the built-in Apple
+model. Explain discards a capped reply and reports `budget_exhausted`.
+
 
 One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
 **AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address
@@ -2607,11 +2619,22 @@ If the card cannot load Explain settings, reload Settings › AI. During an upgr
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
 In the **Apple silicon Mac app**, open **Settings › AI › Endpoint** and select **Apple
-Foundation Models**. Start `fm serve` on the Mac, use `http://127.0.0.1:1976/v1` with
-model `system`, then click **Save** under Endpoint. Return to **Inventory summaries**,
+Foundation Models**. In 1.11.0, select **Built-in** to use the system model directly.
+Enable Apple Intelligence on the Mac. To use the server instead, select **fm serve**,
+start `fm serve` in the same macOS account and use `http://127.0.0.1:1976/v1` with
+model `system`. Existing server cards keep their setting. Containers use the server
+through the configured host address. Click **Save** and let the new connection finish
+its own requirements check. Return to **Inventory summaries**,
 select Apple, enable summaries, and click **Save inventory settings**. The inventory
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
+
+**Built-in checks.** When available, the helper reads the model's context size
+directly. With the older build SDK, a synthetic prompt runs through the same queue
+as other Apple requests and appears in AI Activity. Neither check uses inventory.
+If the app cannot verify the count or reports missing token usage, update the Mac app
+and check again, or switch to **fm serve** and save. After a macOS minor update, check
+the requirements again before retrying a summary.
 
 **Check requirements.** The button keeps the keyboard's place while the context window
 is measured, and a second press while it measures sends nothing. *Measuring the context
@@ -3375,7 +3398,7 @@ line's `cause` names it. Find the sentence:
 
 ## Paid intelligence preview (#622)
 
-Settings > Intelligence Access separates paid update access from upload consent. The
+Settings > Intelligence Access separates licensed feed updates from upload consent. The
 sidebar lists it, for accounts that can read system settings, where the instance offers
 this preview or [contribution receipts](#contribution-receipts-622), and, for
 administrators, while this organization holds a case (a coverage request or match
@@ -3399,9 +3422,13 @@ inventory sharing.
   name; set the operator-confirmed staging origin for a pilot against staging.
   `https://api.loonsec.io` is not yet that service and answers `403` until the name is
   reclaimed. Endpoint redirects are refused.
-- **Activation:** enter the one-time `loon_act_` secret from support. It is sent
-  only with protocol/client version, not inventory or submission identity. The
-  returned paid credential is encrypted using this instance's `ENCRYPTION_KEY` and
+- **Activation.** For a paid or complimentary license, paste the one-time `loon_act_`
+  secret from Support or, from 1.11.0, the contents of the license JSON file. Choose
+  **Activate and refresh** within seven days of issue. The browser extracts the secret
+  locally. Activation sends only that secret and the protocol and client versions.
+  A complimentary license authorizes updates through its agreed end date with no
+  renewal grace. Older apps show it as *Trial* and accept the raw secret. The
+  returned credential is encrypted using this instance's `ENCRYPTION_KEY` and
   never returned to the browser. A successful activation immediately attempts a
   refresh. A lost response can consume the activation without saving its result;
   obtain a new activation from support rather than repeatedly reusing it.
@@ -4993,7 +5020,9 @@ app build, and backend build separate, and Copy includes all three.
 
 ### Missing macOS adoption or eligibility evidence
 
-Open Posture → macOS and select the reporting date in UTC. Counts carry the latest retained inventory forward for each Mac. The device history shows when Jamf reported each version and build. A blank interval before the first observation has no inventory evidence. Check that the collection reads Hardware and Operating System.
+In **Posture › macOS versions**, select the reporting date in UTC. Choose a version below the chart to filter the Macs for that day. The list wraps and scrolls inside the chart. Select **Group by macOS family** to combine patch releases, including separate families for 10.14 and 10.15. Choosing a bar segment sets both the day and the filter. Choose **All** to clear the version filter.
+
+Counts carry the latest retained inventory forward for each Mac. The device history shows when Jamf reported each version and build. A blank interval before the first observation has no inventory evidence. Check that the collection reads Hardware and Operating System.
 
 The release markers and hardware catalog use the [SOFA macOS feed maintained by Mac Admins Open Source](https://sofa.macadmins.io/). The SOFA timestamp identifies the local compatibility catalog used for the selected day. An administrator can refresh the catalog on the macOS page. Check outbound HTTPS to sofafeed.macadmins.io and write access to SOFA_CACHE_DIR if refresh fails. Historical days before the earliest retained catalog have unknown eligibility.
 
@@ -7372,11 +7401,15 @@ beside each status here.
    - *AI features or AI-inference consent is off* (409, `ai_off`): every AI feature needs both. Turn
      on **AI features** on **Settings › Feature Flags** (§13), and grant AI-inference consent on
      **Settings › AI**.
-   - *The agent needs a saved OpenAI-compatible card with one of its listed models…* (409,
-     `no_card`): no OpenAI-compatible card is saved. The agent runs on that card alone, whichever
-     card the other AI features use. An administrator saves one under **Settings › AI**, with one of
-     the agent's two models (step 3).
-   - *The agent runs only on a model on this machine or a private network…* (409, `card_not_local`):
+   - *Ask needs a saved OpenAI-compatible card.* (409, `no_card`) An administrator saves one
+     under **Settings › AI**. For a local model see step 3.
+   - *Ask could not use this endpoint.* (409, `card_not_local`) For a router, enter its HTTPS
+     base URL and API key, select a pinned model that supports tool calls, and review **Fields Ask
+     can send**. Select **Allow Ask to use this HTTPS router** and save. Ask can send questions and
+     permitted inventory results to that service, which may forward them. A successful test prompt
+     verifies a chat response only. If Ask fails, check tool support and DNS from this instance.
+     Link-local and metadata addresses are refused even when another DNS answer is usable.
+     For a card without that approval,
      the card's address is judged twice when a question is asked. First by its text. Accepted:
      `localhost`; a name ending `.localhost` or `.internal`, such as `host.docker.internal`; and
      an IP address that is loopback or private, such as `127.0.0.1`, `10.1.2.3` or `[::1]`. Any
@@ -7424,8 +7457,8 @@ beside each status here.
 3. **The run ended, and `outcome` is not `answered`.** Read `outcomeLabel`, and `detail` where
    there is one:
    - *Not run: this model is not on the agent's list*, or *Not run: the agent does not use
-     Apple's on-device model*: the card's model is not one of the two the agent was measured on,
-     which `detail` names for the first. Choose one of them on the card and save.
+     Apple's on-device model*. For a local server choose a listed model and save. For a hosted
+     router, follow step 1 and save the model and approval together. Ask requires tool calls.
    - *Answer withheld: it failed the check*: the model wrote an answer and LoonInspect's check of
      it against the tools' results refused it; `refusal` says which check. Nothing the model
      wrote is shown. Ask again, or ask a narrower question.
@@ -7444,7 +7477,7 @@ beside each status here.
      LoonInspect listens at the card's port: a run keeps no sentence that names the card's
      address, and the log has it, after `an agent run's ending named its card's address`.
    - *The model declined*: sending the same question to the same model again is not the fix.
-     Choose the other listed model on the card.
+     Choose another supported model on the card. For a router, review the approval again.
    - *The model's context window filled*: the question and what the tools returned filled the
      model's window. Ask about less at once, or raise the context length the model server
      gives that model.

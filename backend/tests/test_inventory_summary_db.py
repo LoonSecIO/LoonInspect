@@ -978,7 +978,7 @@ async def test_native_apple_endpoint_can_be_saved_then_used_for_inventory(summar
     assert (await ai.host(db)).runtime == "mac_app"
     providers = {entry.provider: entry for entry in (await ai.list_providers(db)).entries}
     apple = providers[Provider.apple_fm]
-    assert (apple.base_url, apple.model, apple.uses_host_reach) == ("http://127.0.0.1:1976/v1", "system", False)
+    assert (apple.base_url, apple.model, apple.uses_host_reach) == ("apple-fm://system", "system", False)
     assert providers[Provider.openai_compatible].base_url == "http://127.0.0.1:11434/v1"
 
     await inventory_summaries.save(inventory_summaries.Options(enabled=False), db)

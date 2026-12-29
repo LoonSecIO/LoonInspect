@@ -33,6 +33,7 @@ export function AppleRequirementsBlock({
   canCheck,
   onCheck,
   locale,
+  builtIn = false,
   automatic = false
 }: {
   reading: AppleReading;
@@ -42,8 +43,9 @@ export function AppleRequirementsBlock({
   locale: Locale;
   /** Whether device summaries offer Automatic, which can use another service while this card is unmet. */
   automatic?: boolean;
+  builtIn?: boolean;
 }) {
-  const copy = appleRequirementsCopy(locale);
+  const copy = appleRequirementsCopy(locale, builtIn);
   const requirements = reading && "requirements" in reading ? reading.requirements : null;
   const failure = reading && "failure" in reading ? reading.failure : null;
   // A check that failed can be chosen again, and the button under the keyboard stays a button:

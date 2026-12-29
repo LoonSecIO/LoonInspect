@@ -21,7 +21,7 @@ export function ownWord(table: Record<string, string>, word: string | null): str
 export const askEnglish = {
   title: "Ask",
   intro:
-    "Ask one question about this organization's Macs. A model on this machine or your private network reads the inventory through read-only tools, as you, and LoonInspect writes each fact of the answer from the record it came from. It cannot change anything.",
+    "Ask one question about this organization's Macs. The configured model receives your question and read-only tool results under your permissions. Your administrator can allow an HTTPS router outside your network. LoonInspect checks the facts against the records.",
   kept: "Your question and its answer are kept for 30 days. Only you can read them.",
   questionLabel: "Your question",
   placeholder: "For example: how many Macs are not managed?",
@@ -107,9 +107,9 @@ export const askEnglish = {
     organization_changed: "Your active organization changed. Reload the page before you ask again.",
     ai_off: "AI features or AI-inference consent is off",
     no_card:
-      "The agent needs a saved OpenAI-compatible card with one of its listed models. An administrator adds it under Settings › AI.",
+      "Ask needs a saved OpenAI-compatible card. An administrator adds it under Settings › AI.",
     card_not_local:
-      "The agent runs only on a model on this machine or a private network. The OpenAI-compatible card points somewhere else.",
+      "Ask could not use this endpoint. Under Settings › AI, check the local address or allow Ask on a saved HTTPS router with an API key and a pinned model.",
     own_run: "Your last question is still being answered. Wait for it or stop it, then ask again.",
     other_run:
       "The agent is answering another question. It takes one at a time, and each ends within 120 seconds. Ask again then.",
@@ -134,7 +134,7 @@ export type AskCopy = typeof askEnglish;
 export const askGerman: AskCopy = {
   title: "Fragen",
   intro:
-    "Stellen Sie eine Frage zu den Macs dieser Organisation. Ein Modell auf diesem Rechner oder in Ihrem privaten Netz liest das Inventar über Nur-Lese-Werkzeuge, mit Ihren Berechtigungen, und LoonInspect schreibt jeden Fakt der Antwort aus dem Datensatz, aus dem er stammt. Ändern kann es nichts.",
+    "Stellen Sie eine Frage zu den Macs dieser Organisation. Das gewählte Modell erhält Ihre Frage und nur lesend abgerufene Ergebnisse mit Ihren Berechtigungen. Ein Administrator kann einen externen HTTPS-Router zulassen. LoonInspect prüft die Fakten anhand der Datensätze.",
   kept: "Ihre Frage und die Antwort werden 30 Tage aufbewahrt. Nur Sie können sie lesen.",
   questionLabel: "Ihre Frage",
   placeholder: "Zum Beispiel: Wie viele Macs werden nicht verwaltet?",
@@ -224,9 +224,9 @@ export const askGerman: AskCopy = {
     organization_changed: "Ihre aktive Organisation hat sich geändert. Laden Sie die Seite neu, bevor Sie erneut fragen.",
     ai_off: "KI-Funktionen oder die Einwilligung zur KI-Inferenz sind aus",
     no_card:
-      "Der Agent braucht eine gespeicherte OpenAI-kompatible Karte mit einem seiner gelisteten Modelle. Eine Administratorin oder ein Administrator fügt sie unter Einstellungen › KI hinzu.",
+      "Der Agent braucht eine gespeicherte OpenAI-kompatible Karte. Eine Administratorin oder ein Administrator fügt sie unter Einstellungen › KI hinzu.",
     card_not_local:
-      "Der Agent läuft nur mit einem Modell auf diesem Rechner oder in einem privaten Netz. Die OpenAI-kompatible Karte zeigt auf eine andere Adresse.",
+      "Fragen kann diesen Endpunkt nicht verwenden. Unter Einstellungen › KI die lokale Adresse prüfen oder den HTTPS-Router mit API-Schlüssel und festem Modell für Fragen zulassen.",
     own_run: "Ihre letzte Frage wird noch beantwortet. Warten Sie darauf oder stoppen Sie sie, und fragen Sie dann erneut.",
     other_run:
       "Der Agent beantwortet gerade eine andere Frage. Er nimmt jeweils nur eine an, und jede endet innerhalb von 120 Sekunden. Fragen Sie danach erneut.",

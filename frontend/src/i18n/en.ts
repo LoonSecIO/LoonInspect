@@ -75,27 +75,29 @@ export const en = {
   fleetPlanning: fleetPlanningEnglish,
   fleetDetail: fleetDetailEnglish,
   intelligence: {
-    title: "Intelligence access", description: "Paid access works without sharing inventory. Activation never changes your sharing choice.",
-    pageDescription: "How this instance keeps vulnerability intelligence current. Paid access and community sharing are separate routes; neither turns the other on or off, and held intelligence stays usable when updates stop.",
-    paidTitle: "Paid access",
-    notEnabled: "Paid access is not enabled in this instance's configuration.",
+    title: "Intelligence access", description: "A paid or complimentary license lets you download the vulnerability feed with inventory sharing off. Activation leaves your current sharing choice unchanged.",
+    pageDescription: "Keep vulnerability data current with a license or community contributions. Downloaded data stays available when updates stop.",
+    paidTitle: "Vulnerability feed license",
+    notEnabled: "Feed licenses are disabled here. Ask the instance administrator to check INTELLIGENCE_ACCESS, VULN_RELEASE_RETENTION and VULN_TENANT_SELECTION.",
     // Data sharing's link to this page names the routes on here (#706).
     pointer: {
-      paid: "Paid intelligence access has its own page:",
+      paid: "Activate a vulnerability feed license without sharing inventory in",
       receipts: "Contribution receipts, which a consenting exchange earns, have their own page:",
-      both: "Paid intelligence access and contribution receipts have their own page:"
+      both: "Manage feed licenses and contribution receipts in"
     },
     state: "Last reported access", credential: "Stored credential", present: "Present (redacted)", none: "Not available",
-    until: "Updates authorized until", attempt: "Last update attempt", refresh: "Last completed paid refresh",
+    until: "Updates authorized until", attempt: "Last update attempt", refresh: "Last completed feed refresh",
     source: "Selected source as of", selected: "Selected corpus", activation: "One-time activation secret",
-    activate: "Activate and refresh", refreshNow: "Refresh now", rotate: "Rotate credential", disconnect: "Stop paid updates locally",
+    activationHelp: "Paste the one-time secret or the contents of the license JSON file from Support. Only the secret is submitted. Activate within seven days of issue.",
+    invalidFile: "This file has no valid activation secret. Paste the original license JSON or the one-time secret from Support.",
+    activate: "Activate and refresh", refreshNow: "Refresh now", rotate: "Rotate credential", disconnect: "Stop licensed updates locally",
     freshness: "A recent refresh does not prove the publisher's data is current. Unknown applications are not clean; held assessments remain usable when updates stop.",
-    disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the paid bearer credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
-    recovery: "Stopping locally keeps downloaded intelligence and does not cancel your purchase. A lost activation or rotation response may require a new activation from support.",
+    disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the license credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
+    recovery: "Stopping locally keeps downloaded intelligence and does not cancel the license. A lost activation or rotation response may require a new activation from support.",
     loadFailed: "Intelligence access could not be loaded. Reload or contact support.", failed: "The access operation failed. Retry or contact support.",
-    states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", cancelled: "Cancelled; paid term remains",
+    states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", complimentary: "Complimentary", cancelled: "Cancelled, current term remains",
       grace: "Renewal grace", extended: "Staff extension", expired: "Expired", revoked: "Revoked",
-      credential_invalid: "Credential invalid or retired", disconnected: "Paid updates stopped locally", unknown: "Unknown" },
+      credential_invalid: "Credential invalid or retired", disconnected: "Licensed updates stopped locally", unknown: "Unknown" },
     // #622: the contribution route beside paid access. Presence, dates and progress; never the receipt itself.
     contribution: {
       title: "Community contribution",
@@ -3039,7 +3041,7 @@ export const en = {
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
     detectionHeading: "Where LoonInspect runs",
     nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
-    nativeAppleHelp: "Start fm serve in this macOS user account and use the system model. LoonInspect sends nothing to an fm serve another account started.",
+    nativeAppleHelp: "Choose the built-in model on this Mac or connect to fm serve.",
     listedModels: "Models from this endpoint",
     chooseListedModel: "Choose a listed model",
     modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",
@@ -3150,7 +3152,7 @@ export const en = {
     saveFailed: "Could not update the consent.",
     // Saved cards — what the Changes Prompt bar dials. The key is never read back, so
     // the field says one is there instead of showing it.
-    keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
+    keySaved: "Leave blank to keep the saved key. Tests and model requests use it only at the saved address.",
     unsavedPill: "Unsaved changes",
     testedDraft: "This test used settings that were unsaved when you sent it.",
     savedPill: "Saved",

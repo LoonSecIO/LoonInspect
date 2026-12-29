@@ -13,7 +13,7 @@ both is the whole security story and is not to be reshuffled:
 3. the adapter dials through its one bounded door, and whatever it says is bounded
    in turn.
 
-The key travels browser → this process → the endpoint and nowhere else: it is not
+A key comes from the request or the matching saved card and goes only to that endpoint. It is never
 logged, not audited, not echoed. Every model call in this product is made here in
 Python, never by the browser (Kyle, 2026-09-05).
 
@@ -40,6 +40,7 @@ from app.ai.host_detect import is_native_mac_app, read_host_detection
 from app.ai.providers import (
     ANTHROPIC_MODELS,
     APPLE_FM_MODELS,
+    BUILTIN_APPLE,
     DEFAULTS,
     IMPLEMENTED_REACH,
     WIRE_FOR,
@@ -67,6 +68,7 @@ from app.core.ai_configs import (
     list_configs,
     save_config,
     saved_config,
+    saved_test_key,
 )
 from app.core.ai_usage import RETENTION_DAYS, accepted, recorder, usage_report
 from app.core.audit import AuditAction, audit
@@ -211,6 +213,10 @@ async def judged_endpoint(
     ``carries_key`` is whether a key will travel with the request, sent or stored: the
     required-key rule and the plain-http rule are both about that, never its value."""
     defaults = DEFAULTS[provider]
+    if base_url == BUILTIN_APPLE:
+        if provider is not Provider.apple_fm or not is_native_mac_app() or carries_key:
+            raise HTTPException(422, "Built-in Apple Foundation Models needs the Mac app and no API key. Use fm serve in Docker.")
+        return defaults.wire, BUILTIN_APPLE, BUILTIN_APPLE, None
     if defaults.key == "required" and not carries_key:
         raise HTTPException(status_code=422, detail=f"{provider.value} needs an API key")
 
@@ -235,7 +241,7 @@ async def selected_window(db, config, selection, base, destination, host, transp
     if apple_model_refused(provider, model):
         return None
     window = selection.get("contextTokens")
-    if window is None and selection["reason"] == "pinned":
+    if window is None and selection["reason"] == "pinned" and base != BUILTIN_APPLE:
         admit = metadata_admission(db, AI_MODEL_LISTING_FEATURE, destination)
 
         async def admit_window():
@@ -283,13 +289,20 @@ async def list_providers(db: AsyncSession = Depends(get_db)) -> ProvidersOut:
     """What the cards fill in, served rather than duplicated in the SPA so there is
     one table (``app.ai.providers``). Behind the flag, like everything else in the area."""
     await _flag_or_409(db, AI_PROVIDER_TABLE_FEATURE)
+    from app.agent.run import ask_fields
+
     native = is_native_mac_app()
     return ProvidersOut(
+        ask_fields=ask_fields(),
         entries=[
             ProviderEntryOut(
                 provider=d.provider,
                 wire=d.wire,
-                base_url=d.base_url.format(host="127.0.0.1") if native else default_base_url(d.provider),
+                base_url=BUILTIN_APPLE
+                if native and d.provider is Provider.apple_fm
+                else d.base_url.format(host="127.0.0.1")
+                if native
+                else default_base_url(d.provider),
                 model=d.model,
                 key=d.key,
                 reasoning_effort=d.reasoning_effort,
@@ -334,6 +347,28 @@ async def host(db: AsyncSession = Depends(get_db)) -> HostDetectionOut:
     )
 
 
+async def _test_key(db: AsyncSession, payload: AITestIn | AIModelsIn) -> str | None:
+    """A draft may borrow a saved key only for the exact card the operator saw."""
+    _bounded_key(payload.api_key)
+    if payload.saved_key_updated_at is None:
+        return payload.api_key
+    if payload.api_key is not None or payload.provider is Provider.apple_fm:
+        raise HTTPException(422, "Choose either a new API key or the saved key for this provider.")
+    key = await saved_test_key(
+        db,
+        payload.provider,
+        payload.base_url.strip().rstrip("/"),
+        payload.host_reach,
+        payload.saved_key_updated_at,
+        discovery=isinstance(payload, (AITestIn, OllamaPreviewIn)) and payload.ollama_policy is not None,
+    )
+    if not key:
+        raise HTTPException(
+            409, "The saved key does not match this endpoint or the card changed. Reload Settings › AI or enter a new key."
+        )
+    return key
+
+
 @router.post(
     "/models",
     response_model=AIModelsOut,
@@ -342,9 +377,9 @@ async def host(db: AsyncSession = Depends(get_db)) -> HostDetectionOut:
 async def list_endpoint_models(payload: AIModelsIn, db: AsyncSession = Depends(get_db)) -> AIModelsOut:
     """What the endpoint says it serves, to fill the model field's suggestions. A POST
     because the body carries the key; nothing is stored."""
-    _bounded_key(payload.api_key)
+    api_key = await _test_key(db, payload)
     wire, base_url, destination, host_header = await judged_endpoint(
-        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
+        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(api_key)
     )
 
     # The gate, declared honestly: nothing of the fleet leaves, and the row says so.
@@ -355,7 +390,15 @@ async def list_endpoint_models(payload: AIModelsIn, db: AsyncSession = Depends(g
 
     started = time.monotonic()
     try:
-        models = await list_models(wire, base_url, payload.api_key, host_header=host_header, transport=transport_override)
+        models = await list_models(wire, base_url, api_key, host_header=host_header, transport=transport_override)
+        if (
+            payload.saved_key_updated_at
+            and api_key
+            and any(api_key in item.id or api_key in (item.label or "") for item in models)
+        ):
+            raise AdapterError(
+                "malformed", "The endpoint returned a credential in its model list. Check the service and rotate the key."
+            )
     except AdapterError as exc:
         latency_ms = int((time.monotonic() - started) * 1000)
         audit(
@@ -403,11 +446,11 @@ async def list_endpoint_models(payload: AIModelsIn, db: AsyncSession = Depends(g
     dependencies=[Depends(require(Permission.SYSTEM_WRITE))],
 )
 async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -> AITestOut:
-    _bounded_key(payload.api_key)
+    api_key = await _test_key(db, payload)
     _effort_accepted(payload.provider, payload.reasoning_effort)
     _model_accepted(payload.provider, payload.model)
     wire, base_url, destination, host_header = await judged_endpoint(
-        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
+        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(api_key)
     )
     if payload.provider is Provider.apple_fm:
         # Apple's three requirements, judged for the endpoint this test names against the measurement
@@ -425,9 +468,11 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
         base=base_url,
         destination=destination,
         host=host_header,
-        key=payload.api_key,
+        key=api_key,
         transport=transport_override,
     )
+    if payload.saved_key_updated_at and payload.ollama_policy and api_key and api_key in str(selection):
+        raise HTTPException(502, "The endpoint returned a credential during discovery. Check the service and rotate the key.")
     model = selected(selection)
     if payload.ollama_policy and payload.expected_model and payload.expected_model != model:
         raise HTTPException(409, "The loaded model changed. Preview the selection again before sending the test.")
@@ -452,7 +497,8 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
         base_url=base_url,
         model=model,
         prompt=payload.prompt,
-        api_key=payload.api_key,
+        api_key=api_key,
+        guard_key_echo=payload.saved_key_updated_at is not None,
         reasoning_effort=payload.reasoning_effort,
         max_tokens=payload.max_tokens,
         host_header=host_header,
@@ -525,6 +571,7 @@ def config_out(config: SavedConfig) -> AIConfigOut:
         model=config.model,
         reasoning_effort=config.reasoning_effort,
         has_key=config.has_key,
+        allow_ask=config.allow_ask,
         updated_at=config.updated_at,
         updated_by=config.updated_by,
         verified_window=matching_window(config, config.base_url, config.model, host),
@@ -620,6 +667,17 @@ async def save_provider_config(
     if has_key and not payload.api_key and base_url != stored.base_url:
         _refuse_key_move(provider, destination)
 
+    if payload.allow_ask and (
+        provider is not Provider.openai_compatible
+        or not base_url.startswith("https://")
+        or not has_key
+        or payload.ollama_policy is not None
+        or not payload.model.strip()
+        or payload.model in APPLE_FM_MODELS
+    ):
+        raise HTTPException(
+            422, "To allow Ask on a router, choose OpenAI-compatible, HTTPS, a pinned tool-calling model and an API key."
+        )
     validate_policy(provider, base_url, payload.ollama_policy)
     window = payload.verified_window
     if window and (
@@ -641,6 +699,7 @@ async def save_provider_config(
             reasoning_effort=payload.reasoning_effort,
             api_key=payload.api_key,
             clear_key=payload.clear_key,
+            allow_ask=payload.allow_ask,
             verified_window={**window.model_dump(), "base_url": base_url} if window else None,
             # The Apple card's window is a measurement, never the client's to set or to clear: a Save
             # that keeps the endpoint keeps it, and one that moves the endpoint drops it (`save_config`).
@@ -663,6 +722,7 @@ async def save_provider_config(
         destination=destination,
         model=config.model,
         has_key=config.has_key,
+        **({"allow_ask": True} if config.allow_ask else {}),
     )
     return config_out(config)
 
@@ -729,7 +789,7 @@ async def _apple_reading(db: AsyncSession, measurement_error: str | None = None)
         card = apple_requirements.card_of(stored.base_url, stored.host_reach, stored.model)
     else:
         defaults = DEFAULTS[Provider.apple_fm]
-        base = defaults.base_url.format(host="127.0.0.1") if is_native_mac_app() else default_base_url(Provider.apple_fm)
+        base = BUILTIN_APPLE if is_native_mac_app() else default_base_url(Provider.apple_fm)
         card = apple_requirements.card_of(base, None, defaults.model)
     requirements = await apple_requirements.judge(card, stored.verified_window if stored else None)
     return _requirements_out(stored is not None, requirements, measurement_error)
@@ -834,11 +894,11 @@ async def ai_activity_live(db: AsyncSession = Depends(get_db)):
 @router.post("/ollama/preview", dependencies=[Depends(require(Permission.SYSTEM_WRITE))])
 async def preview_ollama(payload: OllamaPreviewIn, db: AsyncSession = Depends(get_db)):
     await _flag_or_409(db, "ollama_model_selection")
-    _bounded_key(payload.api_key)
+    api_key = await _test_key(db, payload)
     _, base, destination, host = await judged_endpoint(
-        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
+        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(api_key)
     )
-    return await select_model(
+    selection = await select_model(
         db,
         provider=payload.provider,
         pinned=payload.model,
@@ -846,7 +906,10 @@ async def preview_ollama(payload: OllamaPreviewIn, db: AsyncSession = Depends(ge
         base=base,
         destination=destination,
         host=host,
-        key=payload.api_key,
+        key=api_key,
         transport=transport_override,
         preview=True,
     )
+    if payload.saved_key_updated_at and payload.ollama_policy and api_key and api_key in str(selection):
+        raise HTTPException(502, "The endpoint returned a credential during discovery. Check the service and rotate the key.")
+    return selection

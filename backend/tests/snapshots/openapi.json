@@ -4,6 +4,11 @@
       "AIConfigIn": {
         "description": "A card's Save. The provider is the path.",
         "properties": {
+          "allowAsk": {
+            "default": false,
+            "title": "Allowask",
+            "type": "boolean"
+          },
           "apiKey": {
             "anyOf": [
               {
@@ -133,6 +138,11 @@
       },
       "AIConfigOut": {
         "properties": {
+          "allowAsk": {
+            "default": false,
+            "title": "Allowask",
+            "type": "boolean"
+          },
           "baseUrl": {
             "title": "Baseurl",
             "type": "string"
@@ -359,6 +369,18 @@
           },
           "provider": {
             "$ref": "#/components/schemas/Provider"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -503,6 +525,18 @@
               }
             ],
             "title": "Reasoningeffort"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -10287,6 +10321,18 @@
           },
           "provider": {
             "$ref": "#/components/schemas/Provider"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -13142,6 +13188,13 @@
       },
       "ProvidersOut": {
         "properties": {
+          "askFields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Askfields",
+            "type": "array"
+          },
           "entries": {
             "items": {
               "$ref": "#/components/schemas/ProviderEntryOut"
@@ -13165,6 +13218,7 @@
           }
         },
         "required": [
+          "askFields",
           "entries",
           "reaches",
           "reasoningEfforts"
@@ -22947,6 +23001,22 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Family"
             }
           },
           {

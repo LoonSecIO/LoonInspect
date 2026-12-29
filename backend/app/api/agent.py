@@ -13,11 +13,12 @@ own: a run reads with the read permissions its person holds, and a person with n
 the person: a second factor owed and no read permission are answered before the AI switches, the
 card and the place are read, so someone who may not ask learns nothing of them.
 
-**Where the model is.** Only the OpenAI-compatible card, at this machine or a private network, by
+**Where the model is.** The OpenAI-compatible card defaults to this machine or a private network, by
 two rules that are the product's own and are called as they stand. `app.core.egress` judges the
 card's host as it is written. `app.core.local_inference.pinned_address` then looks the name up,
 once, when the question is asked: every address it answers with must be this machine's or a private
-network's, and one of them is the address the run dials, for its model selection and for every
+network's. An explicitly approved, keyed HTTPS router can also resolve to public addresses.
+One checked address is the address the run dials for its model selection and for every
 model call, whatever the name answers later. A call to a pinned address uses no proxy named in the
 environment. Nothing here judges an address, and no sentence that names the card's address is
 stored on a run or shown to the person who asked.
@@ -82,7 +83,7 @@ from app.core.auth import (
 from app.core.database import get_db, session_for_tenant
 from app.core.egress import BlockedBaseUrl, _is_local_host
 from app.core.feature_flags import AGENT_FLAG
-from app.core.local_inference import pinned_address
+from app.core.local_inference import pinned_address, pinned_router_address
 from app.core.ollama import select_model, selected
 from app.core.sharing import get_or_create_settings
 from app.mcp.dispatch import Dispatcher
@@ -103,11 +104,10 @@ logger = logging.getLogger(__name__)
 # `app.core.run_grant`'s.
 FLAG_OFF = AGENT_OFF  # also the sentence of a run the switch ended
 ORGANIZATION_CHANGED = "Your active organization changed. Reload the page before you ask again."
-NO_CARD = (
-    "The agent needs a saved OpenAI-compatible card with one of its listed models. An administrator adds it under Settings › AI."
-)
+NO_CARD = "Ask needs a saved OpenAI-compatible card. An administrator adds it under Settings › AI."
 NOT_LOCAL = (
-    "The agent runs only on a model on this machine or a private network. The OpenAI-compatible card points somewhere else."
+    "Ask could not use this endpoint. Under Settings › AI, check the local address or "
+    "allow Ask on a saved HTTPS router with an API key and a pinned model."
 )
 OWN_RUN = "Your last question is still being answered. Wait for it or stop it, then ask again."
 OTHER_RUN = (
@@ -281,12 +281,18 @@ def _may_ask(principal: Principal) -> None:
 async def _card(db: AsyncSession) -> tuple[Any, str]:
     """The saved card the agent may run on and the one address its run dials, or the refusal. The
     card is read from the database and its name is looked up once; nothing is dialled. A name that
-    cannot be looked up, or that answers with any address that is not this machine's or a private
-    network's, is refused as a card that points somewhere else."""
+    cannot be looked up or fails the applicable address checks is refused before the run starts."""
     provider = Provider.openai_compatible
     if not any(saved.provider == provider.value for saved in await list_configs(db)):
         raise Refused("no_card")
     card = await chosen_config(db, provider)
+    if card.allow_ask:
+        if not card.api_key_encrypted or card.ollama_policy:
+            raise Refused("card_not_local")
+        try:
+            return card, await pinned_router_address(card.base_url)
+        except BlockedBaseUrl:
+            raise Refused("card_not_local") from None
     host = urlsplit(card.base_url).hostname
     if not host or not _is_local_host(host):
         raise Refused("card_not_local")

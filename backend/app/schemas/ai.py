@@ -31,6 +31,7 @@ class AITestIn(BaseModel):
     provider: Provider
     # Omitted means the card's default: docker_desktop for a host-local entry,
     # custom otherwise. Reserved values are refused by name (400).
+    saved_key_updated_at: AwareDatetime | None = None
     expected_model: ModelName | None = None
     ollama_policy: OllamaPolicy | None = None
     host_reach: HostReach | None = None
@@ -69,6 +70,7 @@ class AITestOut(BaseModel):
 
 
 class AIModelsIn(BaseModel):
+    saved_key_updated_at: AwareDatetime | None = None
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     provider: Provider
@@ -127,6 +129,7 @@ class ProvidersOut(BaseModel):
     entries: list[ProviderEntryOut]
     reaches: list[HostReachOut]
     reasoning_efforts: list[str]
+    ask_fields: list[str]
 
 
 class HostDetectionOut(BaseModel):
@@ -217,6 +220,7 @@ class AIConfigIn(BaseModel):
     api_key: str | None = Field(default=None, json_schema_extra={"maxLength": API_KEY_MAX_LENGTH})
     # Removes the stored key. A key sent beside it replaces the stored one instead.
     clear_key: bool = False
+    allow_ask: bool = False
 
 
 class AIConfigOut(BaseModel):
@@ -234,6 +238,7 @@ class AIConfigOut(BaseModel):
     reasoning_effort: str | None
     # Whether a key is stored. The key itself never leaves the server.
     has_key: bool
+    allow_ask: bool = False
     updated_at: datetime | None
     updated_by: str | None
 

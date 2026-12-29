@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 
 from app.ai import host_detect
+from app.ai.providers import BUILTIN_APPLE
 from app.core.ai_configs import list_configs
 from app.core.ai_usage import queue_event
 from app.core.auth import as_utc
@@ -244,6 +245,8 @@ def still_eligible(job, targets):
 async def _can_be_tried(target):
     # A stopped loopback server on the Mac fails account proof before connecting, so it never enters
     # the transport retry cooldown. The adapter still checks again at the wire.
+    if target.base == BUILTIN_APPLE:  # The signed helper has no socket.
+        return True
     address, port = target.address
     local = host_detect.is_native_mac_app() and ip_address(address).is_loopback
     return not local or await host_detect.listening_in_this_account(address, port)

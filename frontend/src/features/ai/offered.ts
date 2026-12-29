@@ -18,7 +18,7 @@ import { PROVIDER_ORDER, type SavedByProvider } from "@/features/ai/savedState";
  * a hint for which offered card opens selected, and it gates nothing in the backend: a call
  * naming `apple_fm` is judged, gated and logged like any other, wherever this runs.
  *
- * The native Apple silicon app reaches the same provider directly over loopback.
+ * The Mac app also offers the built-in framework, which needs no host alias or server.
  *
  * The two cut opposite ways: a card is offered where the reading proves its default can work
  * or this server holds settings for it, a default withheld only where the reading proves it

@@ -401,3 +401,17 @@ async def test_in_the_mac_app_no_fact_is_rendered_or_disclosed_for_a_port_this_a
     assert endpoint.requests == [] and rendered == [] and await _ai_rows(db) == []
     attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
     assert (attempt.outcome, attempt.dispatched_at) == ("listener_unverified", None)
+
+
+async def test_capped_builtin_apple_reply_reaches_explain_as_budget_exhausted(invoke, monkeypatch):
+    from app.ai import adapters
+    from app.ai.providers import BUILTIN_APPLE
+
+    async def capped(operation, body):
+        assert operation == "generate" and body["max_tokens"] > 0
+        reply = {"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}]}
+        return adapters._Reply(200, "application/json", json.dumps(reply).encode())
+
+    monkeypatch.setattr(adapters, "_framework", capped)
+    result = await invoke(lambda _: pytest.fail("HTTP is not used"), serial=True, base=BUILTIN_APPLE)
+    assert result == "budget_exhausted"

@@ -72,7 +72,13 @@ the community-sharing choice. Review it there and under **Settings › Data Shar
 collecting production inventory. Connection secrets are encrypted in the database with a key
 in login Keychain; the database itself is not encrypted by LoonInspect.
 
-An AI card for this Mac — Apple's `fm serve` on 127.0.0.1:1976, Ollama on 127.0.0.1:11434 — names
+In 1.11.0, **Settings › AI › Apple Foundation Models** offers **Built-in** and **fm serve**.
+New Mac cards default to **Built-in**. It runs the system model through the app's signed
+Foundation Models helper without a server or listener. Enable Apple Intelligence on this Mac.
+Existing server cards keep their address. Switching modes requires saving the card and checking
+the context window again. Containers still use **fm serve**.
+
+An AI card using a local server — Apple's `fm serve` on 127.0.0.1:1976, Ollama on 127.0.0.1:11434 — names
 a loopback port, and every user account on the Mac shares loopback: the port is whichever
 account's program holds it. Before each AI request to a loopback address, the app checks that a
 program of its own macOS user account is listening there, and sends nothing otherwise
@@ -80,11 +86,11 @@ program of its own macOS user account is listening there, and sends nothing othe
 Start `fm serve` or the model server in the same user account as LoonInspect.
 
 From 1.8.0 the Apple card needs macOS 27.2 or later, an Apple M2 or newer M-series chip, and a
-measured context window of at least 8,192 tokens on the Mac that runs `fm serve`. Where one is
+measured context window of at least 8,192 tokens on the Mac running the model. Where one is
 missing the card says which, sends nothing, and the other cards stay available. The app reads
 the macOS version and the chip from this Mac, so there is nothing to set: save the card under
-**Settings › AI** and choose **Check requirements**, which measures the window with made-up
-requests that carry nothing from your fleet. After a macOS update that changes the minor
+**Settings › AI** and choose **Check requirements**, which reads the framework capacity when available
+or probes with synthetic input. Neither check uses fleet data. After a macOS update that changes the minor
 version, such as 27.2 to 27.3, choose it again; a patch update such as 27.3 to 27.3.1 keeps the
 measurement. Only a card whose base URL names another machine needs more: the app cannot read
 that Mac, so state its version and chip in `~/Library/Application Support/LoonInspect/.env`

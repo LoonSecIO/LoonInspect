@@ -496,3 +496,40 @@ async def test_worker_interrupted_after_dispatch_can_repeat_only_on_its_original
     assert await service.work_one(tenant, transport=httpx.MockTransport(retry))
     assert len(calls) == 2 and calls[0] == calls[1]
     assert len(await deliveries(db)) == 1
+
+
+async def test_builtin_retry_with_expired_measurement_is_a_configuration_change(summary_db, monkeypatch, real_apple_requirements):
+    from app.ai.providers import BUILTIN_APPLE
+    from app.core import apple_requirements as requirements
+    from app.summaries import dispatch, eligibility
+
+    db, tenant = summary_db
+    version = "27.2"
+
+    async def host_facts(_card):
+        return True, version, "Apple M2"
+
+    pin = eligibility.pinned_address
+
+    async def network_only(url):
+        assert url != BUILTIN_APPLE
+        return await pin(url)
+
+    monkeypatch.setattr("app.api.ai.is_native_mac_app", lambda: True)
+    monkeypatch.setattr(requirements, "host_facts", host_facts)
+    monkeypatch.setattr(eligibility, "pinned_address", network_only)
+    apple = await db.scalar(select(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm"))
+    apple.base_url = BUILTIN_APPLE
+    card = requirements.card_of(apple.base_url, apple.host_reach, apple.model)
+    apple.verified_window = requirements.to_store(card, version, "Apple M2", requirements.Measurement("at_least"))
+    await prepare(db, 1)
+    target = next(t for t in await eligibility.eligible_targets(db) if t.base == BUILTIN_APPLE)
+    job = await db.scalar(select(Job).where(Job.automatic))
+    dispatch.pin_target(job, target)
+    job.attempts = 1
+    await db.commit()
+
+    version = "27.3"
+    assert await service.work_one(tenant, transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP")))
+    await db.refresh(job)
+    assert (job.status, job.reason) == ("dropped", "configuration_changed")
