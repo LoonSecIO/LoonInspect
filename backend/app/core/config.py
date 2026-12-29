@@ -125,8 +125,8 @@ class Settings(BaseSettings):
     # size anywhere, and the same whole-records-only splitting either side of it.
     record_fanout_max_request_bytes: int = 900_000
 
-    # How long a run may go without a heartbeat before the next acquirer reclaims it as
-    # dead. The floor is a device that takes longer than this to process: the sweep beats
+    # How long a run may go without a heartbeat before the next minute tick or acquirer reclaims
+    # it as dead. The floor is a device that takes longer than this to process: the sweep beats
     # every 15s between devices, so five minutes is twenty missed beats, not a slow one.
     # Too low steals the lock from a healthy run; too high is how long a connection stays
     # unsyncable after a hard kill.

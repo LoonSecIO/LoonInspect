@@ -3,7 +3,7 @@ import { corpusLine, inventoryCopy } from "./inventoryCopy";
 import { resultsLink, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
-import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
+import { defaultScope, isConnectionId, scopeJson } from "@/features/catalog/deviceScope";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
@@ -31,11 +31,14 @@ function vulnFilterFrom(params: URLSearchParams): DeviceFilters["vuln"] {
   return value === "findings" || value === "kev" ? value : undefined;
 }
 
-function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
+function filtersFromSearchParams(params: URLSearchParams): DeviceFilters | null {
   const managed = params.get("managed");
   const supervised = params.get("supervised");
+  const ids = params.getAll("mdmConnectionId");
+  if (ids.length > 1 || (ids.length && (!/^\d+$/.test(ids[0]) || !isConnectionId(Number(ids[0]))))) return null;
 
   return {
+    mdmConnectionId: ids.length ? Number(ids[0]) : undefined,
     withAttribute: params.get("withAttribute") ?? undefined,
     deviceScope: params.get("deviceScope") ?? undefined,
     q: params.get("q") ?? undefined,
@@ -58,6 +61,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
 
 function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
+  if (filters.mdmConnectionId !== undefined) params.set("mdmConnectionId", String(filters.mdmConnectionId));
   if (filters.withAttribute !== undefined) params.set("withAttribute", filters.withAttribute);
   if (filters.deviceScope) params.set("deviceScope", scopeJson(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
@@ -94,7 +98,18 @@ export function DevicesPage() {
   const canExport = useHasPermission(PERMISSIONS.DEVICE_READ);
   const back = resultsLink(location, "/devices/applications");
 
-  function renderActions({ corpusAsOf, total, loading }: DeviceTableAnswer, tableQuery: DeviceFilters) {
+  if (!filters) return <section className="space-y-3">
+    <h1 className="text-3xl font-bold tracking-tight">{t.devices.title}</h1>
+    <p role="alert">{t.scopeBar.invalidConnection}</p>
+    <button type="button" className="underline" onClick={() => {
+      const next = new URLSearchParams(searchParams);
+      next.delete("mdmConnectionId");
+      next.delete("page");
+      setSearchParams(next, { replace: true, state: location.state });
+    }}>{t.scopeBar.clearConnection}</button>
+  </section>;
+
+  const renderActions = ({ corpusAsOf, total, loading }: DeviceTableAnswer, tableQuery: DeviceFilters) => {
     const exportQuery = deviceFilterParams(tableQuery).toString();
     // The count, or what stands in its place, in one live region that stays mounted as the
     // answer changes (as on Changes). Never the page heading again (#1072): a load, a failed
@@ -141,7 +156,7 @@ export function DevicesPage() {
         />
       )}
     </InventoryPanel>;
-  }
+  };
 
   return (
     <section className="space-y-6">

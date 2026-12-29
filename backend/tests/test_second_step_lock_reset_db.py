@@ -9,6 +9,7 @@ disable and re-enable, the owner's own password change. Every caller is an in-pr
 whose TCP peer address is set on the transport, as tests/test_second_step_budget_db.py does it.
 """
 
+# ruff: noqa: F811 — imported pytest fixtures are injected by name.
 from __future__ import annotations
 
 import os
@@ -26,6 +27,8 @@ from sqlalchemy import delete, select
 from app.core import mfa
 from app.core.database import session_for_tenant
 from app.core.tenancy import OPERATIONAL_TENANT_ID
+from tests.test_tenant_switch_db import ADMIN, _signed_in, second_tenant  # noqa: F401
+from tests.test_tenant_switch_db import accounts as switch_accounts  # noqa: F401
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -224,3 +227,55 @@ async def test_removing_the_factor_ends_the_lock_for_the_factor_set_up_next(acco
         assert (await again.post("/api/auth/mfa/confirm", json={"code": owner.totp.now()})).status_code == 200
     # Its right code signs in; the refused answers were to the factor that is gone.
     assert (await _right_code_answers(owner, OLD, "198.51.100.41")).status_code == 200
+
+
+@pytest.mark.parametrize("operation", ["reset-password", "mfa"])
+async def test_admin_in_another_organization_clears_only_the_sign_in_budget(switch_accounts, second_tenant, operation):
+    """A switched administrator acts on an account in the second organization. Sign-in counts live at resolution."""
+    from app.api.auth import _EVERY_ADDRESS
+    from app.core.bootstrap import create_account
+    from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID
+    from app.models.schema import Account, AccountRole, AuthIdentity, LoginAttempt
+
+    email = f"reset-{uuidlib.uuid4().hex}@example.com"
+    address = "192.0.2.17"
+    async with session_for_tenant(second_tenant) as other:
+        owner, _ = await create_account(other, email=email, display_name=email, password=OLD, roles=("viewer",))
+        other.add(
+            AuthIdentity(
+                account_id=owner.id,
+                provider=mfa.PROVIDER,
+                subject=owner.id,
+                secret_encrypted=mfa.mint_secret(),
+                confirmed_at=datetime.now(UTC),
+            )
+        )
+        other.add(LoginAttempt(identifier=email, ip=_EVERY_ADDRESS, failure_count=1))
+        await other.commit()
+    try:
+        async with session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as counts:
+            counts.add_all([LoginAttempt(identifier=email, ip=ip, failure_count=10) for ip in (_EVERY_ADDRESS, address)])
+            await counts.commit()
+        admin = await _signed_in(ADMIN)
+        try:
+            switched = await admin.post("/api/auth/switch-tenant", json={"tenantId": str(second_tenant)})
+            assert switched.status_code == 200, switched.text
+            admin.headers["X-CSRF-Token"] = admin.cookies["loon_csrf"]
+            url = f"/api/accounts/{owner.id}/{operation}"
+            result = await admin.delete(url) if operation == "mfa" else await admin.post(url, json={"newPassword": NEW})
+            assert result.status_code == 204, result.text
+        finally:
+            await admin.aclose()
+        assert await _attempt_rows(email) == {address}
+        async with session_for_tenant(second_tenant) as other:
+            assert (await other.scalars(select(LoginAttempt.ip).filter_by(identifier=email))).all() == [_EVERY_ADDRESS]
+    finally:
+        async with session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as counts:
+            await counts.execute(delete(LoginAttempt).filter_by(identifier=email))
+            await counts.commit()
+        async with session_for_tenant(second_tenant) as other:
+            await other.execute(delete(LoginAttempt).filter_by(identifier=email))
+            for model in (AuthIdentity, AccountRole):
+                await other.execute(delete(model).filter_by(account_id=owner.id))
+            await other.execute(delete(Account).filter_by(id=owner.id))
+            await other.commit()

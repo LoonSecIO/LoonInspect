@@ -86,10 +86,9 @@ class KnownExtensionAttribute(_Base):
 
 
 class KnownDepartment(_Base):
-    """A department id and the name Jamf's catalog gives it. One row per distinct pair: two
-    connections that both have a department 5 with different names send both, and the page
-    labels an id only when its name is unambiguous."""
+    """One department from a connection's catalog. The same ID can recur on another connection."""
 
+    connection_id: int
     id: str
     name: str
 

@@ -26,7 +26,7 @@ export function HistoricalFilters({ filters, policy, policyError, userFilter, on
   filters: ChangeFilters; policy: ChangePolicy | null; policyError: boolean; userFilter: UserFilter | null;
   onApply: (next: Partial<ChangeFilters>) => void; onDirtyChange: (dirty: boolean) => void; onRetry: () => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const words = t.changes.historical;
   const applied = draftOf(filters);
   const [draft, setDraft] = useState(applied);
@@ -65,6 +65,14 @@ export function HistoricalFilters({ filters, policy, policyError, userFilter, on
     catch { setError(words.invalidTime); return; }
     if (since && until && new Date(since) >= new Date(until)) { setError(words.reversed); return; }
     if (!example && draft.changedTo && !draft.field) { setError(words.fieldRequired); return; }
+    // Clearing only the connection would widen a named department into a raw
+    // ID query on every server. Keep the pair until both are cleared.
+    if (filters.connectionId && filters.department && draft.department.trim() === filters.department && !draft.connectionId) {
+      setError(locale === "de"
+        ? "Diese Abteilung gehört zu einer Verbindung. Geben Sie die Verbindungs-ID an oder entfernen Sie auch die Abteilungs-ID."
+        : "This department belongs to a connection. Enter the Connection ID or clear the Department ID too.");
+      return;
+    }
     onApply({
       field: draft.field || undefined,
       // An empty exact target from a shared URL is still a filter. Changing the field

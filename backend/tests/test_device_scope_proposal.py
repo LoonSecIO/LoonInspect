@@ -93,3 +93,40 @@ def test_proposal_cannot_change_smart_group_mode():
     )
     scope, _ = read_proposal(raw, OPTIONS, 7, "smart_group")
     assert scope.mode == "smart_group" and len(scope.rules) == 3
+
+
+@pytest.mark.parametrize("field", ["department", "building"])
+def test_proposal_can_only_name_a_supplied_jamf_server_for_a_unit(field):
+    options = {
+        **OPTIONS,
+        "connections": [
+            {"id": 1, "name": "West", "provider": "jamf"},
+            {"id": 2, "name": "East", "provider": "addigy"},
+            {"id": 3, "name": "No provider"},
+        ],
+    }
+    condition = {"field": field, "value": "7", "operator": "is_not", "unitConnectionId": 1}
+    response = {"scope": {"rules": [{"match": "any", "rules": [condition]}]}, "unsupported": []}
+    valid, _ = read_proposal(json.dumps(response), options, None)
+    assert valid.rules[0].rules[0].unit_connection_id == 1
+    for unavailable in (2, 3, 4):
+        condition["unitConnectionId"] = unavailable
+        with pytest.raises(ValueError, match="supplied Jamf"):
+            read_proposal(json.dumps(response), options, None)
+
+
+@pytest.mark.parametrize("count", [1, 20])
+def test_bounded_context_reserves_even_nested_server_references_without_disclosing_unit_names(count):
+    options = {
+        **OPTIONS,
+        "connections": [{"id": i, "name": "x" * 255, "provider": "jamf"} for i in range(1, 151)],
+        "orgUnits": [{"kind": "department", "connectionId": 101, "id": "7", "name": "Secret Division"}],
+    }
+    rules = [{"field": "department", "value": "7", "unitConnectionId": i} for i in range(101, 101 + count)]
+    scope = DeviceScope(rules=[{"match": "any", "rules": [{"match": "all", "rules": rules}]}])
+    context = proposal_context(options, scope, "keep my filter")
+    assert context["metadataLimited"] and "Secret Division" not in json.dumps(context)
+    assert set(range(101, 101 + count)) <= {item["id"] for item in context["connections"]}
+    assert len(json.dumps(context)) < 11000
+    result, _ = read_proposal(json.dumps({"scope": scope.model_dump(by_alias=True), "unsupported": []}), context, None)
+    assert result == scope
