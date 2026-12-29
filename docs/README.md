@@ -31,6 +31,7 @@ ends with a reading order through the rest.
 | [`data-sharing.md`](data-sharing.md) | settled | The community exchange: key scheme, consent model, wire contract, share log. |
 | [`diagnosability.md`](diagnosability.md) | ruled, 2026-09-10 (#291) | The design language every new failure path is written in. Read before adding one. |
 | [`ingest-scheduling.md`](ingest-scheduling.md) | implemented, 2026-08-22 (#27) | Collections, the minute tick, the claim, the rate floor — what is read and when. |
+| [`independent-provider-review.md`](independent-provider-review.md) | required on `main`, 2026-12-28 | Which App publishes the status, which reviewers qualify and how to resolve a pending or failed check. |
 | [`jamf-observations.md`](jamf-observations.md) | settled at v0 | What an observation is, how it is identified and hashed, how the ledger stores it. |
 | [`jamf-patch-matching.md`](jamf-patch-matching.md) | v0, 2026-08-22 (#65); on the wire since 2026-09-04 (#311) | Which Jamf Patch title an app is, whether it is the latest, and what Jamf has seen. |
 | [`network-security.md`](network-security.md) | reference, 2026-12-22 | What is encrypted and where, the TLS modes, reverse proxies, the request size cap, response headers and the Content-Security-Policy. |
