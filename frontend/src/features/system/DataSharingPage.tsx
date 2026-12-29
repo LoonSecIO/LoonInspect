@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { create } from "zustand";
 import { Download, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PERMISSIONS } from "@/features/auth/types";
@@ -25,26 +26,101 @@ import { PromotedApps } from "@/features/system/PromotedApps";
 import { endpointHost, sendNowAvailability } from "@/features/system/sendNow";
 import { ApiError } from "@/config/api";
 import { env } from "@/config/env";
+import { handFocus } from "@/lib/handFocus";
 import { useLocale } from "@/i18n/LocaleContext";
 import { sharingPointer, useIntelligenceStore } from "@/features/system/intelligenceStore";
 
 const TIERS: SharingTier[] = ["reveal", "keys", "off"];
 
+/** The exclusions a box's text stands for, as the server stores a list: trimmed, no empty lines. */
+const globsIn = (text: string): string[] => text.split("\n").map((glob) => glob.trim()).filter(Boolean);
+const sameGlobs = (one: string[], other: string[]): boolean =>
+  one.length === other.length && one.every((glob, at) => glob === other[at]);
+
+/** The app said no before it did anything: a 4xx. No answer, one that could not be read, or a 5xx (the app's
+ *  own, or a proxy's that stopped waiting) leaves open what became of the request. */
+const refused = (caught: unknown): boolean =>
+  caught instanceof ApiError && caught.status >= 400 && caught.status < 500;
+
+/** A change of tier, of the exclusions, or of both. */
+type SharingChange = { tier?: SharingTier; excludeGlobs?: string[] };
+
+/**
+ * The changes this tab sent whose answer the page does not have (#1396). A save that failed here can still
+ * be at work at the instance and land after a later read, over what that read showed. No read can say that
+ * it will not, so the page counts on what it has read only where none of these would alter it.
+ *
+ * Kept outside the page, so that opening another page and coming back does not forget them. A reload does:
+ * the sentence that sends a person to one says to wait first.
+ */
+// Exported for the tests, which empty it between them.
+// eslint-disable-next-line react-refresh/only-export-components
+export const useUnansweredChanges = create<{
+  changes: SharingChange[];
+  /** The latest visit to this page: each time it is opened is one. */
+  visit: object | null;
+}>(() => ({ changes: [], visit: null }));
+
+const altersTier = (changes: SharingChange[], tier: SharingTier): boolean =>
+  changes.some((change) => change.tier !== undefined && change.tier !== tier);
+const altersGlobs = (changes: SharingChange[], globs: string[]): boolean =>
+  changes.some((change) => change.excludeGlobs !== undefined && !sameGlobs(change.excludeGlobs, globs));
+
+/** Save a change, and hold it as unanswered until its answer is in. */
+async function save(change: SharingChange, visit: object): Promise<DataSharingSettings> {
+  const { getState, setState } = useUnansweredChanges;
+  const settled = () => setState(({ changes }) => ({ changes: changes.filter((each) => each !== change) }));
+  setState(({ changes }) => ({ changes: [...changes, change] }));
+  try {
+    const answer = await updateDataSharing(change);
+    // Where the page was left and opened again in the meantime, that visit read the status for itself,
+    // maybe before this change landed, and this answer does not reach it. For it the change stays open.
+    if (getState().visit === visit) settled();
+    return answer;
+  } catch (caught) {
+    if (refused(caught)) settled();
+    throw caught;
+  }
+}
+
 export function DataSharingPage() {
   const { t, locale } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const pointer = useIntelligenceStore((state) => sharingPointer(state.enabled, state.receipts));
-
   const [settings, setSettings] = useState<DataSharingSettings | null>(null);
+  // The page could not read what the instance holds after a change whose answer it could not take.
+  // Until a status is read the page says so, marks no tier as the one in force, and sends nothing.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  // A request whose answer carries the sharing status is out, or the read that follows one is.
+  const [statusBusy, setStatusBusy] = useState(false);
+  // The requests now out whose answer carries the sharing status, and whether what they answer can be
+  // taken as the status: not when two were out together, and not when one failed.
+  const statusRequests = useRef({ out: 0, untrusted: false });
+  const unanswered = useUnansweredChanges((state) => state.changes);
+  const visit = useRef({});
+  useEffect(() => useUnansweredChanges.setState({ visit: visit.current }), []);
+
   const [globsDraft, setGlobsDraft] = useState("");
+  // What the exclusions box holds, for the answers that come back while a person is typing in it, and
+  // whether it holds an edit of theirs that no status has confirmed. Any change they make is one, also a
+  // change back to the list the page shows as saved: a save of the list before it can still be out.
+  const box = useRef({ text: "", edited: false });
+  function fillBox(text: string, edited: boolean) {
+    box.current = { text, edited };
+    setGlobsDraft(text);
+  }
   const [preview, setPreview] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   // Send now (#408): the row the last send wrote, which replaces the preview in the box,
   // and the server's refusal when a click meets one the page could not foresee.
   const [sent, setSent] = useState<ShareLogEntry | null>(null);
   const [sending, setSending] = useState(false);
-  const [sendRefusal, setSendRefusal] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Why the last Send now gave no row: the server's own sentence, or which of the page's two sentences
+  // stands for it. Kept as that fact and worded when drawn, so it reads in the language the page is in.
+  const [sendRefusal, setSendRefusal] = useState<{ said: string } | { outcome: "notStarted" | "unknown" } | null>(null);
+  // Which of the page's own reads or saves last failed. Kept as that fact and worded when drawn, so it
+  // reads in the language the page is in. It says nothing about the status: that is `unconfirmed`.
+  const [error, setError] = useState<"load" | "save" | null>(null);
   // What the fleet carries that no public source here knows, and what each pattern
   // matches (#483). Three states, never one: counting, counted, and could-not-count.
   const [candidates, setCandidates] = useState<ExclusionCandidates | null>(null);
@@ -56,6 +132,14 @@ export function DataSharingPage() {
   const [rankingBusy, setRankingBusy] = useState(false);
   const [rankingError, setRankingError] = useState<string | null>(null);
   const candidateRevision = useRef(0);
+  // The list the counts are for, on screen or on their way; null once they may be for another one.
+  const countsOf = useRef<string[] | null>(null);
+  // The person is in the exclusions box, which saves as they leave it: no button to save it is drawn then,
+  // or Tab would land on one that goes as the save starts.
+  const [inBox, setInBox] = useState(false);
+  // Where the keyboard goes from a button that takes itself away when pressed.
+  const boxField = useRef<HTMLTextAreaElement>(null);
+  const tierHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     getExclusionRankingStatus()
@@ -65,6 +149,7 @@ export function DataSharingPage() {
 
   function invalidateRanking() {
     candidateRevision.current += 1;
+    countsOf.current = null;
     setRanking(null);
     setRankingError(null);
   }
@@ -83,6 +168,8 @@ export function DataSharingPage() {
       setRanking(result);
     } catch (caught) {
       if (candidateRevision.current !== revision) return;
+      // A count that was still on its way was dropped for this.
+      countsOf.current = null;
       setRankingError(caught instanceof ApiError && caught.detail ? caught.detail : t.system.sharing.rankingFailed);
     } finally {
       setRankingBusy(false);
@@ -94,6 +181,7 @@ export function DataSharingPage() {
    *  the textarea, because the panel is an aid to the box, never a reason to block it. */
   function refreshCandidates(globs: string[]) {
     invalidateRanking();
+    countsOf.current = globs;
     const revision = candidateRevision.current;
     setCandidatesError(null);
     getExclusionCandidates(globs)
@@ -107,46 +195,115 @@ export function DataSharingPage() {
       });
   }
 
+  /** A status the server is known to hold: its own answer to one request that was out alone, or a read.
+   *  A box nobody has edited follows it. One that holds an edit keeps it until a status holds the same
+   *  list, and the page says under it that the list is not the one in force. Where the two agree, the
+   *  counts are for that list, whichever was asked for last. */
+  function confirmed(status: DataSharingSettings) {
+    setSettings(status);
+    setUnconfirmed(false);
+    const held = status.excludeGlobs;
+    const agrees = sameGlobs(globsIn(box.current.text), held);
+    if (box.current.edited && !agrees) return;
+    // A save with no answer could still put another list over this one. Then the box keeps what it holds
+    // now as it keeps an edit, rather than follow that list without a word.
+    fillBox(agrees ? box.current.text : held.join("\n"), altersGlobs(useUnansweredChanges.getState().changes, held));
+    if (countsOf.current === null || !sameGlobs(countsOf.current, held)) refreshCandidates(held);
+  }
+
+  /**
+   * Run a request whose answer carries the sharing status, and show that status.
+   *
+   * One at a time, and answered, the answer is the status. Otherwise it is not taken:
+   * - Two that were out together. Leaving the exclusions box for a tier is two saves at once, and their
+   *   answers can come back in either order, so the last to arrive is not always the last the server
+   *   handled: an exclusion save answered late would put a held receipt back over a withdrawal that
+   *   waits, or an older list of exclusions over a newer one.
+   * - One that failed. A request whose answer was lost may have been carried out all the same.
+   * Once the last of them is back the page reads the status and shows what the server holds. Until
+   * then the page keeps the status it had and sends nothing.
+   */
+  async function taking<T>(request: () => Promise<T>, statusOf: (answer: T) => DataSharingSettings): Promise<T> {
+    const requests = statusRequests.current;
+    if (requests.out > 0) requests.untrusted = true;
+    requests.out += 1;
+    setStatusBusy(true);
+    let answered = false;
+    try {
+      const answer = await request();
+      answered = true;
+      if (!requests.untrusted) confirmed(statusOf(answer));
+      return answer;
+    } finally {
+      if (!answered) requests.untrusted = true;
+      requests.out -= 1;
+      // Not waited for: what this request came to, a failure included, is said at once.
+      void settleStatus();
+    }
+  }
+
+  /** With nothing out, read the status if the last answers could not be taken. The read is a request
+   *  like the others: a change that goes out while it is out makes its answer one that cannot be taken
+   *  either, and the last of them to come back reads again. A read that fails leaves the status
+   *  unconfirmed, which the page says until one succeeds. */
+  async function settleStatus() {
+    const requests = statusRequests.current;
+    while (requests.untrusted && requests.out === 0) {
+      requests.untrusted = false;
+      requests.out += 1;
+      const read = await getDataSharing().catch(() => null);
+      requests.out -= 1;
+      if (requests.untrusted) continue;
+      if (read) confirmed(read);
+      else setUnconfirmed(true);
+    }
+    if (requests.out === 0) setStatusBusy(false);
+  }
+
+  /** The person asks for the status to be read again, after a read that failed. */
+  function readStatusAgain() {
+    statusRequests.current.untrusted = true;
+    setStatusBusy(true);
+    void settleStatus();
+  }
+
   useEffect(() => {
     getDataSharing()
-      .then((loaded) => {
-        setSettings(loaded);
-        setGlobsDraft(loaded.excludeGlobs.join("\n"));
-        refreshCandidates(loaded.excludeGlobs);
-      })
-      .catch(() => setError(t.system.sharing.loadFailed));
+      .then((loaded) => confirmed(loaded))
+      .catch(() => setError("load"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function draftGlobs(): string[] {
-    return globsDraft.split("\n").map((g) => g.trim()).filter(Boolean);
+    return globsIn(globsDraft);
   }
 
   /** Accepting a suggestion is the same audited PUT a hand-typed glob takes — no second
    *  write path, and the audit record cannot tell the two apart. */
   async function addGlob(glob: string) {
-    invalidateRanking();
     const next = draftGlobs().includes(glob) ? draftGlobs() : [...draftGlobs(), glob];
-    setGlobsDraft(next.join("\n"));
-    await apply({ excludeGlobs: next });
+    fillBox(next.join("\n"), true);
+    // Counted now, not once the save is back: the answers to two suggestions can come back in either
+    // order, and the counts are for the list accepted last.
     refreshCandidates(next);
+    await apply({ excludeGlobs: next });
   }
 
-  async function apply(update: { tier?: SharingTier; excludeGlobs?: string[] }) {
+  async function apply(change: SharingChange) {
     try {
       setError(null);
-      setSettings(await updateDataSharing(update));
+      await taking(() => save(change, visit.current), (answer) => answer);
     } catch {
-      setError(t.system.sharing.saveFailed);
+      setError("save");
     }
   }
 
   async function handleResetUuid() {
     try {
       setError(null);
-      setSettings(await resetSubmissionUuid());
+      await taking(resetSubmissionUuid, (answer) => answer);
     } catch {
-      setError(t.system.sharing.saveFailed);
+      setError("save");
     }
   }
 
@@ -164,7 +321,7 @@ export function DataSharingPage() {
       anchor.click();
       URL.revokeObjectURL(url);
     } catch {
-      setError(t.system.sharing.loadFailed);
+      setError("load");
     }
   }
 
@@ -176,36 +333,48 @@ export function DataSharingPage() {
       setSent(null);
       setSendRefusal(null);
     } catch {
-      setError(t.system.sharing.loadFailed);
+      setError("load");
     } finally {
       setPreviewLoading(false);
     }
   }
 
   async function handleSend() {
+    if (!settings) return;
     setSending(true);
     setSendRefusal(null);
     try {
       setError(null);
-      const result = await sendExchangeNow();
+      const result = await taking(() => sendExchangeNow(settings.tier, draftGlobs()), (answer) => answer.settings);
       setSent(result.exchange);
       setPreview(null);
-      setSettings(result.settings);
     } catch (caught) {
-      // A 409 is a refusal before anything was attempted, and its detail is the
-      // sentence; anything else never reached the exchange at all.
+      // A refusal comes before anything was attempted, and a 409's detail is the sentence. Anything
+      // else leaves it unknown whether the exchange ran: the app records an exchange before it
+      // answers, so no answer, one cut off, or a 5xx can follow one that was sent.
+      const notStarted = refused(caught);
       setSendRefusal(
         caught instanceof ApiError && caught.status === 409 && caught.detail
-          ? caught.detail
-          : t.system.sharing.sendRequestFailed
+          ? { said: caught.detail }
+          : { outcome: notStarted ? "notStarted" : "unknown" }
       );
     } finally {
       setSending(false);
     }
   }
 
+  // The box holds exactly the exclusions of the status the page holds.
+  const exclusionsSaved = settings !== null && sameGlobs(globsIn(globsDraft), settings.excludeGlobs);
+
   if (!settings) {
-    return <p className="text-sm text-muted-foreground">{error ?? t.auth.loading}</p>;
+    return (
+      <div className="max-w-3xl space-y-8">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{t.nav.dataSharing}</h1>
+          <p role={error ? "alert" : "status"} className="mt-1 text-sm text-muted-foreground">{error ? t.system.sharing.loadFailed : t.auth.loading}</p>
+        </div>
+      </div>
+    );
   }
 
   // One reason locks these controls, and it is the permission: changing what this
@@ -216,6 +385,18 @@ export function DataSharingPage() {
   // override is explained above and the choice is recorded beneath it.
   const locked = !canWrite;
   const sendAvailability = sendNowAvailability(settings, canWrite);
+  // Why a Send now that is shown waits, if it does. An exchange is built from what the server holds, not
+  // from what this page shows, so the button is off while a change of tier, exclusions or identity is
+  // still out, while the status is unconfirmed, while the box holds exclusions the server does not, and
+  // while a change with no answer could still land over what the page has confirmed: any of those could
+  // send what the person meant to hold back. An unconfirmed status comes first, and then nothing the old
+  // status said is given as a reason: not that sharing is off, and not that the box is unsaved.
+  const sendWaits = sendAvailability === "hidden" ? null
+    : unconfirmed ? "status"
+    : sendAvailability !== "ready" ? null
+    : statusBusy ? "status"
+    : !exclusionsSaved ? "exclusions"
+    : altersTier(unanswered, settings.tier) || altersGlobs(unanswered, settings.excludeGlobs) ? "unanswered" : null;
 
   function outcomeLabel(outcome: string | null): string {
     switch (outcome) {
@@ -264,12 +445,22 @@ export function DataSharingPage() {
 
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {error === "save" ? t.system.sharing.saveFailed : t.system.sharing.loadFailed}
         </p>
       )}
 
+      {unconfirmed && (
+        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+          <p role="alert">{t.system.sharing.statusUnconfirmed}</p>
+          <Button type="button" variant="outline" size="sm" disabled={statusBusy}
+            onClick={(event) => { handFocus(event.currentTarget, tierHeading.current); readStatusAgain(); }}>
+            {t.system.sharing.statusReadAgain}
+          </Button>
+        </div>
+      )}
+
       <section className="space-y-3 rounded-lg border bg-card p-6">
-        <h2 className="font-semibold">{t.system.sharing.tierHeading}</h2>
+        <h2 ref={tierHeading} tabIndex={-1} className="font-semibold outline-none">{t.system.sharing.tierHeading}</h2>
         {settings.envDisabled && (
           <p className="text-xs text-muted-foreground">{t.system.sharing.tierRecordedWhileOverridden}</p>
         )}
@@ -277,14 +468,14 @@ export function DataSharingPage() {
           <label
             key={tier}
             className={`flex cursor-pointer items-start gap-3 rounded-md border p-3 ${
-              settings.tier === tier ? "border-primary bg-primary/5" : "border-input"
+              !unconfirmed && settings.tier === tier ? "border-primary bg-primary/5" : "border-input"
             } ${locked ? "cursor-not-allowed opacity-60" : ""}`}
           >
             <input
               type="radio"
               name="sharing-tier"
               className="mt-1"
-              checked={settings.tier === tier}
+              checked={!unconfirmed && settings.tier === tier}
               disabled={locked}
               onChange={() => void apply({ tier })}
             />
@@ -321,23 +512,30 @@ export function DataSharingPage() {
               type="button"
               variant="outline"
               onClick={handleSend}
-              disabled={sendAvailability !== "ready" || sending}
+              disabled={sendAvailability !== "ready" || sending || previewLoading || sendWaits !== null}
             >
               <Send aria-hidden="true" className="mr-1.5 h-4 w-4" />
               {sending ? t.system.sharing.sending : t.system.sharing.sendButton}
             </Button>
           )}
         </div>
-        {sendAvailability === "blockedEnv" && (
+        {sendAvailability === "blockedEnv" && !unconfirmed && (
           <p className="text-xs text-muted-foreground">{t.system.sharing.sendBlockedEnv}</p>
         )}
-        {sendAvailability === "blockedOff" && (
+        {sendAvailability === "blockedOff" && !unconfirmed && (
           <p className="text-xs text-muted-foreground">{t.system.sharing.sendBlockedOff}</p>
         )}
+        {sendWaits === "exclusions" && <p className="text-xs text-muted-foreground">{t.system.sharing.sendWaitsExclusions}</p>}
+        {sendWaits === "unanswered" && !sending && <p className="text-xs text-muted-foreground">{t.system.sharing.sendWaitsUnanswered}</p>}
+        {sendWaits === "status" && !sending && <p className="text-xs text-muted-foreground">{t.system.sharing.sendWaitsStatus}</p>}
         {sending && <p className="text-xs text-muted-foreground">{t.system.sharing.sendingHelp}</p>}
         {sendRefusal && (
           <p role="alert" className="text-sm text-destructive">
-            {sendRefusal}
+            {"said" in sendRefusal
+              ? sendRefusal.said
+              : sendRefusal.outcome === "unknown"
+                ? t.system.sharing.sendOutcomeUnknown
+                : t.system.sharing.sendRequestFailed}
           </p>
         )}
         {sent !== null ? (
@@ -345,17 +543,23 @@ export function DataSharingPage() {
           // the answer may have carried — that is a capability and is never shown.
           <div className="space-y-2">
             <p className="text-sm">
-              {(sent.outcome === "sent" ? t.system.sharing.resultSent : t.system.sharing.resultFailed)(
-                new Date(sent.occurredAt).toLocaleString(locale),
-                endpointHost(sent.endpoint)
-              )}
+              {/* A row with no payload is an attempt that stopped before it built one: a withdrawal that
+                  still waits holds the upload back. Nothing was offered to the collector. */}
+              {sent.payload === null
+                ? t.system.sharing.resultHeld(new Date(sent.occurredAt).toLocaleString(locale))
+                : (sent.outcome === "sent" ? t.system.sharing.resultSent : t.system.sharing.resultFailed)(
+                    new Date(sent.occurredAt).toLocaleString(locale),
+                    endpointHost(sent.endpoint)
+                  )}
             </p>
             {sent.error && <p className="text-sm text-destructive">{sent.error}</p>}
             {sent.revealsShed && <p className="text-xs text-muted-foreground">{t.system.sharing.revealsShed}</p>}
             {sent.promotionsShed && <p className="text-xs text-muted-foreground">{t.system.sharing.promotionsShed}</p>}
-            <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 text-xs">
-              {JSON.stringify(sent.payload, null, 2)}
-            </pre>
+            {sent.payload !== null && (
+              <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 text-xs">
+                {JSON.stringify(sent.payload, null, 2)}
+              </pre>
+            )}
           </div>
         ) : (
           preview !== null && (
@@ -391,15 +595,36 @@ export function DataSharingPage() {
         <p className="text-sm text-muted-foreground">{t.system.sharing.excludeHelp}</p>
         <textarea
           className="min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+          ref={boxField}
           value={globsDraft}
           disabled={locked}
-          onChange={(event) => { invalidateRanking(); setGlobsDraft(event.target.value); }}
+          onChange={(event) => {
+            invalidateRanking();
+            fillBox(event.target.value, true);
+          }}
+          onFocus={() => setInBox(true)}
           onBlur={() => {
+            setInBox(false);
             void apply({ excludeGlobs: draftGlobs() });
             refreshCandidates(draftGlobs());
           }}
           placeholder="com.acme.*"
         />
+        {!exclusionsSaved && !statusBusy && !unconfirmed && (
+          <div className="space-y-2 text-sm">
+            <p>{t.system.sharing.exclusionsUnsaved}</p>
+            {!inBox && (
+              <Button type="button" variant="outline" size="sm" disabled={locked}
+                onClick={(event) => {
+                  handFocus(event.currentTarget, boxField.current);
+                  void apply({ excludeGlobs: draftGlobs() });
+                  refreshCandidates(draftGlobs());
+                }}>
+                {t.system.sharing.exclusionsSave}
+              </Button>
+            )}
+          </div>
+        )}
         {candidatesError && (
           <p role="alert" className="border-t pt-3 text-xs text-amber-700 dark:text-amber-500">
             {candidatesError}
@@ -538,6 +763,7 @@ export function DataSharingPage() {
           {t.system.sharing.downloadLog}
         </Button>
       </section>
+
     </div>
   );
 }

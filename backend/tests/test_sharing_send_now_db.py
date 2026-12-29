@@ -2,7 +2,7 @@
 
 The route runs the exchange the tick runs, so what is pinned here is what the button adds
 around it: the row it answers with is the row the run wrote, byte for byte what the
-collector received; a failure is still an answer and says why in words; the three
+collector received; a failure is still an answer and says why in words; the
 refusals write nothing and dial nothing; a read-only role cannot send; the lock keeps the
 button and the tick from overlapping for one tenant, without either waiting on the other;
 and the download says which kind of send each row was, as the NDJSON its document names.
@@ -87,7 +87,7 @@ async def clean(db, monkeypatch):
 
     await db.rollback()
     row = await get_or_create_settings(db)
-    original = row.tier
+    original, exclusions = row.tier, row.exclude_globs
     await db.execute(delete(ShareLog).where(ShareLog.tier != "ai"))
     row.tier = "reveal"
     row.pending_reveal_keys = []
@@ -96,7 +96,7 @@ async def clean(db, monkeypatch):
     await db.rollback()
     await db.execute(delete(ShareLog).where(ShareLog.tier != "ai"))
     row = await get_or_create_settings(db)
-    row.tier = original
+    row.tier, row.exclude_globs = original, exclusions
     await db.commit()
 
 
@@ -161,6 +161,48 @@ async def test_send_now_answers_with_the_row_it_wrote_and_the_row_is_what_left(c
     assert len(audited) == audited_before + 1
     assert audited[-1]["outcome"] == "success"
     assert audited[-1]["metadata"]["exchange_outcome"] == "sent"
+
+
+@pytest.mark.parametrize("late_save", [{"excludeGlobs": ["one.*"]}, {"tier": "keys"}])
+async def test_send_requires_the_tier_and_exclusions_seen_before_a_late_save(client, db, clean, monkeypatch, late_save):
+    """A previous save finishes after the page reread the newer settings. No inventory leaves on a mismatch."""
+    url = "/api/system/data-sharing"
+    monkeypatch.setattr("app.api.system.transport_override", httpx.MockTransport(_never_dials))
+    assert (await client.put(url, json={"excludeGlobs": ["one.*", "two.*"]})).status_code == 200
+    seen = (await client.get(url)).json()
+    expected = {"tier": seen["tier"], "excludeGlobs": seen["excludeGlobs"]}
+    assert (await client.put(url, json=late_save)).status_code == 200
+    refused = await client.post(url + "/send", json=expected)
+    assert refused.status_code == 409
+    assert "Check the saved tier and exclusions" in refused.json()["detail"]
+    assert await _exchange_rows(db) == []
+
+    collector = Collector()
+    monkeypatch.setattr("app.api.system.transport_override", httpx.MockTransport(collector))
+    accepted = await client.post(url + "/send", json={**expected, **late_save})
+    assert accepted.status_code == 200
+    assert collector.received == [accepted.json()["exchange"]["payload"]]
+
+
+async def test_send_rechecks_the_settings_after_a_pending_withdrawal(client, db, clean, monkeypatch):
+    from app.core import participation, sharing
+
+    async def withdraw(session, **kwargs):
+        row = await sharing.get_or_create_settings(session)
+        row.exclude_globs = ["changed.*"]
+        await session.commit()
+        return True
+
+    url = "/api/system/data-sharing"
+    seen = (await client.get(url)).json()
+    expected = {"tier": seen["tier"], "excludeGlobs": seen["excludeGlobs"]}
+    monkeypatch.setattr(participation, "pending", lambda _: True)
+    monkeypatch.setattr(participation, "withdraw", withdraw)
+    monkeypatch.setattr("app.api.system.transport_override", httpx.MockTransport(_never_dials))
+    response = await client.post(url + "/send", json=expected)
+    assert response.status_code == 409
+    assert "Check the saved tier and exclusions" in response.json()["detail"]
+    assert await _exchange_rows(db) == []
 
 
 async def test_a_failed_send_is_still_an_answer_and_says_why(client, db, clean, monkeypatch) -> None:
