@@ -2093,7 +2093,10 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      The Mac answers one model request at a time for every app on it, so another app using Apple
      Intelligence makes this one wait: ask again. If it never answers, the Base URL reaches
      something that is not `fm serve` (`gateway.docker.internal`, for one, answers this way);
-     **Send** on Settings › AI with the same card shows the same sentence.
+     **Send** on Settings › AI shows the timeout followed by the server’s diagnosis.
+   - *No AI request slot became available in time* → LoonInspect was still waiting for a
+     free request slot when the timer expired. Wait for a running request to finish and try
+     again. This message alone says nothing about the model service’s response time.
    - *Another AI request from this account is still running …* → nothing was sent and nothing
      waited: this account already had a question with the model. LoonInspect sends at most two AI
      requests at a time for the whole instance, and one at a time for each account, so that one
@@ -3242,7 +3245,7 @@ values (#644). The device-history card names it in the sentence, and adds which 
 the observation did record changes in.
 
 **An extension attribute changed, but the AI says “No updates”.** Three checks, in order. First,
-Settings → Change Log: the definition is muted, or the current level does not log extension
+Settings → Change tracking: the definition is muted, or the current level does not log extension
 attribute updates — the summary follows exactly that policy, and a muted definition is never
 evidence. Second, the collection's quarantine (Settings → Connections → the collection): a
 quarantined definition never reaches the snapshot. Third, the point before it: the first
@@ -3260,7 +3263,7 @@ the next check; unexpected-error container logs carry safe exception types and s
 On the device page, check the selected observation and its collection time. “Not observed” means
 that field was missing; “Not collected in this observation” means the recorded collection did not
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
-Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
+Settings → Change tracking or replace the slot. Layouts are personal to the active tenant.
 
 For a saved group field, **Not present** means a complete membership list omitted that group.
 **Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
@@ -6274,6 +6277,12 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 ## 37. "An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"
 
+**Copy on a new API token or an application bundle ID.** If the browser cannot use the
+clipboard, select the displayed value and copy it manually. A new token appears only once.
+Save it securely before dismissing the panel. Check the browser’s clipboard permission and
+use HTTPS if the site is remote.
+
+
 1. ***Account changes require a signed-in browser session…*** or ***The two-step sign-in policy can
    be changed only from a signed-in browser session…***: the request carried an API token. Creating an
    account, changing its name, roles or status, resetting a password, removing a second factor and
@@ -6573,7 +6582,7 @@ the other sections share the rest, a short section whole.
    request to `/api/devices/<id>/history/point`.
 4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
    the sweep did not read, an application the Mac did not report, or a field turned off in
-   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   **Settings → Change tracking**. An Apple app under `/System` is offered only while that page's *Log Apple
    system apps (/System) individually* is on.
 
 A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with

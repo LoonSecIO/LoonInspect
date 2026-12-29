@@ -1,3 +1,4 @@
+import { useCopy } from "@/hooks/useCopy";
 import { useHasPermission } from "@/features/auth/store";
 import { resultsLink, resultsState } from "./inventoryNavigation";
 import { inventoryCopy } from "./inventoryCopy";
@@ -42,7 +43,7 @@ export function ApplicationRecordPage() {
   const requestKey = JSON.stringify([appHash, deviceScope]);
   const [loaded, setLoaded] = useState<{ key: string; result: Result<CatalogListResponse> } | null>(null);
   const [titles, setTitles] = useState<{ key: string; items: JamfPatchTitleDetail[]; unread: string[] } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, failed, copy } = useCopy(appHash);
 
   useEffect(() => {
     if (!appHash || deviceScope === "") return;
@@ -122,10 +123,6 @@ export function ApplicationRecordPage() {
     title.patches.filter((patch) => !carriedVersions.has(patch.version)).map((patch) => ({ title, patch }))
   );
 
-  function copyBundleId() {
-    void navigator.clipboard?.writeText(identity.bundleId).then(() => setCopied(true));
-  }
-
   return (
     <section className="space-y-6">
       <div className="[overflow-wrap:anywhere]">
@@ -137,9 +134,10 @@ export function ApplicationRecordPage() {
         <h2 className="text-2xl font-bold tracking-tight">{identity.name}</h2>
         <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
           <span className="font-mono text-muted-foreground">{identity.bundleId}</span>
-          <button type="button" className="rounded border px-2 py-0.5 text-xs hover:bg-accent/40" onClick={copyBundleId}>
+          <button type="button" className="rounded border px-2 py-0.5 text-xs hover:bg-accent/40" onClick={() => void copy(identity.bundleId)}>
             {copied ? tr.copied : tr.copy}
           </button>
+          {failed && <span role="alert" className="text-destructive">{t.common.copyFailed}</span>}
         </p>
         {/* Demoted to a labelled lookup key: the record's address, not an identity Jamf knows. */}
         <p className="mt-1 text-xs text-muted-foreground" title={tr.lookupKeyHint}>

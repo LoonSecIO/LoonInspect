@@ -1,3 +1,4 @@
+import { useCopy } from "@/hooks/useCopy";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, Copy, KeyRound } from "lucide-react";
 import { Link } from "react-router";
@@ -24,7 +25,7 @@ export function ApiTokensPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [created, setCreated] = useState<ApiTokenCreated | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, failed, copy } = useCopy(created?.id);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   /** The one read of the list, as a promise chain rather than `await`: the first read is
@@ -118,12 +119,6 @@ export function ApiTokensPage() {
     }
   }
 
-  async function handleCopy() {
-    if (!created) return;
-    await navigator.clipboard.writeText(created.token);
-    setCopied(true);
-  }
-
   return (
     <section className="space-y-6">
       <div>
@@ -148,19 +143,13 @@ export function ApiTokensPage() {
             <code className="flex-1 overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs">
               {created.token}
             </code>
-            <Button variant="outline" size="sm" onClick={handleCopy}>
+            <Button variant="outline" size="sm" onClick={() => void copy(created.token)}>
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               <span className="ml-2">{copied ? t.apiTokens.copied : t.apiTokens.copy}</span>
             </Button>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setCreated(null);
-              setCopied(false);
-            }}
-          >
+          {failed && <p role="alert" className="text-sm text-destructive">{t.common.copyFailed}</p>}
+          <Button variant="ghost" size="sm" onClick={() => setCreated(null)}>
             {t.apiTokens.dismiss}
           </Button>
         </div>

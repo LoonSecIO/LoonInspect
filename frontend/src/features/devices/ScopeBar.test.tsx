@@ -4,7 +4,7 @@ import { MemoryRouter, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultScope, newRule } from "@/features/catalog/deviceScope";
 import { LocaleProvider } from "@/i18n/LocaleContext";
-import { ScopeBar } from "./ScopeBar";
+import { ScopeBar, ScopeBoundary } from "./ScopeBar";
 import { scopeFromSearchParams, searchParamsFromScope, useDeviceScopeBar } from "./useDeviceScopeBar";
 import { DevicesPage } from "./DevicesPage";
 import { apiRequest } from "@/config/api";
@@ -16,7 +16,7 @@ const site = { ...newRule("site"), value: "North & West" };
 function Page() {
   const filter = useDeviceScopeBar();
   const [params] = useSearchParams();
-  return <><ScopeBar key={params.get("deviceScope")} filter={filter} total={12} />
+  return <><ScopeBoundary><ScopeBar key={params.get("deviceScope")} filter={filter} total={12} /></ScopeBoundary>
     <button onClick={() => filter.addRule(newRule("supervised"))}>Chart</button><output>{params.toString()}</output></>;
 }
 function visit(params: URLSearchParams, page = <Page />) {
@@ -129,4 +129,32 @@ it("names a registry chip from its URL key, comparison and value", () => {
   visit(new URLSearchParams({ deviceScope: JSON.stringify({ rules: [rule] }) }));
   click("Remove condition Attribute ea:7:19 is not Pilot");
   expect(scopeFromSearchParams(url())?.rules ?? []).toEqual([]);
+});
+
+it("hands focus into the draft, back to Add on Cancel and outside the URL key on Apply, remove and Clear", async () => {
+  visit(new URLSearchParams());
+  const box = document.querySelector("[data-scope-boundary]")!;
+  function press(name: string | RegExp) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  }
+  press("Add condition");
+  expect(document.activeElement).toBe(box.querySelector("select"));
+  press("Cancel");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add condition" }));
+  for (let i = 1; i <= 2; i++) {
+    press("Add condition");
+    press("Apply condition");
+    await waitFor(() => expect(scopeFromSearchParams(url())?.rules).toHaveLength(i));
+    expect(document.activeElement).toBe(box);
+  }
+  const first = screen.getAllByRole("button", { name: /Remove condition/ })[0];
+  first.focus();
+  fireEvent.click(first);
+  await waitFor(() => expect(scopeFromSearchParams(url())?.rules).toHaveLength(1));
+  expect(document.activeElement).toBe(box);
+  press("Clear device scope");
+  await waitFor(() => expect(url().has("deviceScope")).toBe(false));
+  expect(document.activeElement).toBe(box);
 });

@@ -304,6 +304,7 @@ export const de: Translations = {
     }
   },
   common: {
+    copyFailed: "Der Browser konnte diesen Wert nicht kopieren. Markieren und kopieren Sie den Text von Hand.",
     actingTenant: "Handelt für Mandant",
     switchTenantFailed: "Mandant konnte nicht gewechselt werden. Dieses Konto hat dort womöglich keine Mitgliedschaft mehr.",
     darkMode: "Dunkelmodus",
@@ -2848,6 +2849,7 @@ export const de: Translations = {
   },
   ai: {
     explainSettings: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       title: "Erklären",
       enable: "Erklären aktivieren",
       provider: "Gespeicherte Verbindung",
@@ -2874,6 +2876,7 @@ export const de: Translations = {
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       automatic: "Automatisch",
       privateOnly: "„Automatisch“ verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
       bothEligible: "Neue Zusammenfassungen können Apple Foundation Models oder den OpenAI-kompatiblen Dienst verwenden.",
@@ -2887,7 +2890,7 @@ export const de: Translations = {
       checkingConnections: "Gespeicherte Verbindungen werden abgerufen. Laden Sie Einstellungen › KI bei einem Lesefehler erneut.",
       "title": "Inventar-Zusammenfassungen",
       "description": "Nur relevante Änderungen senden eine separate SIEM-Zusammenfassung: Apps und ihre Befunde, Betriebssystemversion und Build, FileVault, SIP, Gatekeeper, Firewall und die Erweiterungsattribute, die das Änderungsprotokoll erfasst. Ohne Änderungen wird lokal „No updates“ gespeichert, ohne KI-Aufruf oder zusätzliches SIEM-Ereignis. Ausstehende Zusammenfassungen verfallen nach einer Stunde.",
-      "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsprotokoll bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
+      "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsverfolgung bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
       "enable": "Inventar-Zusammenfassungen aktivieren",
       "provider": "Anbieter für Inventar-Zusammenfassungen",
       "compatible": "OpenAI-kompatibel",
@@ -2990,7 +2993,17 @@ export const de: Translations = {
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",
     verifiedContext: "Bestätigtes Kontextlimit (Token)",
-    verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
+    requestTimedOut: "Die Zeit für die Anfrage ist abgelaufen.",
+    requestFailed: "Die Anfrage ist fehlgeschlagen.",
+    needsWrite: "Für diese Aktion benötigen Sie die Berechtigung system:write.",
+    needsFlag: "Aktivieren Sie die Funktion ai_features auf dem Server.",
+    needsConsent: "Erteilen Sie oben die Einwilligung für KI-Anfragen.",
+    consentUnknown: "Die Einwilligung konnte nicht bestätigt werden. Laden Sie die Seite erneut.",
+    needsUrl: "Geben Sie zuerst eine Basis-URL ein.",
+    needsModel: "Geben Sie zuerst ein Modell ein.",
+    needsPreview: "Prüfen Sie vor dem Senden die Modellauswahl mit „Auswahl prüfen“.",
+    invalidLimit: "Geben Sie als Kontextlimit eine ganze Zahl von 1 bis 2147483647 ein oder lassen Sie das Feld leer.",
+    verifiedContextHelp: "Geben Sie das aktive Limit an, das Sie für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft haben. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",
     reasoningDefaultHelp: "„Standard des Endpunkts“ sendet keine Vorgabe zum Denkaufwand, daher gilt die Standardstufe des Modells. Sie ist je nach Modell verschieden.",
@@ -3029,6 +3042,8 @@ export const de: Translations = {
     saveFailed: "Die Einwilligung konnte nicht geändert werden.",
     keySaved:
       "Ein Schlüssel ist gespeichert – leer lassen, um ihn zu behalten. Senden und Modelle laden verwenden nur einen hier eingegebenen Schlüssel.",
+    unsavedPill: "Ungespeicherte Änderungen",
+    testedDraft: "Beim Senden dieses Tests waren die verwendeten Einstellungen noch nicht gespeichert.",
     savedPill: "Gespeichert",
     savedBy: (when: string, who: string | null) => (who ? `Gespeichert am ${when} von ${who}` : `Gespeichert am ${when}`),
     save: "Speichern",

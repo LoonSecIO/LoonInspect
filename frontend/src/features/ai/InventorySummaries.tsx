@@ -55,6 +55,7 @@ export function InventorySummaryFields({
   const available = value.automatic || Boolean(saved?.[value.provider]);
   const canConfigure = offered.includes(value.provider);
   return (<>
+    {!canWrite && <p className="text-sm text-muted-foreground">{copy.readOnly}</p>}
     <fieldset disabled={!canWrite || busy} className="space-y-3">
       <label className="flex items-center gap-2">
         <input

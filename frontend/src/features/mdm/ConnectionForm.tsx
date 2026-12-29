@@ -188,7 +188,8 @@ export function ConnectionForm({ connection: current, deleting, onSaved, onCance
         ...(addigy
           ? { clientId: "", credentials: Object.fromEntries(Object.entries(credentials).filter(([, value]) => value)) }
           : { clientId: credentials.clientId ?? "", clientSecret: credentials.clientSecret || undefined }),
-        userAgentOverride: userAgentOverride || undefined
+        // A cleared override tests the product default. Omission would reuse the saved override.
+        userAgentOverride: userAgentOverride || (openedOverride ? null : undefined)
       });
       setTestStatus(result.success ? "success" : "failure");
       setTestMessage(result.message);

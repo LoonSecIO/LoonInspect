@@ -1,15 +1,33 @@
-import { Fragment, useState, type ReactNode } from "react";
-import { useUnitOptions, type useDeviceScopeBar } from "./useDeviceScopeBar";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { focusScope, useUnitOptions, type useDeviceScopeBar } from "./useDeviceScopeBar";
 import { inventoryCopy } from "./inventoryCopy";
 import { Button } from "@/components/ui/button";
 import { ScopeRuleEditor } from "@/features/catalog/ScopeGroupEditor";
 import { changeScope, defaultScope, isScopeGroup, isUnitField, newRule, scopeSize, type DeviceScope, type ScopeGroup, type ScopeRule } from "@/features/catalog/deviceScope";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
+
+/** The URL keys reset drafts on Back and Forward. Keep a labelled keyboard
+ * destination outside that key, even when a record reloads or redirects. */
+export function ScopeBoundary({ children }: { children: ReactNode }) {
+  const { t } = useLocale();
+  return <div role="group" tabIndex={-1} aria-label={t.scopeBar.title} data-scope-boundary=""
+    className="focus-visible:outline-2 focus-visible:outline-primary">{children}</div>;
+}
 
 export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDeviceScopeBar>; total: number | null }) {
   const { t: { scopeBar: words }, locale } = useLocale();
   const { scope, setScope, withRule } = filter;
   const [draft, setDraft] = useState<ScopeRule | null>(null);
+  const bar = useRef<HTMLElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const editing = draft !== null;
+  useLayoutEffect(() => {
+    const box = bar.current;
+    if (box && document.activeElement === box) {
+      (editing ? box.querySelector("select") : add.current)?.focus();
+    }
+  }, [editing]);
   const editingUnit = isUnitField(draft?.field) && draft?.operator !== "unknown";
   const { options, retry, retrying } = useUnitOptions(editingUnit);
   const proposed = draft && withRule(draft);
@@ -23,7 +41,7 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
     }
     setScope(next.rules.length || next.connectionId || next.mode === "smart_group" ? next : undefined);
   }
-  return <section aria-label={words.title} className="flex flex-wrap items-center gap-2 text-sm">
+  return <section ref={bar} tabIndex={-1} aria-label={words.title} className="flex flex-wrap items-center gap-2 text-sm">
     {scope === null ? <span role="alert">{words.invalid}</span> : <>
       {scope && <ScopeConditions scope={scope} remove={remove} />}
       {draft ? <>
@@ -33,13 +51,16 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
           {words.unitUnavailable}{" "}
           <Button type="button" variant="outline" size="sm" aria-disabled={retrying || undefined} onClick={retry}>{inventoryCopy[locale].retry}</Button>
         </span>}
-        <Button disabled={!proposed} onClick={() => { if (proposed) { setScope(proposed); setDraft(null); } }}>{words.apply}</Button>
-        <Button variant="ghost" onClick={() => setDraft(null)}>{words.cancel}</Button>
-      </> : <Button variant="outline" disabled={conditions >= 20}
-        onClick={() => setDraft(newRule(scope?.mode === "smart_group" ? "supervised" : "managed"))}>{words.add}</Button>}
+        <Button disabled={!proposed} onClick={event => { if (proposed) { focusScope(event.currentTarget); setScope(proposed); setDraft(null); } }}>{words.apply}</Button>
+        <Button variant="ghost" onClick={event => { handFocus(event.currentTarget, bar.current); setDraft(null); }}>{words.cancel}</Button>
+      </> : <Button ref={add} variant="outline" disabled={conditions >= 20}
+        onClick={event => {
+          handFocus(event.currentTarget, bar.current);
+          setDraft(newRule(scope?.mode === "smart_group" ? "supervised" : "managed"));
+        }}>{words.add}</Button>}
       {total !== null && <span role="status">{scope ? words.matches(total) : words.matchingDevices(total)}</span>}
     </>}
-    {scope !== undefined && <Button variant="ghost" onClick={() => setScope()}>{words.clear}</Button>}
+    {scope !== undefined && <Button variant="ghost" onClick={event => { focusScope(event.currentTarget); setScope(); }}>{words.clear}</Button>}
   </section>;
 }
 
@@ -60,7 +81,7 @@ export function ScopeConditions({ scope, remove }: { scope: DeviceScope; remove?
         const unit = isUnitField(node.field) && node.operator !== "unknown"
           ? `(${node.unitConnectionId ? words.connection(node.unitConnectionId) : words.anyConnection})` : "";
         const label = [words.fields[node.field], key, comparison, unit].filter(Boolean).join(" ");
-        chip = remove ? <button type="button" className="rounded-full border px-2 py-1" aria-label={words.removeCondition(label)} onClick={() => remove(child)}>
+        chip = remove ? <button type="button" className="rounded-full border px-2 py-1" aria-label={words.removeCondition(label)} onClick={event => { focusScope(event.currentTarget); remove(child); }}>
           {label} <span aria-hidden="true">×</span></button> : <span>{label}</span>;
       }
       return <Fragment key={i}>{i > 0 && ` ${words[group.match]} `}{chip}</Fragment>;

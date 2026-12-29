@@ -176,7 +176,7 @@ describe("inventory summary presentation and API", () => {
       json: options,
     });
   });
-  it("renders German labels, enforced limits and a disabled read-only form with escaped customer text", () => {
+  it.each([en, de])("explains read-only access and escapes customer text in both languages", ({ ai }) => {
     const html = renderToStaticMarkup(
       <InventorySummaryFields
         saved={{}}
@@ -187,10 +187,11 @@ describe("inventory summary presentation and API", () => {
         canWrite={false}
         busy={false}
         save={() => {}}
-        copy={de.ai.inventorySummary}
+        copy={ai.inventorySummary}
       />,
     );
-    expect(html).toContain("Inventar-Zusammenfassungen aktivieren");
+    expect(html).toContain(ai.inventorySummary.readOnly);
+    expect(html).toContain(ai === de.ai ? "Inventar-Zusammenfassungen aktivieren" : "Enable inventory summaries");
     expect(html).toContain('disabled=""');
     expect(html).toContain('maxLength="500"');
     expect(html).toContain('min="1"');

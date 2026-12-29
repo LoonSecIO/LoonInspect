@@ -72,7 +72,7 @@ an already observed value also changed. A name-only app change is `metadata_chan
 
 **Extension attributes (#644).** A definition is compared by its `definitionId`, on its `values`
 only; the name is a label the admin can change in Jamf and is never a change of the device. The
-Change Log policy is the gate, and the only one: a definition muted under Settings → Change Log, or
+Change Log policy is the gate, and the only one: a definition muted under Settings → Change tracking, or
 one the current level would not log as updated, is not evidence, so no job and no model call. A
 quarantined definition (`docs/jamf-observations.md` §7) never reaches the snapshot at all. The
 first sight of a definition is that definition's baseline, not a briefing: an admin who creates an

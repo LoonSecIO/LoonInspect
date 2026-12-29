@@ -320,6 +320,7 @@ export const en = {
     }
   },
   common: {
+    copyFailed: "The browser could not copy this value. Select the text and copy it manually.",
     // The tenant switcher (#36): hidden with one membership, a select past one.
     actingTenant: "Acting for tenant",
     switchTenantFailed: "Could not switch tenant. This account may no longer hold a membership there.",
@@ -2941,6 +2942,7 @@ export const en = {
   },
   ai: {
     explainSettings: {
+      readOnly: "You need the system:write permission to edit these settings.",
       title: "Explain this",
       enable: "Enable Explain this",
       provider: "Saved connection",
@@ -2967,6 +2969,7 @@ export const en = {
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      readOnly: "You need the system:write permission to edit these settings.",
       automatic: "Automatic",
       privateOnly: "Automatic uses only this machine or your private network.",
       bothEligible: "New summaries can use Apple Foundation Models or the OpenAI-compatible service.",
@@ -2980,7 +2983,7 @@ export const en = {
       checkingConnections: "Waiting for saved connections. Reload Settings › AI if they cannot be read.",
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
-      "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change Log to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
+      "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change tracking to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
       "enable": "Enable inventory summaries",
       "provider": "Inventory summary provider",
       "compatible": "OpenAI-compatible",
@@ -3095,6 +3098,16 @@ export const en = {
     appleModelOnly:
       "The Apple card uses only Apple's on-device model, system: Send and Save refuse any other. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the card again with the model system.",
     verifiedContext: "Verified context limit (tokens)",
+    requestTimedOut: "The request timed out.",
+    requestFailed: "The request failed.",
+    needsWrite: "This action requires the system:write permission.",
+    needsFlag: "Enable the ai_features flag on the server.",
+    needsConsent: "Grant consent for AI requests above.",
+    consentUnknown: "Consent could not be confirmed. Reload the page to try again.",
+    needsUrl: "Enter a base URL first.",
+    needsModel: "Enter a model first.",
+    needsPreview: "Run Preview model selection before sending.",
+    invalidLimit: "Enter a whole number from 1 to 2147483647 for the verified context limit or leave it blank.",
     verifiedContextHelp: "Enter the active limit you verified for this base URL, host reach and model. The limit applies when the selected model omits its window.",
     reasoningEffort: "Reasoning effort",
     reasoningDefault: "Endpoint default",
@@ -3138,6 +3151,8 @@ export const en = {
     // Saved cards — what the Changes Prompt bar dials. The key is never read back, so
     // the field says one is there instead of showing it.
     keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
+    unsavedPill: "Unsaved changes",
+    testedDraft: "This test used settings that were unsaved when you sent it.",
     savedPill: "Saved",
     savedBy: (when: string, who: string | null) => (who ? `Saved ${when} by ${who}` : `Saved ${when}`),
     save: "Save",
