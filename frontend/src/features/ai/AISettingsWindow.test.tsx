@@ -123,6 +123,8 @@ afterEach(() => localStorage.removeItem("locale"));
 
 it.each([
   ["en", "timeout", "Send", /did not respond in time/],
+  ["de", "timeout", "Senden", /nicht rechtzeitig/],
+  ["en", "unreachable", "Send", /could not be reached/],
   ["de", "unreachable", "Senden", /Dienst ist nicht erreichbar/]
 ] as const)("explains transport failures in %s without code prefixes", async (locale, kind, send, sentence) => {
   await openCompatible(locale, kind);
@@ -131,23 +133,25 @@ it.each([
   expect(screen.queryByText(/^(timeout|unreachable):/)).toBeNull();
 });
 
-it("links blocked actions to the missing input, including preview and the verified limit", async () => {
-  const model = await openCompatible();
+it.each(["en", "de"])("links blocked actions to the missing input in %s", async locale => {
+  const model = await openCompatible(locale);
+  const de = locale === "de";
+  const preview = de ? "Auswahl prüfen" : "Preview model selection";
   function reason(name: string) {
     const button = screen.getByRole("button", { name }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     return document.getElementById(button.getAttribute("aria-describedby")!)?.textContent;
   }
-  fireEvent.change(screen.getByDisplayValue("Pinned model"), { target: { value: "loaded" } });
-  expect(reason("Send")).toContain("Preview model selection");
+  fireEvent.change(screen.getByDisplayValue(de ? "Festes Modell" : "Pinned model"), { target: { value: "loaded" } });
+  expect(reason(de ? "Senden" : "Send")).toContain(preview);
   fireEvent.change(model, { target: { value: "  " } });
-  expect(reason("Preview model selection")).toContain("Enter a model");
+  expect(reason(preview)).toContain(de ? "ein Modell" : "Enter a model");
   fireEvent.change(screen.getByDisplayValue("http://localhost:11434/v1"), { target: { value: "" } });
-  expect(reason("Load models")).toContain("base URL");
-  expect(reason("Preview model selection")).toContain("base URL");
+  expect(reason(de ? "Modelle laden" : "Load models")).toContain(de ? "Basis-URL" : "base URL");
+  expect(reason(preview)).toContain(de ? "Basis-URL" : "base URL");
   for (const value of ["0", "-1", "1.5", "2147483648"]) {
     fireEvent.change(screen.getByRole("spinbutton"), { target: { value } });
-    expect(reason("Save")).toContain("whole number");
+    expect(reason(de ? "Speichern" : "Save")).toContain(de ? "ganze Zahl" : "whole number");
   }
 });
 
