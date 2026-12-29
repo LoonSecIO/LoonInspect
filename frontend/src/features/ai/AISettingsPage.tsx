@@ -302,6 +302,7 @@ export function AISettingsPage() {
   // What the last press of each control came to, shown beside that control (`ActionResult`).
   const [modelsResult, setModelsResult] = useState<Result | null>(null);
   const [sendResult, setSendResult] = useState<Result | null>(null);
+  const [sentDraft, setSentDraft] = useState(false);
   const [consentResult, setConsentResult] = useState<Result | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
 
@@ -313,7 +314,7 @@ export function AISettingsPage() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   // Background reads can refresh the Saved pill without replacing the draft. Only a fill or our
   // own successful write may advance the revision used by that draft.
-  const draftRevision = useRef<string | null | undefined>(undefined);
+  const [draftRevision, setDraftRevision] = useState<string | null>();
   const [reloadingCard, setReloadingCard] = useState(false);
   // A conflict and its reload action belong to the same card. A late opening read can fill
   // that card after a Remove, and a consent read can move the page off it altogether.
@@ -488,7 +489,7 @@ export function AISettingsPage() {
     const entry = loaded.entries.find((e) => e.provider === next);
     if (!entry) return false;
     const kept = savedLatest.current[next];
-    draftRevision.current = kept?.updatedAt ?? null;
+    setDraftRevision(kept?.updatedAt ?? null);
     if (next !== providerLatest.current) setConfigResult(line => line?.conflict ? null : line);
     const defaults = providerDefaults(entry, seen);
     clearModelListing();
@@ -580,7 +581,7 @@ export function AISettingsPage() {
     try {
       const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
       const config = await saveConfig(provider, {
-        expectedUpdatedAt: draftRevision.current ?? null,
+        expectedUpdatedAt: draftRevision ?? null,
         verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
@@ -593,7 +594,7 @@ export function AISettingsPage() {
         // Blank keeps the stored key; the server never sends it back to compare.
         apiKey: apiKey.trim() ? apiKey.trim() : null
       });
-      draftRevision.current = config.updatedAt;
+      setDraftRevision(config.updatedAt);
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
@@ -627,7 +628,7 @@ export function AISettingsPage() {
     if (savingConfig || appleMeasuring) return;
     const target = provider;
     // Remove can be offered while the opening provider read is still pending.
-    const revision = draftRevision.current === undefined ? saved[target]?.updatedAt : draftRevision.current;
+    const revision = draftRevision === undefined ? saved[target]?.updatedAt : draftRevision;
     if (!revision) {
       holdPlace("beside");
       setConfirmRemove(false);
@@ -651,7 +652,7 @@ export function AISettingsPage() {
         }
         answer = removeAnswer(error, t.ai.configRemoveFailed);
       }
-      if (answer.kind !== "failed") draftRevision.current = null;
+      if (answer.kind !== "failed") setDraftRevision(null);
       holdPlace(answer.kind === "failed" ? "beside" : "save");
       // A 204 or a 404 is the server saying the card is gone: its pill and its Remove go
       // now, and a status line naming it with them, whatever the re-reads do.
@@ -744,6 +745,8 @@ export function AISettingsPage() {
     if (!providers || sending) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     const send = ++sends.current;
+    // The operator can edit or save while waiting for the answer.
+    setSentDraft(!stored || changed);
     setSending(true);
     setSendResult(null);
     setResult(null);
@@ -829,6 +832,21 @@ export function AISettingsPage() {
   const stored = saved[provider];
   const validWindow = !windowTokens || (
     /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
+  );
+  // Compare the fields that Save would write. An empty key keeps the stored secret.
+  // The test prompt and Apple's measured window are not editable card settings.
+  const policy = stored?.ollamaPolicy;
+  const changed = !!stored && (
+    baseUrl.trim().replace(/\/+$/, "") !== stored.baseUrl.trim().replace(/\/+$/, "") ||
+    model.trim() !== stored.model.trim() || !!apiKey.trim() ||
+    serviceLabel.trim() !== (stored.serviceLabel ?? "").trim() ||
+    (provider === "openai_compatible" && serviceKind !== (stored.serviceKind ?? "auto")) ||
+    reasoningEffort !== cardEffort(provider, stored, null) ||
+    (provider !== "apple_fm" && (!validWindow ||
+      (windowTokens ? Number(windowTokens) : null) !== (stored.verifiedWindow?.tokens ?? null))) ||
+    !!ollamaPolicy !== !!policy ||
+    (ollamaPolicy?.fallback ?? null) !== (policy?.fallback ?? null) ||
+    JSON.stringify(ollamaPolicy?.preferences ?? []) !== JSON.stringify(policy?.preferences ?? [])
   );
   const cardComplete = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
   const canSave = cardsRead && cardComplete;
@@ -965,12 +983,13 @@ export function AISettingsPage() {
                 <span className="text-sm font-medium">{t.ai.providerLabels[candidate]}</span>
                 {saved[candidate] && (
                   <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                    {t.ai.savedPill}
+                    {candidate === provider && changed ? t.ai.unsavedPill : t.ai.savedPill}
                   </span>
                 )}
               </span>
               <span className="text-xs text-muted-foreground">{candidate === "apple_fm" && detection?.runtime === "mac_app" ? t.ai.nativeAppleHelp : cardHelp(candidate)}</span>
-              {saved[candidate]?.updatedAt && (
+              {/* A newer server revision still identifies the other administrator's save. */}
+              {saved[candidate]?.updatedAt && !(candidate === provider && changed && draftRevision === stored?.updatedAt) && (
                 <span className="text-xs text-muted-foreground">
                   {t.ai.savedBy(new Date(saved[candidate].updatedAt).toLocaleString(locale), saved[candidate].updatedBy)}
                 </span>
@@ -1229,6 +1248,7 @@ export function AISettingsPage() {
             </Button>
           )}
           <ActionResult result={sendResult} />
+          {sendResult && sentDraft && <p role="status" className="text-sm">{t.ai.testedDraft}</p>}
         </div>
         {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
         {sendBlock && !sending && <p id="ai-send-block" className="text-xs text-muted-foreground md:col-span-2">{sendBlock}</p>}

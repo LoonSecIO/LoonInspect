@@ -3042,6 +3042,8 @@ export const de: Translations = {
     saveFailed: "Die Einwilligung konnte nicht geändert werden.",
     keySaved:
       "Ein Schlüssel ist gespeichert – leer lassen, um ihn zu behalten. Senden und Modelle laden verwenden nur einen hier eingegebenen Schlüssel.",
+    unsavedPill: "Ungespeicherte Änderungen",
+    testedDraft: "Beim Senden dieses Tests waren die verwendeten Einstellungen noch nicht gespeichert.",
     savedPill: "Gespeichert",
     savedBy: (when: string, who: string | null) => (who ? `Gespeichert am ${when} von ${who}` : `Gespeichert am ${when}`),
     save: "Speichern",

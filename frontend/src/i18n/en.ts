@@ -3151,6 +3151,8 @@ export const en = {
     // Saved cards — what the Changes Prompt bar dials. The key is never read back, so
     // the field says one is there instead of showing it.
     keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
+    unsavedPill: "Unsaved changes",
+    testedDraft: "This test used settings that were unsaved when you sent it.",
     savedPill: "Saved",
     savedBy: (when: string, who: string | null) => (who ? `Saved ${when} by ${who}` : `Saved ${when}`),
     save: "Save",

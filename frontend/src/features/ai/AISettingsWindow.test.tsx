@@ -150,3 +150,44 @@ it("links blocked actions to the missing input, including preview and the verifi
     expect(reason("Save")).toContain("whole number");
   }
 });
+
+it.each([
+  ["en", "Saved", "Unsaved changes", "Send", "Save", /unsaved when you sent/],
+  ["de", "Gespeichert", "Ungespeicherte Änderungen", "Senden", "Speichern", /Beim Senden dieses Tests/]
+] as const)("separates the saved row from what was tested in %s", async (locale, saved, draft, send, save, warning) => {
+  const model = await openCompatible(locale);
+  const change = (value: string) => fireEvent.change(model, { target: { value } });
+  expect(screen.getByText(saved)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "test prompt" } });
+  expect(screen.queryByText(draft)).toBeNull();
+  change("draft-model");
+  expect(screen.getByText(draft)).toBeTruthy();
+  expect(screen.queryByText(/Operator/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: send }));
+  change("stored-model");
+  await screen.findByText("Test reply");
+  expect(screen.getByText(warning)).toBeTruthy();
+  expect(screen.getByText(saved)).toBeTruthy();
+  expect(screen.queryByText(draft)).toBeNull();
+  change("draft-model");
+  fireEvent.click(screen.getByRole("button", { name: save }));
+  await screen.findByText(saved);
+  expect(screen.queryByText(draft)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: send }));
+  await screen.findByText("Test reply");
+  expect(screen.queryByText(warning)).toBeNull();
+});
+
+it("treats an entered key, a verified limit and loaded model preferences as edits", async () => {
+  await openCompatible();
+  for (const [control, value] of [
+    [document.querySelector('input[type="password"]')!, "fixture"],
+    [screen.getByRole("spinbutton"), "8192"],
+    [screen.getByDisplayValue("Pinned model"), "loaded"]
+  ] as const) {
+    fireEvent.change(control, { target: { value } });
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.change(control, { target: { value: value === "loaded" ? "pinned" : "" } });
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  }
+});
