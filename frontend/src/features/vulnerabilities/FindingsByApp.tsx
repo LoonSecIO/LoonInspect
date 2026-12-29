@@ -9,6 +9,7 @@ import type { Translations } from "@/i18n/en";
 import type { Locale } from "@/i18n/LocaleContext";
 import { appsEmptySays, type AppQuery } from "./byApp";
 import { findingsCopy } from "./findingsCopy";
+import { carrierHref, readFailure, recordHref, type ReadFailure } from "./scope";
 
 /**
  * Current findings grouped by app: one row per app, and that app's builds behind the row.
@@ -32,15 +33,17 @@ const PAGE = 50;
 /** One request per pause, not one per keystroke, as the build lists ask. */
 const TYPING_MS = 300;
 
-type Builds = CatalogListResponse | "loading" | "failed";
+type Builds = CatalogListResponse | { loading: true } | ReadFailure;
 
 const without = (rows: Record<string, Builds>, key: string) => Object.fromEntries(Object.entries(rows).filter(([name]) => name !== key));
 
-export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, heading, canReadDevices, builds, t, locale }: {
+export function AppsWithFindings({ query, search, scope, reported, retry, buildTotal, narrowed, heading, canReadDevices, builds, t, locale }: {
   query: AppQuery;
   /** The `q` the page's lists run with (`listQuery`), never the text in the box. */
   search: string;
   scope: string | undefined;
+  reported: ReadonlySet<string>;
+  retry: number;
   /** How many builds the same filter lists under By build, or `null` while that read is out. */
   buildTotal: number | null;
   /** A band or KEV narrows the list, so an empty one cannot speak for the fleet. */
@@ -57,7 +60,7 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
   const copy = t.vulnerabilities;
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
-  const [read, setRead] = useState<{ key: string; value: ApplicationListResponse | "failed" } | null>(null);
+  const [read, setRead] = useState<{ key: string; value: ApplicationListResponse | ReadFailure } | null>(null);
   const [open, setOpen] = useState<Record<string, Builds>>({});
   const bands = query.severities.join(",");
   const hasKev = query.hasKev;
@@ -65,10 +68,14 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
   // A moved filter starts at its first page with every row closed. Adjusted during the render that
   // moved it and not from an effect, so the last filter's rows never paint as this one's (#479).
   const filter = JSON.stringify([bands, hasKev, hasFindings, search, scope ?? null]);
-  const [seen, setSeen] = useState(filter);
-  if (seen !== filter) { setSeen(filter); setPage(1); setOpen({}); }
+  const [seen, setSeen] = useState({ filter, retry });
+  if (seen.filter !== filter || seen.retry !== retry) {
+    if (seen.filter !== filter) setPage(1);
+    setSeen({ filter, retry });
+    setOpen({});
+  }
   const at = expanded ? page : 1;
-  const key = `${filter}:${expanded}:${at}`;
+  const key = `${filter}:${expanded}:${at}:${retry}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -76,25 +83,28 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
       listApplications({ q: search.trim() || undefined, deviceScope: scope, severities: bands ? (bands.split(",") as RiskSeverity[]) : [],
         hasKev, hasFindings, order: "exposure", page: at, pageSize: expanded ? PAGE : TOP })
         .then((value) => { if (!cancelled) setRead({ key, value }); })
-        .catch(() => { if (!cancelled) setRead({ key, value: "failed" }); });
+        .catch(error => { if (!cancelled) setRead({ key, value: readFailure(error, scope) }); });
     }, TYPING_MS);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [key, search, scope, bands, hasKev, hasFindings, at, expanded]);
 
   // An answer read under another filter or page is not this one's.
   const current = read !== null && read.key === key ? read.value : null;
-  const list = current !== null && current !== "failed" ? current : null;
+  const result = current !== "failed" ? current : null;
+  const list = result && "items" in result ? result : null;
+  const refusal = result && "refused" in result ? result.refused ?? short.refused : null;
   const total = list?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const empty = appsEmptySays(search.trim() !== "", narrowed, buildTotal);
 
   function toggle(app: Application) {
     if (open[app.appHash] !== undefined) { setOpen((rows) => without(rows, app.appHash)); return; }
-    setOpen((rows) => ({ ...rows, [app.appHash]: "loading" }));
-    // Settled only into a row that is still open and still waiting: a closed row, or a filter that
-    // moved meanwhile, gets nothing written back.
-    const settle = (value: Builds) => setOpen((rows) => (rows[app.appHash] === "loading" ? { ...rows, [app.appHash]: value } : rows));
-    listCatalog({ appHash: app.appHash, deviceScope: scope }).then(settle).catch(() => settle("failed"));
+    // The same app can reopen on another connection before this read returns. Only the
+    // particular opening that asked for these builds may take the answer.
+    const loading = { loading: true } as const;
+    setOpen((rows) => ({ ...rows, [app.appHash]: loading }));
+    const settle = (value: Builds) => setOpen((rows) => (rows[app.appHash] === loading ? { ...rows, [app.appHash]: value } : rows));
+    listCatalog({ appHash: app.appHash, deviceScope: scope }).then(settle).catch(error => settle(readFailure(error, scope)));
   }
 
   return (
@@ -125,6 +135,7 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
           </thead>
           <tbody>
             {current === null && <tr><td className="px-4 py-4 text-muted-foreground" colSpan={6}>{copy.loading}</td></tr>}
+            {refusal && !reported.has(refusal) && <tr><td role="alert" className="px-4 py-4 text-destructive" colSpan={6}>{refusal}</td></tr>}
             {current === "failed" && <tr><td className="px-4 py-4 text-destructive" colSpan={6}>{short.appsFailed}</td></tr>}
             {list !== null && list.items.length === 0 && (
               <tr><td className="px-4 py-4 text-muted-foreground" colSpan={6}>
@@ -137,7 +148,7 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
                 <Fragment key={app.appHash}>
                   <tr className="border-b align-top last:border-0">
                     <td className="px-4 py-3">
-                      <Link to={`/devices/applications/${encodeURIComponent(app.appHash)}`} className="font-medium hover:underline">{app.name}</Link>
+                      <Link to={recordHref(app.appHash, scope)} className="font-medium hover:underline">{app.name}</Link>
                       <span className="block font-mono text-xs text-muted-foreground">{app.bundleId}</span></td>
                     <td className="px-4 py-3">
                       {/* The app's name is in the button's name, unseen: a column of buttons all reading *3 builds*
@@ -146,15 +157,16 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
                         {short.builds(app.versionCount)}{" "}<span className="sr-only">{app.name}</span></button></td>
                     <td className="px-4 py-3 tabular-nums">
                       {canReadDevices && app.deviceCount > 0
-                        ? <Link className="hover:underline" to={`/devices?${new URLSearchParams({ appHash: app.appHash, ...(scope !== undefined ? { deviceScope: scope } : {}) })}`}>{app.deviceCount.toLocaleString(locale)}</Link>
+                        ? <Link className="hover:underline" to={carrierHref(app.appHash, scope)}>{app.deviceCount.toLocaleString(locale)}</Link>
                         : app.deviceCount.toLocaleString(locale)}</td>
                     <ApplicationRiskCells app={app} locale={locale} />
                   </tr>
                   {state !== undefined && (
                     <tr className="border-b last:border-0">
                       <td className="bg-muted/20 px-4 py-3" colSpan={6}>
-                        {state === "loading" ? <span className="text-muted-foreground">{copy.loading}</span>
-                          : state === "failed" ? <span className="text-destructive">{short.buildsFailed}</span>
+                        {state === "failed" ? <span className="text-destructive">{short.buildsFailed}</span>
+                          : "loading" in state ? <span className="text-muted-foreground">{copy.loading}</span>
+                          : "refused" in state ? !reported.has(state.refused ?? short.refused) && <span role="alert" className="text-destructive">{state.refused ?? short.refused}</span>
                           : builds(state)}
                       </td>
                     </tr>

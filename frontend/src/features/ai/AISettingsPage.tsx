@@ -1,4 +1,5 @@
 import { previewSelection, type Selection } from "./api";
+import { conflictText } from "./configConcurrency";
 import { ActionResult } from "./ActionResult";
 import { BUSY, came, failed, type Result } from "./pressResult";
 import { ExplainSettingsCard } from "./ExplainSettingsCard";
@@ -73,21 +74,40 @@ const SETTLE_MS = 5000;
 
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
- * whenever what is saved for it changes (`stamp`). `check` asks the server to measure the window.
- * `settle` is what Save calls: it reads, and measures only when the window has no measurement for
- * the card as it now stands, so a Save that changed nothing about the endpoint sends fm serve
- * nothing. A failure replaces the last verdict; nothing reads as met after one. A check's answer
- * always lands: it is the card as the server holds it when the check ends, so it is newer than
- * any read that started while the check ran, and such a read does not put back what it found.
+ * whenever what is saved for it changes (`stamp`; `stampNow` is the same thing for code that runs
+ * after an await, read from where the page keeps a Save the moment it lands, not from the last
+ * render). `check` asks the server to measure the window.
+ * One measurement is out at a time: a press while one is out sends nothing (#1326). And nothing
+ * saves or removes the card while one is out, nor is one started while a Save is in flight: the
+ * page holds its Save and Remove for the first and Check requirements for the second, so on this
+ * page there is no order of the two to get wrong. A card saved elsewhere while a check is out is
+ * not this page's to prevent: the answer is then shown as before, and no verdict is said for it.
+ * `settle` is what Save calls before it lets go of the page: it reads, and starts a measurement
+ * only when the window has no measurement for the card as it now stands and `mayMeasure` held
+ * when Save was pressed and still holds, so a Save that changed nothing about the endpoint sends
+ * fm serve nothing, and neither does one whose consent came or went meanwhile. A failure replaces
+ * the last verdict; nothing reads as met after one. A check's answer is the card as the server
+ * held it when the check ended, so it is newer than any read that started while the check ran,
+ * and such a read does not put back what it found. The press then has its answer, and the
+ * reading says so (`checked`) until the card is next saved or a later read replaces what the
+ * check found, as when the card is left and shown again.
  */
-function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
+function useAppleRequirements(shown: boolean, stamp: string, stampNow: () => string, mayMeasure: boolean, locale: Locale) {
   const copy = appleRequirementsCopy(locale);
   const [reading, setReading] = useState<AppleReading>(null);
   const [checking, setChecking] = useState(false);
+  // The saved card, by its stamp, that the last press of Check requirements was answered for.
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
   // Only the newest answer lands: a slow first read must not put back what a newer one replaced.
   const asks = useRef(0);
-  // While a check runs, a read's answer is older than the check's will be, so it does not land.
-  const checkRunning = useRef(false);
+  // The measurement that is out. While it runs, a read's answer is older than the check's will
+  // be, so it does not land.
+  const checkRunning = useRef<Promise<void> | null>(null);
+  // The switches as they stand, for code that runs after an await.
+  const allowed = useRef(mayMeasure);
+  useLayoutEffect(() => {
+    allowed.current = mayMeasure;
+  });
 
   function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
     const requirements = isAppleRequirements(body) ? body : null;
@@ -102,33 +122,54 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
-    const newest = () => ask === asks.current && !checkRunning.current;
+    // What a read shows is no press's answer. So the mark of the last press goes when one lands:
+    // its verdict, and a failure's retry, are said of a check's own answer and nothing else.
+    const newest = () => {
+      const shown = ask === asks.current && !checkRunning.current;
+      if (shown) setAnsweredFor(null);
+      return shown;
+    };
     return getAppleRequirements().then(
       (body) => land(newest(), body, copy.loadFailed),
       (error: unknown) => fail(newest(), error, copy.loadFailed)
     );
   }
 
-  async function check(): Promise<void> {
-    checkRunning.current = true;
+  /** One measurement, and its answer on the page. */
+  async function measure(): Promise<void> {
+    const asked = stampNow();
     setChecking(true);
+    setAnsweredFor(null);
+    let answer: () => void;
     try {
       const body = await checkAppleRequirements();
-      // A read still in flight was asked before this answer was made, so it is the older one.
-      asks.current += 1;
-      land(true, body, copy.checkFailed);
+      answer = () => void land(true, body, copy.checkFailed);
     } catch (error) {
-      asks.current += 1;
-      fail(true, error, copy.checkFailed);
-    } finally {
-      checkRunning.current = false;
-      setChecking(false);
+      answer = () => void fail(true, error, copy.checkFailed);
     }
+    checkRunning.current = null;
+    // A read still in flight was asked before this answer was made, so it is the older one.
+    asks.current += 1;
+    answer();
+    setChecking(false);
+    // The answer is shown, as it always was. It is said as this press's answer only when the
+    // saved card is the one the page held when the check began: the card can be saved elsewhere
+    // meanwhile, and the page must not say one card's verdict of another.
+    if (asked === stampNow()) setAnsweredFor(asked);
   }
 
+  function check(): Promise<void> {
+    checkRunning.current ??= measure();
+    return checkRunning.current;
+  }
+
+  /** Returns once it is settled whether the saved card is measured, with that measurement begun:
+   *  not when it ends, which can be a minute later. `mayCheck` is whether the switches allowed a
+   *  measurement when Save was pressed; they must allow it now as well. */
   async function settle(mayCheck: boolean): Promise<void> {
     const now = await read();
-    if (mayCheck && now?.saved && now.checks.some((entry) => entry.code === "window_not_measured")) await check();
+    const unmeasured = now?.saved && now.checks.some((entry) => entry.code === "window_not_measured");
+    if (mayCheck && allowed.current && unmeasured) void check();
   }
 
   useEffect(() => {
@@ -138,12 +179,11 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   }, [shown, stamp]);
 
   const met = reading !== null && "requirements" in reading && reading.requirements.met;
-  return { reading, met, checking, check, settle };
+  const checked = answeredFor !== null && answeredFor === stamp;
+  return { reading: reading && { ...reading, checked }, met, checking, check, settle };
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
-const errorLine = (error: TestError) => (error.status === null ? `${error.kind}: ${error.message}` : error.message);
-
 /** Why the Ollama preview chose the model it names, or chose none. */
 function previewReason(reason: string, de: boolean): string {
   const reasons: Record<string, string> = {
@@ -180,6 +220,16 @@ function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading,
  */
 export function AISettingsPage() {
   const { t, locale } = useLocale();
+  function errorLine(error: TestError) {
+    if (error.status !== null || (error.kind !== "timeout" && error.kind !== "unreachable")) return error.message;
+    // A timeout can occur while waiting for a local slot. Keep the server's
+    // specific diagnosis without attributing every failure to the provider.
+    const summary = error.kind === "timeout" ? t.ai.requestTimedOut : t.ai.requestFailed;
+    const detail = error.message.trim();
+    if (!detail || detail === summary) return summary;
+    const sentence = detail[0].toUpperCase() + detail.slice(1);
+    return summary + " " + sentence + (/[.!?]$/.test(sentence) ? "" : ".");
+  }
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
 
@@ -255,6 +305,7 @@ export function AISettingsPage() {
   // What the last press of each control came to, shown beside that control (`ActionResult`).
   const [modelsResult, setModelsResult] = useState<Result | null>(null);
   const [sendResult, setSendResult] = useState<Result | null>(null);
+  const [sentDraft, setSentDraft] = useState(false);
   const [consentResult, setConsentResult] = useState<Result | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
 
@@ -264,7 +315,13 @@ export function AISettingsPage() {
   const [statusReading, setStatusReading] = useState<StatusReading>(null);
   const [savingConfig, setSavingConfig] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [configResult, setConfigResult] = useState<Result | null>(null);
+  // Background reads can refresh the Saved pill without replacing the draft. Only a fill or our
+  // own successful write may advance the revision used by that draft.
+  const [draftRevision, setDraftRevision] = useState<string | null>();
+  const [reloadingCard, setReloadingCard] = useState(false);
+  // A conflict and its reload action belong to the same card. A late opening read can fill
+  // that card after a Remove, and a consent read can move the page off it altogether.
+  const [configResult, setConfigResult] = useState<(Result & { conflict?: boolean }) | null>(null);
   // The buttons' row stays while the buttons in it change, so it holds the keyboard's place between
   // them: Remove gives way to its question, and the question to what is left (#1195).
   const buttons = useRef<HTMLDivElement>(null);
@@ -303,12 +360,18 @@ export function AISettingsPage() {
   // on that card and again when what is saved for it moves. Send on that card waits for all
   // three; Save, Remove and Load models do not, and no other card reads this.
   const appleSaved = saved.apple_fm;
+  const appleStamp = (card: SavedConfig | undefined) => (card ? [card.baseUrl, card.model, card.hostReach, card.updatedAt].join(" ") : "");
   const appleShown = providers !== null && provider === "apple_fm" && offeredProviders(detection, saved).includes("apple_fm");
   const apple = useAppleRequirements(
     appleShown,
-    appleSaved ? [appleSaved.baseUrl, appleSaved.model, appleSaved.hostReach, appleSaved.updatedAt].join(" ") : "",
+    appleStamp(appleSaved),
+    () => appleStamp(savedLatest.current.apple_fm),
+    canWrite && flagOn && consent === true,
     locale
   );
+  // The Apple card's window is being measured and the page is on that card: its Save and its
+  // Remove wait, so the measurement's answer is about the card as it stands when it comes.
+  const appleMeasuring = provider === "apple_fm" && apple.checking;
   const [automaticOffered, setAutomaticOffered] = useState(false);
   const providerLatest = useRef<Provider>("apple_fm");
   const detectionLatest = useRef<DetectionReading>(null);
@@ -429,6 +492,8 @@ export function AISettingsPage() {
     const entry = loaded.entries.find((e) => e.provider === next);
     if (!entry) return false;
     const kept = savedLatest.current[next];
+    setDraftRevision(kept?.updatedAt ?? null);
+    if (next !== providerLatest.current) setConfigResult(line => line?.conflict ? null : line);
     const defaults = providerDefaults(entry, seen);
     clearModelListing();
     providerLatest.current = next;
@@ -486,8 +551,32 @@ export function AISettingsPage() {
     setWindowTokens("");
   }
 
+  function reportConflict(error: unknown) {
+    const message = conflictText(error, locale);
+    if (!message) return false;
+    if (providerLatest.current === provider) setConfigResult({ ...failed(message), conflict: true });
+    return true;
+  }
+
+  async function reloadCard() {
+    if (!providers || savingConfig) return;
+    setSavingConfig(true);
+    setReloadingCard(true);
+    try {
+      const latest = await readSaved();
+      if (!latest || latest !== savedLatest.current) return;
+      followOffer();
+      selectCard(providers, detectionLatest.current, providerLatest.current);
+      setConfigResult(came(de ? "Karte neu geladen." : "Card reloaded."));
+      saveButton.current?.focus();
+    } finally {
+      setReloadingCard(false);
+      setSavingConfig(false);
+    }
+  }
+
   async function handleSave() {
-    if (!providers || !cardsRead || savingConfig) return;
+    if (!providers || !cardsRead || savingConfig || appleMeasuring) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     setSavingConfig(true);
     setConfigResult(null);
@@ -495,6 +584,7 @@ export function AISettingsPage() {
     try {
       const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
       const config = await saveConfig(provider, {
+        expectedUpdatedAt: draftRevision ?? null,
         verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
@@ -507,6 +597,7 @@ export function AISettingsPage() {
         // Blank keeps the stored key; the server never sends it back to compare.
         apiKey: apiKey.trim() ? apiKey.trim() : null
       });
+      setDraftRevision(config.updatedAt);
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
@@ -515,29 +606,56 @@ export function AISettingsPage() {
       appleSavedNow = provider === "apple_fm";
       await reloadSaved();
     } catch (error) {
+      if (reportConflict(error)) {
+        setSavingConfig(false);
+        return;
+      }
       // reloadSaved() reports its own failures, so this catch is the save's.
       setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
+    }
+    try {
+      // The Save sent fm serve nothing. The window is measured for the card as it now stands,
+      // when it has no measurement and the flag and the consent allow a call; the button does the
+      // same on request. Whether it is measured is settled before the Save lets go of the page,
+      // and the measurement has begun by then, so the page is never between the two: Check
+      // requirements waits for the Save, and Save for the measurement, which can take a minute.
+      if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
     } finally {
       setSavingConfig(false);
     }
-    // The Save sent nothing. The window is then measured for the card as it now stands, when it
-    // has no measurement and the flag and the consent allow a call; the button does the same on
-    // request. After the Save has let go of the page: a measurement can take a minute.
-    if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
   }
 
   // The transitions live in savedState.ts, where the test lane holds them to the rule:
   // the page follows the server's latest known truth.
   async function handleRemove() {
-    if (savingConfig) return;
+    if (savingConfig || appleMeasuring) return;
     const target = provider;
+    // Remove can be offered while the opening provider read is still pending.
+    const revision = draftRevision === undefined ? saved[target]?.updatedAt : draftRevision;
+    if (!revision) {
+      holdPlace("beside");
+      setConfirmRemove(false);
+      const message = de
+        ? "Die gespeicherte Karte fehlt in Ihrem Entwurf. Kopieren Sie Ihre Änderungen und laden Sie die Karte neu."
+        : "Your draft did not include this saved card. Copy your changes and reload the card.";
+      setConfigResult({ ...failed(message), conflict: true });
+      return;
+    }
     setSavingConfig(true);
     setConfigResult(null);
     try {
-      const answer: RemoveAnswer = await deleteConfig(target).then(
-        () => REMOVED,
-        (error: unknown) => removeAnswer(error, t.ai.configRemoveFailed)
-      );
+      let answer: RemoveAnswer;
+      try {
+        await deleteConfig(target, revision);
+        answer = REMOVED;
+      } catch (error) {
+        if (reportConflict(error)) {
+          holdPlace("beside");
+          return;
+        }
+        answer = removeAnswer(error, t.ai.configRemoveFailed);
+      }
+      if (answer.kind !== "failed") setDraftRevision(null);
       holdPlace(answer.kind === "failed" ? "beside" : "save");
       // A 204 or a 404 is the server saying the card is gone: its pill and its Remove go
       // now, and a status line naming it with them, whatever the re-reads do.
@@ -630,6 +748,8 @@ export function AISettingsPage() {
     if (!providers || sending) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     const send = ++sends.current;
+    // The operator can edit or save while waiting for the answer.
+    setSentDraft(!stored || testSettingsChanged);
     setSending(true);
     setSendResult(null);
     setResult(null);
@@ -677,14 +797,31 @@ export function AISettingsPage() {
     candidate === "openai_compatible" && openaiAway === true ? t.ai.openaiHelpNoLocalDefault : t.ai.providerHelp[candidate];
   const switchesOn = canWrite && flagOn && consent === true;
   const appleUnmet = provider === "apple_fm" && !apple.met;
-  const canSend =
-    (!ollamaPolicy || !!previewed?.result?.model) &&
-    switchesOn &&
-    !appleUnmet &&
-    baseUrl.trim() !== "" &&
-    model.trim() !== "" &&
-    prompt.trim() !== "";
-  const canLoadModels = switchesOn && baseUrl.trim() !== "";
+  // Everything Send needs except Apple's requirements, which have their own sentence beside it.
+  const loadBlock = !canWrite ? t.ai.needsWrite
+    : !flagOn ? t.ai.needsFlag
+    : consent === null ? t.ai.consentUnknown
+    : !consent ? t.ai.needsConsent
+    : !baseUrl.trim() ? t.ai.needsUrl : null;
+  const previewBlock = loadBlock ?? (!model.trim() ? t.ai.needsModel : null);
+  const sendBlock = previewBlock ?? (ollamaPolicy && !previewed?.result?.model ? t.ai.needsPreview
+    : !prompt.trim() ? t.ai.sendBlocked : null);
+  const canSend = !sendBlock && !appleUnmet;
+  // Beside Save and Send, what the Requirements block further up is doing or has just found
+  // (#1326): a Save can start a measurement that takes a minute, and the person who pressed it
+  // is looking here. Plain text, because the block's own status region and alerts announce it.
+  const appleCopy = appleRequirementsCopy(locale);
+  const appleNear = !appleShown
+    ? null
+    : apple.checking
+      ? appleCopy.nearMeasuring
+      : !apple.reading?.checked
+        ? null
+        : "failure" in apple.reading || apple.reading.requirements.measurementError
+          ? appleCopy.nearNotMeasured
+          : apple.reading.requirements.met
+            ? appleCopy.nearMet
+            : appleCopy.nearUnmet;
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);
   // On the Apple card a model it does not list is refused, not maybe accepted, and says so (#738).
@@ -699,9 +836,28 @@ export function AISettingsPage() {
   const validWindow = !windowTokens || (
     /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
   );
+  // Compare the fields that Save would write. An empty key keeps the stored secret.
+  // The test prompt and Apple's measured window are not editable card settings.
+  const policy = stored?.ollamaPolicy;
+  const testSettingsChanged = !!stored && (
+    baseUrl.trim().replace(/\/+$/, "") !== stored.baseUrl.trim().replace(/\/+$/, "") ||
+    model.trim() !== stored.model.trim() || !!apiKey.trim() ||
+    reasoningEffort !== cardEffort(provider, stored, null) ||
+    !!ollamaPolicy !== !!policy ||
+    (ollamaPolicy?.fallback ?? null) !== (policy?.fallback ?? null) ||
+    JSON.stringify(ollamaPolicy?.preferences ?? []) !== JSON.stringify(policy?.preferences ?? [])
+  );
+  // Save also stores these fields, but Send does not transmit them.
+  const changed = !!stored && (
+    testSettingsChanged ||
+    serviceLabel.trim() !== (stored.serviceLabel ?? "").trim() ||
+    (provider === "openai_compatible" && serviceKind !== (stored.serviceKind ?? "auto")) ||
+    (provider !== "apple_fm" && (!validWindow ||
+      (windowTokens ? Number(windowTokens) : null) !== (stored.verifiedWindow?.tokens ?? null)))
+  );
   const cardComplete = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
   const canSave = cardsRead && cardComplete;
-  const canRemove = canWrite && !savingConfig && stored !== undefined;
+  const canRemove = canWrite && !savingConfig && Boolean(stored?.updatedAt);
   // A Save's or a Remove's line is about the card it was pressed on, and lands under
   // whichever card is showing; so the cards hold still until it has landed — the operator's
   // hand, at least. A Remove that takes its own card off the row still moves the page
@@ -830,16 +986,17 @@ export function AISettingsPage() {
                 disabled={cardsLocked}
                 onChange={() => providers && selectCard(providers, detection, candidate)}
               />
-              <span className="flex items-start justify-between gap-2">
+              <span className="flex flex-wrap items-start justify-between gap-2">
                 <span className="text-sm font-medium">{t.ai.providerLabels[candidate]}</span>
                 {saved[candidate] && (
                   <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                    {t.ai.savedPill}
+                    {candidate === provider && changed ? t.ai.unsavedPill : t.ai.savedPill}
                   </span>
                 )}
               </span>
               <span className="text-xs text-muted-foreground">{candidate === "apple_fm" && detection?.runtime === "mac_app" ? t.ai.nativeAppleHelp : cardHelp(candidate)}</span>
-              {saved[candidate]?.updatedAt && (
+              {/* A newer server revision still identifies the other administrator's save. */}
+              {saved[candidate]?.updatedAt && !(candidate === provider && changed && draftRevision === stored?.updatedAt) && (
                 <span className="text-xs text-muted-foreground">
                   {t.ai.savedBy(new Date(saved[candidate].updatedAt).toLocaleString(locale), saved[candidate].updatedBy)}
                 </span>
@@ -880,23 +1037,23 @@ export function AISettingsPage() {
         />
       )}
 
-      <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="font-medium">{de ? "Dienstname für KI-Aktivität" : "Service label for AI Activity"}</span>
           <Input value={serviceLabel} maxLength={64} disabled={!canWrite || cardsLocked} placeholder={de ? "Automatischer Name" : "Automatic label"} onChange={event => setServiceLabel(event.target.value)} />
           <span className="block text-xs text-muted-foreground">{de ? "Optionaler kurzer Name, keine URL. Neue Aufrufe erhalten diesen Namen; ältere behalten ihren bisherigen Namen." : "Optional short name, without a URL. New calls use this label; historical calls keep their recorded label."}</span>
         </label>
         {provider === "openai_compatible" && <label className="space-y-1 text-sm"><span className="block font-medium">{de ? "Art des Dienstes" : "Service type"}</span>
-          <select className="rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
+          <select className="block w-full min-w-0 rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
             <option value="auto">{de ? "Automatisch" : "Automatic"}</option><option value="openai">OpenAI</option><option value="ollama">Ollama</option>
             <option value="compatible">{de ? "Anderer kompatibler Dienst" : "Another compatible service"}</option>
           </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Mit Ollama kann Erklären das aktive Kontextlimit eines festen Modells abfragen." : "Identifies the service in AI Activity. Choose Ollama to let Explain check the active context limit of a pinned model."}</span>
         </label>}
       </div>
 
-      <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input value={baseUrl} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
+          <Input value={baseUrl} disabled={reloadingCard} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
@@ -913,19 +1070,21 @@ export function AISettingsPage() {
               variant="outline"
               size="sm"
               className={BUSY}
-              disabled={!canLoadModels}
+              disabled={!!loadBlock}
+              aria-describedby={loadBlock ? "ai-load-block" : undefined}
               aria-disabled={loadingModels || undefined}
               onClick={() => void handleLoadModels()}
             >
               {loadingModels ? t.ai.loadingModels : t.ai.loadModels}
             </Button>
           </div>
+          {loadBlock && <p id="ai-load-block" className="text-xs text-muted-foreground">{loadBlock}</p>}
           {provider === "openai_compatible" && (
             <div className="space-y-2">
               <label>
                 {de ? "Modellauswahl" : "Model selection"}{" "}
-                <select
-                  value={preferLoaded ? "loaded" : "pinned"}
+                <select className="block w-full min-w-0 max-w-full rounded-md border bg-background p-2"
+                  disabled={reloadingCard} value={preferLoaded ? "loaded" : "pinned"}
                   onChange={(e) => setPreferLoaded(e.target.value === "loaded")}
                 >
                   <option value="pinned">{de ? "Festes Modell" : "Pinned model"}</option>
@@ -938,16 +1097,18 @@ export function AISettingsPage() {
                 <>
                   <label className="block">
                     {de ? "Reihenfolge (kommagetrennt)" : "Preference order (comma-separated)"}{" "}
-                    <Input value={preferences} onChange={(e) => setPreferences(e.target.value)} />
+                    <Input disabled={reloadingCard} value={preferences} onChange={(e) => setPreferences(e.target.value)} />
                   </label>
                   <label className="block">
                     {de ? "Ersatzmodell (optional)" : "Fallback model (optional)"}{" "}
-                    <Input value={fallback} onChange={(e) => setFallback(e.target.value)} />
+                    <Input disabled={reloadingCard} value={fallback} onChange={(e) => setFallback(e.target.value)} />
                   </label>
-                  <Button type="button" className={BUSY} disabled={!switchesOn || !model || !baseUrl} aria-disabled={previewBusy || undefined}
+                  <Button type="button" className={BUSY} disabled={!!previewBlock}
+                    aria-describedby={previewBlock ? "ai-preview-block" : undefined} aria-disabled={previewBusy || undefined}
                     onClick={() => void handlePreview()}>
                     {previewBusy ? t.ai.loadingModels : de ? "Auswahl prüfen" : "Preview model selection"}
                   </Button>
+                  {previewBlock && <p id="ai-preview-block" className="text-xs text-muted-foreground">{previewBlock}</p>}
                   <ActionResult result={previewed?.line ?? null} />
                   {previewed?.result && (
                     <div>
@@ -965,7 +1126,7 @@ export function AISettingsPage() {
           )}
           <Input
             id="ai-model"
-            value={model}
+            disabled={reloadingCard} value={model}
             onChange={(e) => editEndpoint(setModel, e.target.value)}
             list={loaded ? undefined : "ai-models"}
             spellCheck={false}
@@ -978,7 +1139,7 @@ export function AISettingsPage() {
           {loaded && !loaded.error && loaded.models.length > 0 && (
             <label className="block space-y-1">
               <span>{t.ai.listedModels}</span>
-              <select className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
+              <select disabled={reloadingCard} className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
                 onChange={event => editEndpoint(setModel, event.target.value)}>
                 <option value="" disabled>{t.ai.chooseListedModel}</option>
                 {loaded.models.map(m => <option key={m.id} value={m.id}>{m.id}</option>)}
@@ -993,7 +1154,7 @@ export function AISettingsPage() {
         {provider !== "apple_fm" && (
           <label className="space-y-1 text-sm">
             <span className="font-medium">{t.ai.verifiedContext}</span>
-            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow}
+            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow} aria-describedby={!validWindow ? "ai-save-block" : undefined}
               disabled={!canWrite || cardsLocked} onChange={(e) => setWindowTokens(e.target.value)} />
             <span className="block text-xs text-muted-foreground">{t.ai.verifiedContextHelp}</span>
           </label>
@@ -1005,7 +1166,7 @@ export function AISettingsPage() {
             </span>
             <Input
               type="password"
-              value={apiKey}
+              disabled={reloadingCard} value={apiKey}
               onChange={(e) => {
                 clearModelListing();
                 changeKey(e.target.value);
@@ -1022,7 +1183,7 @@ export function AISettingsPage() {
             <span className="font-medium">{t.ai.reasoningEffort}</span>
             <select
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              value={reasoningEffort}
+              disabled={reloadingCard} value={reasoningEffort}
               onChange={(e) => setReasoningEffort(e.target.value)}
             >
               <option value="">{t.ai.reasoningDefault}</option>
@@ -1048,10 +1209,10 @@ export function AISettingsPage() {
           />
         </label>
         <div ref={buttons} tabIndex={-1} className="flex flex-wrap items-center gap-3 outline-none md:col-span-2">
-          <Button className={BUSY} disabled={!canSend} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
+          <Button className={BUSY} disabled={!canSend} aria-describedby={sendBlock && !sending ? "ai-send-block" : undefined} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
             {sending ? t.ai.sending : t.ai.send}
           </Button>
-          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-disabled={savingConfig || undefined} onClick={() => void handleSave()}>
+          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-describedby={!canSave ? "ai-save-block" : undefined} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
             {savingConfig && !confirmRemove ? t.ai.saving : t.ai.save}
           </Button>
           {stored &&
@@ -1060,7 +1221,7 @@ export function AISettingsPage() {
                 <span className="text-xs text-muted-foreground">
                   {t.ai.removeConfirm(t.ai.providerLabels[provider])}
                 </span>
-                <Button variant="destructive" size="sm" className={BUSY} aria-disabled={savingConfig || undefined} onClick={() => void handleRemove()}>
+                <Button variant="destructive" size="sm" className={BUSY} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleRemove()}>
                   {savingConfig ? t.ai.removing : t.ai.remove}
                 </Button>
                 <Button ref={besideSave} variant="outline" size="sm" disabled={savingConfig} onClick={() => askRemove(false)}>
@@ -1071,8 +1232,13 @@ export function AISettingsPage() {
               <Button
                 ref={besideSave}
                 variant="outline"
+                className={BUSY}
                 disabled={!canRemove}
+                aria-disabled={appleMeasuring || undefined}
                 onClick={() => {
+                  // It waits for a measurement too, and asks nothing meanwhile: what the page
+                  // says of Remove is true of the first press as of the one after the question.
+                  if (appleMeasuring) return;
                   removeAsked.current = true;
                   askRemove(true);
                 }}
@@ -1083,13 +1249,22 @@ export function AISettingsPage() {
         </div>
         <div className="-mt-2 space-y-1 md:col-span-2">
           <ActionResult result={configResult} />
+          {configResult?.conflict && (
+            <Button variant="outline" className={BUSY} aria-disabled={cardsLocked || undefined} onClick={() => void reloadCard()}>
+              {de ? "Karte neu laden und Entwurf verwerfen" : "Reload card and discard draft"}
+            </Button>
+          )}
           <ActionResult result={sendResult} />
+          {sendResult && sentDraft && <p role="status" className="text-sm">{t.ai.testedDraft}</p>}
         </div>
-        {!canSend && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
-        {appleUnmet && !sending && (
-          <p className="text-xs text-muted-foreground md:col-span-2">{appleRequirementsCopy(locale).sendBlocked}</p>
+        {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
+        {sendBlock && !sending && <p id="ai-send-block" className="text-xs text-muted-foreground md:col-span-2">{sendBlock}</p>}
+        {appleUnmet && !sending && !apple.checking && (
+          <p className="text-xs text-muted-foreground md:col-span-2">{appleCopy.sendBlocked}</p>
         )}
-        {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}</p>}
+        {!canSave && <p id="ai-save-block" className="text-xs text-muted-foreground md:col-span-2">
+          {!validWindow ? t.ai.invalidLimit : cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}
+        </p>}
       </div>
 
       {result && (

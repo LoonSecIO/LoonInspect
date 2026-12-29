@@ -44,7 +44,7 @@ def served(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         # capture handler among them.
         monkeypatch.setattr(serve, "configure_logging", lambda: None)
         recorded: dict = {}
-        monkeypatch.setattr(serve, "run_uvicorn", lambda target, **options: recorded.update(options))
+        monkeypatch.setattr(serve, "run_uvicorn", lambda target, listener, **options: recorded.update(options))
         caplog.clear()
         caplog.set_level(logging.INFO, logger="app.serve")
         assert serve.main() == 0  # a warning, never a refusal

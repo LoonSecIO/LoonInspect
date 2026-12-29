@@ -1,15 +1,16 @@
+import { handFocus } from "@/lib/handFocus";
 import { InventoryPanel } from "./InventoryPanel";
 import { corpusLine, inventoryCopy } from "./inventoryCopy";
 import { resultsLink, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
-import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { defaultScope, isConnectionId, scopeJson } from "@/features/catalog/deviceScope";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { InventoryPager } from "./InventoryPager";
 import { LoonLoading } from "@/components/icons/LoonLoading";
-import { ScopeBar } from "./ScopeBar";
+import { ScopeBar, ScopeBoundary } from "./ScopeBar";
 import { useDeviceScopeBar } from "./useDeviceScopeBar";
 import { FilterBar } from "@/features/devices/FilterBar";
 import { lookupCatalog } from "@/features/catalog/api";
@@ -31,11 +32,14 @@ function vulnFilterFrom(params: URLSearchParams): DeviceFilters["vuln"] {
   return value === "findings" || value === "kev" ? value : undefined;
 }
 
-function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
+function filtersFromSearchParams(params: URLSearchParams): DeviceFilters | null {
   const managed = params.get("managed");
   const supervised = params.get("supervised");
+  const ids = params.getAll("mdmConnectionId");
+  if (ids.length > 1 || (ids.length && (!/^\d+$/.test(ids[0]) || !isConnectionId(Number(ids[0]))))) return null;
 
   return {
+    mdmConnectionId: ids.length ? Number(ids[0]) : undefined,
     withAttribute: params.get("withAttribute") ?? undefined,
     deviceScope: params.get("deviceScope") ?? undefined,
     q: params.get("q") ?? undefined,
@@ -58,6 +62,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
 
 function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
+  if (filters.mdmConnectionId !== undefined) params.set("mdmConnectionId", String(filters.mdmConnectionId));
   if (filters.withAttribute !== undefined) params.set("withAttribute", filters.withAttribute);
   if (filters.deviceScope) params.set("deviceScope", scopeJson(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
@@ -88,13 +93,25 @@ export function DevicesPage() {
   const c = inventoryCopy[locale];
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const search = useRef<HTMLInputElement>(null);
   const filter = useDeviceScopeBar();
   const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
 
   const canExport = useHasPermission(PERMISSIONS.DEVICE_READ);
   const back = resultsLink(location, "/devices/applications");
 
-  function renderActions({ corpusAsOf, total, loading }: DeviceTableAnswer, tableQuery: DeviceFilters) {
+  if (!filters) return <section className="space-y-3">
+    <h1 className="text-3xl font-bold tracking-tight">{t.devices.title}</h1>
+    <p role="alert">{t.scopeBar.invalidConnection}</p>
+    <button type="button" className="underline" onClick={() => {
+      const next = new URLSearchParams(searchParams);
+      next.delete("mdmConnectionId");
+      next.delete("page");
+      setSearchParams(next, { replace: true, state: location.state });
+    }}>{t.scopeBar.clearConnection}</button>
+  </section>;
+
+  const renderActions = ({ corpusAsOf, total, loading }: DeviceTableAnswer, tableQuery: DeviceFilters) => {
     const exportQuery = deviceFilterParams(tableQuery).toString();
     // The count, or what stands in its place, in one live region that stays mounted as the
     // answer changes (as on Changes). Never the page heading again (#1072): a load, a failed
@@ -106,8 +123,8 @@ export function DevicesPage() {
         {back.restores && <Link className="underline" to={back.to} state={back.state}>{c.results}</Link>}
         {canExport && <DeviceExport key={exportQuery} query={exportQuery} total={total} />}
       </div>}>
-      <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={null} />
-      <FilterBar
+      <ScopeBoundary><ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={null} /></ScopeBoundary>
+      <FilterBar searchRef={search}
         filters={filters}
         corpusAsOf={corpusAsOf}
         onChange={(next) => setSearchParams(searchParamsFromFilters(next), { replace: true, state: location.state })}
@@ -118,11 +135,12 @@ export function DevicesPage() {
         <button
           type="button"
           className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-          onClick={() =>
+          onClick={event => {
+            handFocus(event.currentTarget, search.current);
             setSearchParams(searchParamsFromFilters({ ...filters, lastCheckInBefore: undefined, page: 1 }), {
               replace: true, state: location.state
-            })
-          }
+            });
+          }}
         >
           {t.devices.staleChip(new Date(filters.lastCheckInBefore).toLocaleString(locale))}
           <span aria-hidden="true">×</span>
@@ -133,18 +151,19 @@ export function DevicesPage() {
         <CarrierChip
           appHash={filters.appHash}
           versionHash={filters.versionHash}
-          onClear={() =>
+          onClear={button => {
+            handFocus(button, search.current);
             setSearchParams(searchParamsFromFilters({ ...filters, appHash: undefined, versionHash: undefined, page: 1 }), {
               replace: true, state: location.state
-            })
-          }
+            });
+          }}
         />
       )}
     </InventoryPanel>;
-  }
+  };
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-6 focus-visible:outline-2 focus-visible:outline-primary" tabIndex={-1} data-scope-boundary="" aria-label={t.devices.title}>
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.devices.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.devices.title}</h1>
@@ -426,7 +445,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
  * else the app's newest version seen. Until it answers, or if it cannot, the chip still
  * says a filter is on.
  */
-function CarrierChip({ appHash, versionHash, onClear }: { appHash: string; versionHash?: string; onClear: () => void }) {
+function CarrierChip({ appHash, versionHash, onClear }: { appHash: string; versionHash?: string; onClear: (button: HTMLButtonElement) => void }) {
   const { t } = useLocale();
   const key = `${appHash}:${versionHash ?? ""}`;
   const [named, setNamed] = useState<{ key: string; label: string | null } | null>(null);
@@ -449,7 +468,7 @@ function CarrierChip({ appHash, versionHash, onClear }: { appHash: string; versi
 
   const label = named && named.key === key ? named.label : null;
   return (
-    <button type="button" className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs" onClick={onClear}>
+    <button type="button" className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs" onClick={event => onClear(event.currentTarget)}>
       {label ? t.devices.carrierChip(label) : t.devices.carrierChipUnnamed}
       <span aria-hidden="true">×</span>
       <span className="sr-only">{t.devices.clearFilter}</span>

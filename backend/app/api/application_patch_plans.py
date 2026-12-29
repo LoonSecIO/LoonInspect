@@ -20,6 +20,7 @@ from app.core.patch_plan_pdf import render_pdf
 from app.core.patch_plan_research import run_research
 from app.core.patch_plans import build_snapshot, plan_output
 from app.core.permissions import Permission
+from app.mdm.org_units import unit_options
 from app.models.schema import ApplicationPatchPlan, Device, DeviceExtensionAttribute, MdmConnection, ObservationSpan, Tenant
 from app.schemas.patch_plans import BuildPlan, ProposeScope, ResearchPlan, ReviewPlan
 
@@ -35,10 +36,18 @@ async def scope_options(
     device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
     db: AsyncSession = Depends(get_scope_snapshot_db),
 ) -> dict:
-    scope = parse_scope(device_scope)
+    options = await _scope_options(db, parse_scope(device_scope))
+    jamf_ids = {source["id"] for source in options["connections"] if source["provider"] == "jamf"}
+    return {**options, "orgUnits": await unit_options(db, jamf_ids)}
+
+
+async def _scope_options(db: AsyncSession, scope) -> dict:
+    """The proposal input excludes the department and building catalogs even before prompting."""
     await prepare_scope(db, scope)
     population = scoped_devices(scope)
-    sources = (await db.execute(select(MdmConnection.id, MdmConnection.name).order_by(MdmConnection.name))).all()
+    sources = (
+        await db.execute(select(MdmConnection.id, MdmConnection.name, MdmConnection.provider).order_by(MdmConnection.name))
+    ).all()
     groups = (
         await db.execute(
             select(ObservationSpan.mdm_connection_id, ObservationSpan.subject_id, ObservationSpan.label)
@@ -60,7 +69,7 @@ async def scope_options(
     attributes = (await db.execute(attribute_query)).all()
     return {
         "devices": await db.scalar(select(func.count()).select_from(population)),
-        "connections": [{"id": row.id, "name": row.name} for row in sources],
+        "connections": [{"id": row.id, "name": row.name, "provider": row.provider} for row in sources],
         "groups": [{"connectionId": row[0], "id": row[1], "name": row[2] or row[1]} for row in groups],
         "attributes": [{"id": row[0], "name": row[1] or row[0]} for row in attributes],
     }
@@ -73,7 +82,7 @@ async def ai_status(db: AsyncSession = Depends(get_db)):
 
 @router.post("/propose-scope")
 async def propose_group(payload: ProposeScope, db: AsyncSession = Depends(get_scope_db)) -> dict:
-    options = await scope_options(payload.scope.model_dump_json(by_alias=True), db)
+    options = await _scope_options(db, payload.scope)
     return await propose_scope(db, payload, options)
 
 

@@ -4,7 +4,7 @@ import { MemoryRouter, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultScope, newRule } from "@/features/catalog/deviceScope";
 import { LocaleProvider } from "@/i18n/LocaleContext";
-import { ScopeBar } from "./ScopeBar";
+import { ScopeBar, ScopeBoundary } from "./ScopeBar";
 import { scopeFromSearchParams, searchParamsFromScope, useDeviceScopeBar } from "./useDeviceScopeBar";
 import { DevicesPage } from "./DevicesPage";
 import { apiRequest } from "@/config/api";
@@ -16,7 +16,7 @@ const site = { ...newRule("site"), value: "North & West" };
 function Page() {
   const filter = useDeviceScopeBar();
   const [params] = useSearchParams();
-  return <><ScopeBar key={params.get("deviceScope")} filter={filter} total={12} />
+  return <><ScopeBoundary><ScopeBar key={params.get("deviceScope")} filter={filter} total={12} /></ScopeBoundary>
     <button onClick={() => filter.addRule(newRule("supervised"))}>Chart</button><output>{params.toString()}</output></>;
 }
 function visit(params: URLSearchParams, page = <Page />) {
@@ -24,6 +24,44 @@ function visit(params: URLSearchParams, page = <Page />) {
 }
 function url() { return new URLSearchParams(document.querySelector("output")!.textContent!); }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("retries unreadable unit options without losing a typed building ID", async () => {
+  vi.mocked(apiRequest)
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ connections: [{ id: 8, name: "Berlin", provider: "jamf" }], orgUnits: [] });
+  visit(new URLSearchParams());
+  click("Add condition");
+  fireEvent.change(screen.getByLabelText("Condition 1 field"), { target: { value: "building" } });
+  await screen.findByRole("alert");
+  fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "19" } });
+  click("Retry");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry" }).getAttribute("aria-disabled")).toBeNull());
+  click("Retry");
+  fireEvent.change(await screen.findByLabelText("Condition 1 Connection ID"), { target: { value: "8" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  click("Apply condition");
+  expect(scopeFromSearchParams(url())?.rules).toEqual([{ ...newRule("building"), value: "19", unitConnectionId: 8 }]);
+  expect(apiRequest).toHaveBeenCalledTimes(3);
+});
+
+it("distinguishes qualified and unqualified unit chips, including after adding an exclusion", async () => {
+  vi.mocked(apiRequest).mockResolvedValue({ connections: [{ id: 8, name: "Berlin", provider: "jamf" }], orgUnits: [] });
+  const department = { ...newRule("department"), value: "7" };
+  visit(searchParamsFromScope(new URLSearchParams("mdmConnectionId=5"), { ...defaultScope, rules: [department] }));
+  expect(screen.getByRole("button", { name: "Remove condition Department ID is 7 (Any connection)" })).toBeTruthy();
+  click("Add condition");
+  fireEvent.change(screen.getByLabelText("Condition 2 field"), { target: { value: "department" } });
+  fireEvent.change(await screen.findByLabelText("Condition 2 Connection ID"), { target: { value: "8" } });
+  fireEvent.change(screen.getByLabelText("Condition 2 comparison"), { target: { value: "is_not" } });
+  fireEvent.change(screen.getByLabelText("Condition 2 value"), { target: { value: "7" } });
+  click("Apply condition");
+  expect(scopeFromSearchParams(url())?.rules).toEqual([department, { ...department, operator: "is_not", unitConnectionId: 8 }]);
+  click("Remove condition Department ID is 7 (Any connection)");
+  expect(url().get("mdmConnectionId")).toBe("5");
+  click("Remove condition Department ID is not 7 (connection 8)");
+  expect(url().toString()).toBe("mdmConnectionId=5");
+});
 
 it("round trips nested chips, clears them and applies editor and chart rules", () => {
   const scope = { match: "any" as const, connectionId: 9, rules: [newRule(), { match: "any" as const, rules: [site] }] };
@@ -91,4 +129,32 @@ it("names a registry chip from its URL key, comparison and value", () => {
   visit(new URLSearchParams({ deviceScope: JSON.stringify({ rules: [rule] }) }));
   click("Remove condition Attribute ea:7:19 is not Pilot");
   expect(scopeFromSearchParams(url())?.rules ?? []).toEqual([]);
+});
+
+it("hands focus into the draft, back to Add on Cancel and outside the URL key on Apply, remove and Clear", async () => {
+  visit(new URLSearchParams());
+  const box = document.querySelector("[data-scope-boundary]")!;
+  function press(name: string | RegExp) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  }
+  press("Add condition");
+  expect(document.activeElement).toBe(box.querySelector("select"));
+  press("Cancel");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add condition" }));
+  for (let i = 1; i <= 2; i++) {
+    press("Add condition");
+    press("Apply condition");
+    await waitFor(() => expect(scopeFromSearchParams(url())?.rules).toHaveLength(i));
+    expect(document.activeElement).toBe(box);
+  }
+  const first = screen.getAllByRole("button", { name: /Remove condition/ })[0];
+  first.focus();
+  fireEvent.click(first);
+  await waitFor(() => expect(scopeFromSearchParams(url())?.rules).toHaveLength(1));
+  expect(document.activeElement).toBe(box);
+  press("Clear device scope");
+  await waitFor(() => expect(url().has("deviceScope")).toBe(false));
+  expect(document.activeElement).toBe(box);
 });

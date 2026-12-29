@@ -1,9 +1,10 @@
+import { handFocus } from "@/lib/handFocus";
 import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
 import { inventoryCopy, pageLoadError } from "../devices/inventoryCopy";
 import { resultsLink } from "../devices/inventoryNavigation";
 import { scopeIsShown } from "../devices/useDeviceScopeBar";
 import { ExplainRow } from "@/features/explain/ExplainMark";
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
 import { InventoryLink } from "../devices/InventoryLink";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -17,7 +18,7 @@ import { changeResetLine, emptyTable } from "@/features/changes/changeKinds";
 import { DiffCell } from "@/features/changes/DiffCell";
 import { PromptBar } from "@/features/changes/PromptBar";
 import { rowUserName, rowUserToken, userChipLabel, userTokenRewrite } from "@/features/changes/personToken";
-import { hasSomethingToClear } from "@/features/changes/prompt";
+import { departmentConflict, hasSomethingToClear } from "@/features/changes/prompt";
 import {
   artifactValueOf,
   canMatch,
@@ -25,7 +26,7 @@ import {
   detailText,
   diffLines,
   kindsRecordedBy,
-  departmentNamesFromPolicy,
+  departmentNameFromPolicy,
   labelsFromPolicy,
   SECTION_ORDER,
   changeLabel,
@@ -46,6 +47,8 @@ export function ChangesPage() {
   const back = resultsLink(location, "/devices");
   const c = inventoryCopy[locale];
   const tc = t.changes;
+  const apply = useRef<HTMLButtonElement>(null);
+  const artifactSearch = useRef<HTMLInputElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const filters = useMemo(() => filtersFromParams(searchParams), [searchParams]);
   const [rows, setRows] = useState<DeviceChange[]>([]);
@@ -63,9 +66,6 @@ export function ChangesPage() {
   const [draftQuery, setDraftQuery] = useState(filters.q ?? "");
   const [draftArtifact, setDraftArtifact] = useState(filters.artifact ?? "");
   const [labels, setLabels] = useState<LabelMap>({});
-  // Department id to name, for the chip a `department` filter shows (#450). Empty until the
-  // policy document loads, and for any id whose name is not unambiguous: then the id shows.
-  const [departmentNames, setDepartmentNames] = useState<Record<string, string>>({});
   // Re-runs the fetch when the filters did not move — see `applyPrompt`.
   const [reloadToken, setReloadToken] = useState(0);
   // The Prompt bar's session, which Clear replaces, and whether it has been used since.
@@ -113,7 +113,6 @@ export function ChangesPage() {
         setPolicy(policy);
         setPolicyError(false);
         setLabels(labelsFromPolicy(policy));
-        setDepartmentNames(departmentNamesFromPolicy(policy));
       })
       .catch(() => {
         if (!cancelled) setPolicyError(true);
@@ -183,6 +182,24 @@ export function ChangesPage() {
     setChangeReset(null);
   }
 
+  // The form submits every field. Only picking a connection or
+  // entering a new department on it makes an inherited connection explicit.
+  function applyHistorical(next: Partial<ChangeFilters>) {
+    // A resolved department brings its own connection. Removing the pair
+    // leaves that connection only as long as a selected Mac still needs it.
+    if (filters.department && !next.department && filters.connectionId !== undefined &&
+      location.state?.promptConnectionId === filters.connectionId &&
+      (next.connectionId === filters.connectionId || next.connectionId === undefined)) {
+      update({ ...next, connectionId: filters.subjectId ? filters.connectionId : undefined }, {
+        ...location.state, promptConnectionId: undefined, connectionWasSet: filters.subjectId ? false : undefined
+      });
+      return;
+    }
+    const chosen = next.connectionId !== undefined &&
+      (next.connectionId !== filters.connectionId || (!!next.department && next.department !== filters.department));
+    update(next, chosen ? { ...location.state, connectionWasSet: true, promptConnectionId: undefined } : location.state);
+  }
+
   // A list section's entries are added, removed or updated; every other section's values
   // are only ever changed (#437). A section that rules out the Change already set would
   // leave a pair no row can match, so the choice takes Change back to Any change in the
@@ -200,11 +217,22 @@ export function ChangesPage() {
   // disagree with it. Only then does the token re-run the fetch: a moved URL re-fetches on
   // its own, and the router applies it in a transition, so bumping the token as well would
   // fetch twice.
-  function applyPrompt(next: Partial<ChangeFilters>) {
+  function applyPrompt(next: Partial<ChangeFilters>): boolean {
+    // Protect a chosen connection, but allow the next question to replace a
+    // connection supplied only by a subject or a previous answer. Keep that
+    // distinction on the history entry so it survives proposals and Back.
+    const suppliedBySubject = filters.subjectId && (location.state?.connectionWasSet === false ||
+      (location.state?.connectionWasSet === undefined && !filters.department));
+    const suppliedByPrompt = location.state?.promptConnectionId === filters.connectionId;
+    const chosen = suppliedBySubject || suppliedByPrompt ? undefined : filters.connectionId;
+    if (departmentConflict({ ...filters, connectionId: chosen }, next)) return false;
     const params = nextParams(next);
     if (params.toString() === searchParams.toString()) setReloadToken((token) => token + 1);
-    else setSearchParams(params, { state: location.state });
+    else setSearchParams(params, { state: {
+      ...location.state, connectionWasSet: undefined, promptConnectionId: chosen === undefined ? next.connectionId : undefined
+    } });
     setChangeReset(null);
+    return true;
   }
 
   // Back to the unfiltered feed's first page in one press: every key the URL can carry
@@ -213,7 +241,9 @@ export function ChangesPage() {
   // a question still in flight dropped with the old session. A URL already empty is left
   // alone, so Clear adds no history entry then.
   function clearAll() {
-    if (searchParams.toString() !== "") setSearchParams(new URLSearchParams(), { state: location.state });
+    if (searchParams.toString() !== "") setSearchParams(new URLSearchParams(), {
+      state: { ...location.state, promptConnectionId: undefined, connectionWasSet: undefined }
+    });
     setDraftQuery("");
     setDraftArtifact("");
     setFilterDraftDirty(false);
@@ -228,7 +258,9 @@ export function ChangesPage() {
   // device page's "all changes on this Mac" link, a pasted URL — it goes with the subject.
   function clearSubject() {
     const { connectionWasSet, ...state } = location.state ?? {};
-    update({ subjectId: undefined, subjectKind: undefined, connectionId: connectionWasSet === true ? filters.connectionId : undefined }, state);
+    // A pasted link also needs its connection while it still names a department.
+    const keepConnection = connectionWasSet === true || (connectionWasSet === undefined && !!filters.department);
+    update({ subjectId: undefined, subjectKind: undefined, connectionId: keepConnection ? filters.connectionId : undefined }, state);
   }
 
   const canClear = filterDraftDirty || hasSomethingToClear(filters, { q: draftQuery, artifact: draftArtifact }, promptUsed);
@@ -259,7 +291,10 @@ export function ChangesPage() {
       osVersion: words.osVersion,
       fileVault: (value) => words.fileVault(tc.fileVaultStates[value] ?? value),
       site: words.site,
-      department: (value) => (departmentNames[value] ? words.departmentNamed(departmentNames[value]) : words.department(value)),
+      department: (value) => {
+        const name = departmentNameFromPolicy(policy, filters.connectionId, value);
+        return name ? words.departmentNamed(name) : words.department(value);
+      },
       managed: (value) => (value === "false" ? words.unmanaged : words.managed),
       // Never the token itself, which names nobody a reader can recognise.
       user: (value) => userChipLabel(value, userFilter, words.person)
@@ -273,7 +308,7 @@ export function ChangesPage() {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, t, locale, departmentNames, userFilter, scopeInPanel]);
+  }, [filters, tc, t, locale, policy, userFilter, scopeInPanel]);
 
   const sectionLabels = useMemo(
     () => ({
@@ -301,7 +336,7 @@ export function ChangesPage() {
         title={<span role="status">{loading ? tc.loading : error ? "—" : tc.matching(total, devicesTotal)}</span>}
         hint={!loading && !error && rows[0]?.observedAt && c.newest + " · " + new Date(rows[0].observedAt).toLocaleString(locale)}
         actions={back.restores && <Link className="underline" to={back.to} state={back.state}>{c.results}</Link>}>
-        <AppliedScope note={c.changeNote} onClear={() => update({ deviceScope: undefined })} />
+        <AppliedScope note={c.changeNote} onClear={button => { handFocus(button, apply.current); update({ deviceScope: undefined }); }} />
         <form
           className="flex flex-wrap items-start gap-3"
           onSubmit={(event) => {
@@ -323,7 +358,7 @@ export function ChangesPage() {
               <input
                 className={`${inputClasses} pr-8`}
                 maxLength={FILTER_TEXT_MAX}
-                value={draftArtifact}
+                ref={artifactSearch} value={draftArtifact}
                 onChange={(e) => setDraftArtifact(e.target.value)}
                 placeholder={tc.artifactPlaceholder}
               />
@@ -331,7 +366,7 @@ export function ChangesPage() {
                 <button
                   type="button"
                   className="absolute inset-y-0 right-0 px-2 text-muted-foreground hover:text-foreground"
-                  onClick={() => update({ artifact: undefined })}
+                  onClick={event => { handFocus(event.currentTarget, artifactSearch.current); update({ artifact: undefined }); }}
                   aria-label={tc.clearFilter}
                 >
                   ✕
@@ -392,12 +427,12 @@ export function ChangesPage() {
               ))}
             </select>
           </label>
-          <Button type="submit" variant="outline" size="sm" className="mt-6">
+          <Button ref={apply} type="submit" variant="outline" size="sm" className="mt-6">
             {tc.apply}
           </Button>
           {/* Quieter than Apply, which it undoes. Disabled with nothing to clear
               (`hasSomethingToClear`), so the page never offers a press that does nothing. */}
-          <Button type="button" variant="ghost" size="sm" className="mt-6" disabled={!canClear} title={tc.clearAllTitle} onClick={clearAll}>
+          <Button type="button" variant="ghost" size="sm" className="mt-6" disabled={!canClear} title={tc.clearAllTitle} onClick={event => { handFocus(event.currentTarget, apply.current); clearAll(); }}>
             {tc.clearAll}
           </Button>
           {/* Under the controls, on a row of its own: the Change filter the operator set
@@ -412,7 +447,7 @@ export function ChangesPage() {
         <details className="space-y-3" open={historyFilters.open} onToggle={historyFilters.onToggle}>
           <summary className="cursor-pointer font-medium text-primary">{c.historyFilters}</summary>
           <HistoricalFilters key={`${promptSession}:${historyVisit}`} filters={filters} policy={policy}
-            policyError={policyError} userFilter={userFilter} onApply={update} onDirtyChange={setFilterDraftDirty}
+            policyError={policyError} userFilter={userFilter} onApply={applyHistorical} onDirtyChange={setFilterDraftDirty}
             onRetry={() => setPolicyRetry(value => value + 1)} />
         </details>
         <details className="text-xs text-muted-foreground">
@@ -433,7 +468,11 @@ export function ChangesPage() {
                 key={chip.key}
                 type="button"
                 className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-                onClick={() => update({ [chip.key]: undefined })}
+                onClick={event => {
+                  handFocus(event.currentTarget, apply.current);
+                  if (chip.key === "department") applyHistorical({ department: undefined, connectionId: filters.connectionId });
+                  else update({ [chip.key]: undefined });
+                }}
               >
                 {chip.label}
                 <span aria-hidden="true">×</span>
@@ -450,7 +489,7 @@ export function ChangesPage() {
           <button
             type="button"
             className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-            onClick={clearSubject}
+            onClick={event => { handFocus(event.currentTarget, apply.current); clearSubject(); }}
           >
             {tc.subjectChip(rows[0]?.subjectLabel ?? filters.subjectId)}
             <span aria-hidden="true">×</span>

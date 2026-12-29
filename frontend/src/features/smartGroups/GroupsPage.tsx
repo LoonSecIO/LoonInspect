@@ -4,7 +4,7 @@ import { inventoryHref, resultsLink, resultsState } from "../devices/inventoryNa
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
-import { ScopeBar } from "@/features/devices/ScopeBar";
+import { ScopeBar, ScopeBoundary } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -47,7 +47,7 @@ export function GroupList() {
   const scope = params.get("deviceScope");
   // Two keys, not one: siblings that share a key leave the old bar on the page when the filter changes.
   return <>
-    <ScopeBar key={`bar:${scope}`} filter={filter} total={null} />
+    <ScopeBoundary><ScopeBar key={`bar:${scope}`} filter={filter} total={null} /></ScopeBoundary>
     {filter.scope !== null && <Census key={`census:${scope}`} scope={scope} />}
   </>;
 }

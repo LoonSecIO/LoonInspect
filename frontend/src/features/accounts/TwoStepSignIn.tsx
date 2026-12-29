@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Navigate, useLocation } from "react-router";
+import { returnTo } from "@/features/auth/returnTo";
+import { useAuthStore } from "@/features/auth/store";
 import { Check, Copy } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { Button } from "@/components/ui/button";
@@ -100,6 +103,8 @@ export function TwoStepSignInView({ read, panel, copy, locale, busy = false, cod
 
 /** My Account › Two-step sign-in (#653): the status, and set-up inline on the page. */
 export function TwoStepSignIn() {
+  const { state } = useLocation();
+  const user = useAuthStore(s => s.user);
   const { t, locale } = useLocale();
   const copy = t.myAccount.twoStep;
   const [reads, setReads] = useState(0);
@@ -163,5 +168,11 @@ export function TwoStepSignIn() {
     saved: () => setPanel(CLOSED)
   };
 
+  // Refreshing the account can lift the hold before the one-time recovery codes
+  // arrive. Wait until they have been acknowledged. Passkey setup has no codes.
+  if (state?.afterEnrolment && user && state.account === user.id && !user.mfaEnrolmentRequired
+      && !busy && panel.step === "closed") {
+    return <Navigate to={returnTo(state.afterEnrolment)} replace />;
+  }
   return <TwoStepSignInView {...{ read, panel, copy, locale, busy, code, copied, on }} />;
 }

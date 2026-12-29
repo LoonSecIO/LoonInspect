@@ -7,7 +7,7 @@ import { ExplainSettingsCard } from "./ExplainSettingsCard";
 import type { SavedConfig } from "./api";
 
 vi.mock("@/config/api", () => ({ apiRequest: vi.fn(), setUnauthorizedHandler: vi.fn() }));
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); localStorage.removeItem("locale"); });
 const config: SavedConfig = {
   provider: "anthropic", baseUrl: "https://model.example", model: "test-model", hasKey: true,
   hostReach: null, reasoningEffort: null, updatedAt: null, updatedBy: null
@@ -49,6 +49,7 @@ it("keeps disclosure visible to read-only administrators", async () => {
   vi.mocked(apiRequest).mockResolvedValue(settings);
   render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite={false} openConnection={vi.fn()} /></LocaleProvider>);
   const field = await screen.findByText("os_build");
+  expect(screen.getByText(/system:write permission/)).toBeTruthy();
   expect(field.closest("details")?.open).toBe(false);
   fireEvent.click(screen.getByText("Fields eligible to be sent (1)"));
   expect(field.closest("details")?.open).toBe(true);
@@ -76,4 +77,12 @@ it.each([
   render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite openConnection={vi.fn()} /></LocaleProvider>);
   expect((await screen.findByRole("alert")).textContent).toBe("Could not load Explain settings. Reload this page to retry.");
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("explains the disabled Explain card in German", async () => {
+  localStorage.setItem("locale", "de");
+  vi.mocked(apiRequest).mockResolvedValue(settings);
+  render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite={false} openConnection={vi.fn()} /></LocaleProvider>);
+  await screen.findByText(/Zum Bearbeiten benötigen Sie die Berechtigung system:write/);
+  expect(document.querySelector("fieldset:disabled")).toBeTruthy();
 });

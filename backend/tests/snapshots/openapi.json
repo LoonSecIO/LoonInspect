@@ -26,6 +26,19 @@
             "title": "Clearkey",
             "type": "boolean"
           },
+          "expectedUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send the original updatedAt, or null to create only. Omission keeps the legacy unconditional write.",
+            "title": "Expectedupdatedat"
+          },
           "hostReach": {
             "anyOf": [
               {
@@ -1002,252 +1015,6 @@
         "title": "AgentFactOut",
         "type": "object"
       },
-      "AgentFindingChangeOut": {
-        "description": "One place where the two answers differ, and `how`. `before` and `after` each hold an entry\nfor every value stated at the place that time: none when it was not stated, and more than one\nwhen two records share the place's name.",
-        "properties": {
-          "after": {
-            "items": {
-              "$ref": "#/components/schemas/AgentFindingSideOut"
-            },
-            "title": "After",
-            "type": "array"
-          },
-          "before": {
-            "items": {
-              "$ref": "#/components/schemas/AgentFindingSideOut"
-            },
-            "title": "Before",
-            "type": "array"
-          },
-          "field": {
-            "title": "Field",
-            "type": "string"
-          },
-          "how": {
-            "enum": [
-              "changed",
-              "now_stated",
-              "no_longer_stated",
-              "ambiguous"
-            ],
-            "title": "How",
-            "type": "string"
-          },
-          "record": {
-            "title": "Record",
-            "type": "string"
-          },
-          "tool": {
-            "title": "Tool",
-            "type": "string"
-          }
-        },
-        "required": [
-          "after",
-          "before",
-          "field",
-          "how",
-          "record",
-          "tool"
-        ],
-        "title": "AgentFindingChangeOut",
-        "type": "object"
-      },
-      "AgentFindingOut": {
-        "description": "A finding as its author reads it. With `withheld`, the finding was read with a permission\nits author no longer holds: `id` and `created_at` are given and every other key is null.",
-        "properties": {
-          "changes": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/AgentFindingChangeOut"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Changes"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "title": "Createdat",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "enum": [
-                  "changed",
-                  "stated_differently",
-                  "not_compared"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Kind"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "runId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runid"
-          },
-          "tools": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tools"
-          },
-          "withheld": {
-            "anyOf": [
-              {
-                "const": "permissions_lowered",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Withheld"
-          }
-        },
-        "required": [
-          "changes",
-          "createdAt",
-          "id",
-          "kind",
-          "model",
-          "provider",
-          "runId",
-          "tools",
-          "withheld"
-        ],
-        "title": "AgentFindingOut",
-        "type": "object"
-      },
-      "AgentFindingSideOut": {
-        "description": "A value stated at a place in one of a finding's two answers. `ran` is what its call ran with\nas the run's trail holds it: text, shown as a trail is, and never read into an object.",
-        "properties": {
-          "coverage": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "boolean"
-                }
-              ]
-            },
-            "title": "Coverage",
-            "type": "object"
-          },
-          "ran": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ran"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "integer"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              }
-            ],
-            "title": "Value"
-          }
-        },
-        "required": [
-          "coverage",
-          "ran",
-          "value"
-        ],
-        "title": "AgentFindingSideOut",
-        "type": "object"
-      },
-      "AgentFindingsOut": {
-        "description": "An order's findings for its author, the newest first.",
-        "properties": {
-          "findings": {
-            "items": {
-              "$ref": "#/components/schemas/AgentFindingOut"
-            },
-            "title": "Findings",
-            "type": "array"
-          }
-        },
-        "required": [
-          "findings"
-        ],
-        "title": "AgentFindingsOut",
-        "type": "object"
-      },
       "AgentLikelyCauseOut": {
         "properties": {
           "by": {
@@ -1266,371 +1033,6 @@
           "text"
         ],
         "title": "AgentLikelyCauseOut",
-        "type": "object"
-      },
-      "AgentOrderKeep": {
-        "additionalProperties": false,
-        "description": "What a keep sends: the id of an answered run of the caller's own, and no other key. A\nquestion is never typed here: an order takes its question from that run.",
-        "properties": {
-          "runId": {
-            "format": "uuid",
-            "title": "Runid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "runId"
-        ],
-        "title": "AgentOrderKeep",
-        "type": "object"
-      },
-      "AgentOrderListedOut": {
-        "description": "One order as an administrator reads it: who kept it, its question, its state and its last\noutcome word. It has no key for a finding, a fact, a value, a run, a permission or an account's id.",
-        "properties": {
-          "author": {
-            "title": "Author",
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "title": "Createdat",
-            "type": "string"
-          },
-          "expired": {
-            "title": "Expired",
-            "type": "boolean"
-          },
-          "expiresAt": {
-            "format": "date-time",
-            "title": "Expiresat",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "lastOutcome": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastoutcome"
-          },
-          "lastOutcomeLabel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastoutcomelabel"
-          },
-          "lastRunAt": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastrunat"
-          },
-          "question": {
-            "title": "Question",
-            "type": "string"
-          },
-          "state": {
-            "enum": [
-              "active",
-              "paused",
-              "stopped"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "stateLabel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Statelabel"
-          },
-          "stateReason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Statereason"
-          }
-        },
-        "required": [
-          "author",
-          "createdAt",
-          "expired",
-          "expiresAt",
-          "id",
-          "lastOutcome",
-          "lastOutcomeLabel",
-          "lastRunAt",
-          "question",
-          "state",
-          "stateLabel",
-          "stateReason"
-        ],
-        "title": "AgentOrderListedOut",
-        "type": "object"
-      },
-      "AgentOrderOut": {
-        "description": "An order as its author reads it. It has no key for an answer, a fact, a permission, the\ncredential generation or how its author signed in: the last answer is read through the run's\nown route by `last_run_id`, which keeps its own rule for permissions since lost.",
-        "properties": {
-          "createdAt": {
-            "format": "date-time",
-            "title": "Createdat",
-            "type": "string"
-          },
-          "expired": {
-            "title": "Expired",
-            "type": "boolean"
-          },
-          "expiresAt": {
-            "format": "date-time",
-            "title": "Expiresat",
-            "type": "string"
-          },
-          "fromRunId": {
-            "format": "uuid",
-            "title": "Fromrunid",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "lastAnsweredAt": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastansweredat"
-          },
-          "lastOutcome": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastoutcome"
-          },
-          "lastOutcomeLabel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastoutcomelabel"
-          },
-          "lastRunAt": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastrunat"
-          },
-          "lastRunId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lastrunid"
-          },
-          "misses": {
-            "title": "Misses",
-            "type": "integer"
-          },
-          "nextRunAt": {
-            "format": "date-time",
-            "title": "Nextrunat",
-            "type": "string"
-          },
-          "question": {
-            "title": "Question",
-            "type": "string"
-          },
-          "renewedAt": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Renewedat"
-          },
-          "state": {
-            "enum": [
-              "active",
-              "paused",
-              "stopped"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "stateLabel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Statelabel"
-          },
-          "stateReason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Statereason"
-          }
-        },
-        "required": [
-          "createdAt",
-          "expired",
-          "expiresAt",
-          "fromRunId",
-          "id",
-          "lastAnsweredAt",
-          "lastOutcome",
-          "lastOutcomeLabel",
-          "lastRunAt",
-          "lastRunId",
-          "misses",
-          "nextRunAt",
-          "question",
-          "renewedAt",
-          "state",
-          "stateLabel",
-          "stateReason"
-        ],
-        "title": "AgentOrderOut",
-        "type": "object"
-      },
-      "AgentOrderRefusedOut": {
-        "description": "A keep, a read or a change of a standing order that is refused. `detail` is the sentence a\nperson reads and `reason` its word, so a page tells its state without comparing sentences.",
-        "properties": {
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "reason": {
-            "enum": [
-              "not_a_session",
-              "organization_changed",
-              "not_an_administrator",
-              "no_order_here",
-              "orders_off",
-              "agent_off",
-              "ai_off",
-              "no_run",
-              "permissions_lowered",
-              "not_answered",
-              "too_old",
-              "already_kept",
-              "person_limit",
-              "organization_limit",
-              "no_order",
-              "stopped",
-              "no_read_permissions"
-            ],
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "detail",
-          "reason"
-        ],
-        "title": "AgentOrderRefusedOut",
-        "type": "object"
-      },
-      "AgentOrdersListedOut": {
-        "description": "Every order of the organization, the newest first.",
-        "properties": {
-          "orders": {
-            "items": {
-              "$ref": "#/components/schemas/AgentOrderListedOut"
-            },
-            "title": "Orders",
-            "type": "array"
-          }
-        },
-        "required": [
-          "orders"
-        ],
-        "title": "AgentOrdersListedOut",
-        "type": "object"
-      },
-      "AgentOrdersOut": {
-        "description": "A person's own orders in the organization they act in, the newest first.",
-        "properties": {
-          "orders": {
-            "items": {
-              "$ref": "#/components/schemas/AgentOrderOut"
-            },
-            "title": "Orders",
-            "type": "array"
-          }
-        },
-        "required": [
-          "orders"
-        ],
-        "title": "AgentOrdersOut",
         "type": "object"
       },
       "AgentQuestion": {
@@ -9265,8 +8667,12 @@
         "type": "object"
       },
       "KnownDepartment": {
-        "description": "A department id and the name Jamf's catalog gives it. One row per distinct pair: two\nconnections that both have a department 5 with different names send both, and the page\nlabels an id only when its name is unambiguous.",
+        "description": "One department from a connection's catalog. The same ID can recur on another connection.",
         "properties": {
+          "connectionId": {
+            "title": "Connectionid",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -9277,6 +8683,7 @@
           }
         },
         "required": [
+          "connectionId",
           "id",
           "name"
         ],
@@ -13164,6 +12571,19 @@
             ],
             "title": "Change"
           },
+          "connectionId": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connectionid"
+          },
           "department": {
             "anyOf": [
               {
@@ -14515,7 +13935,7 @@
       },
       "ScopeGroup": {
         "additionalProperties": false,
-        "description": "A nonempty bracket inside a device scope; the connection remains at the root.",
+        "description": "A nonempty bracket inside a device scope. Only the root can restrict the entire population.",
         "properties": {
           "match": {
             "default": "all",
@@ -14593,6 +14013,12 @@
             ],
             "title": "Operator",
             "type": "string"
+          },
+          "unitConnectionId": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Unitconnectionid",
+            "type": "integer"
           },
           "value": {
             "default": "",
@@ -16871,7 +16297,7 @@
     },
     "/api/accounts/{account_id}/mfa": {
       "delete": {
-        "description": "The lost-phone path (#653). The account's sessions are revoked, and let go of the factor\n(`sessions.identity_id` references it), before its row goes; the next sign-in is the password.\nThe removal also holds the account's standing orders, in every organization, until their author\nrenews each from a new sign-in.",
+        "description": "The lost-phone path (#653). The account's sessions are revoked, and let go of the factor\n(`sessions.identity_id` references it), before its row goes; the next sign-in is the password.",
         "operationId": "remove_second_factor_api_accounts__account_id__mfa_delete",
         "parameters": [
           {
@@ -16907,7 +16333,7 @@
     },
     "/api/accounts/{account_id}/passkeys": {
       "delete": {
-        "description": "A lost or stolen device's path (#955), the way the second factor goes: every passkey on the account, and every\nsession it has, end together; the next sign-in is the password. Never one's own here: My Account removes those,\none at a time. The removal also holds the account's standing orders, in every organization, until their author\nrenews each from a new sign-in.",
+        "description": "A lost or stolen device's path (#955), the way the second factor goes: every passkey on the account, and every\nsession it has, end together; the next sign-in is the password. Never one's own here: My Account removes those,\none at a time.",
         "operationId": "remove_passkeys_api_accounts__account_id__passkeys_delete",
         "parameters": [
           {
@@ -16984,594 +16410,6 @@
         "summary": "Reset Password",
         "tags": [
           "accounts"
-        ]
-      }
-    },
-    "/api/agent/orders": {
-      "get": {
-        "description": "The caller's own orders in the organization they act in, the newest first.",
-        "operationId": "my_orders_api_agent_orders_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrdersOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "My Orders",
-        "tags": [
-          "agent"
-        ]
-      },
-      "post": {
-        "description": "Keep an answered run of the caller's own as a standing order. The body is that run's id.",
-        "operationId": "keep_order_api_agent_orders_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentOrderKeep"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Keep Order",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/orders/all": {
-      "get": {
-        "description": "Every order of the organization, for an administrator: who kept each, its question, its\nstate and its last outcome word.",
-        "operationId": "every_order_api_agent_orders_all_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrdersListedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Every Order",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/orders/{order_id}": {
-      "delete": {
-        "description": "Delete the caller's own order, and with it its findings.",
-        "operationId": "delete_order_api_agent_orders__order_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Order Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Order",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/orders/{order_id}/findings": {
-      "get": {
-        "description": "The findings of the caller's own order, the newest first. One read with a permission the\ncaller no longer holds is given as its id, its time and the word.",
-        "operationId": "order_findings_api_agent_orders__order_id__findings_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Order Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentFindingsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Order Findings",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/orders/{order_id}/renew": {
-      "post": {
-        "description": "Give the caller's own order another 30 days, as their session stands now.",
-        "operationId": "renew_order_api_agent_orders__order_id__renew_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Order Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Renew Order",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/orders/{order_id}/stop": {
-      "post": {
-        "description": "An administrator's stop of any order of the organization. The order and its findings stay\nwith their author, who can read and delete them and cannot renew it. An order that is stopped\nalready is answered as it is, and nothing is written.",
-        "operationId": "stop_order_api_agent_orders__order_id__stop_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Order Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Expected-Tenant-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Expected-Tenant-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderListedOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
-                }
-              }
-            },
-            "description": "Refused: `detail` is the sentence, `reason` its word."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stop Order",
-        "tags": [
-          "agent"
         ]
       }
     },
@@ -19903,7 +18741,7 @@
     },
     "/api/changes": {
       "get": {
-        "description": "The change feed, newest first.\n\nTwo searches, because an investigation runs in two directions. `q` names the\n*device* \u2014 its name, serial, or Jamf id. `artifact` names the *thing that changed*\n\u2014 an application name or bundle id, a local account's username, or the label the\ncontract carries for a group, a profile, or an extension attribute.\n\n`field` selects a scalar field within `section`, as listed by the change policy.\n`changedTo` matches that field's new value exactly, so OS version 27.2.1 does not\nmatch 27.2.10 or an application version. `since` (inclusive) and `until` (exclusive)\nbound observation time, with timezone offsets required. These are reported inventory\ntimes, not exact installation times. `devicesTotal` counts distinct computers by\nconnection and subject ID across the full filtered result, independently of pagination.\n\nThey are separate parameters rather than one widened `q` for two reasons. Widening\n`q` would silently change what every existing caller gets back, the frontend and\nany bookmarked feed URL included. And one string cannot mean both: `q=MacBook Air`\nwith `artifact=Wireshark` is \"did this laptop family get Wireshark\", which a single\nOR-ed needle can only answer as \"either\".\n\nNot searchable here, deliberately: `path` (an `artifact=/Applications` that matches\nthe whole fleet is a worse answer than none), and old values \u2014 searching the value a\nchange moved *from* is a different query surface, not a filter. A certificate is\nidentified only by its SHA-1 fingerprint and carries no label, so it is reachable by\n`section=certificates`, not by name.\n\n**What is filterable is wider than what the table shows** (#447). Three keys come off the\nrow itself \u2014 `trigger`, the observation the change was found in (`spanId`), and the version\nit moved to (`version`) \u2014 and seven read the dimensions stamped on the row when it was\nderived: `model`, `osVersion`, `fileVault`, `site`, `department`, `managed`, `user`. They are\nthe Mac as *that observation* saw it, not as it is today, which is the whole reason they are\nstamped rather than joined (app.changes.derive.device_dimensions).\n\nTwo bounds a caller has to know, because a filter that silently drops rows is the failure\nthis feed exists to avoid:\n\n* a row derived before the stamp existed carries none, so it matches no dimension filter.\n  The page says so beneath an empty table rather than letting an older change read as \"not\n  a MacBook Air\";\n* a section outside the aperture of the observation stamps nothing, so a webhook's narrow\n  read can leave a row with a model and no department.\n\nThe page exposes historical device filters. Link-only filters remain visible as chips.\n\n`user` takes two shapes (#446): typed text matches any of the three names, a `u_\u2026` token\nmatches `userToken` exactly, and `userFilter` echoes what it resolved to \u2014 a name for the\nchip, and for text naming one person, the token to rewrite the URL with. The wire is\nunchanged (#188).",
+        "description": "The change feed, newest first.\n\nTwo searches, because an investigation runs in two directions. `q` names the\n*device* \u2014 its name, serial, or Jamf id. `artifact` names the *thing that changed*\n\u2014 an application name or bundle id, a local account's username, or the label the\ncontract carries for a group, a profile, or an extension attribute.\n\n`field` selects a scalar field within `section`, as listed by the change policy.\n`changedTo` matches that field's new value exactly, so OS version 27.2.1 does not\nmatch 27.2.10 or an application version. `since` (inclusive) and `until` (exclusive)\nbound observation time, with timezone offsets required. These are reported inventory\ntimes, not exact installation times. `devicesTotal` counts distinct computers by\nconnection and subject ID across the full filtered result, independently of pagination.\n\nThey are separate parameters rather than one widened `q` for two reasons. Widening\n`q` would silently change what every existing caller gets back, the frontend and\nany bookmarked feed URL included. And one string cannot mean both: `q=MacBook Air`\nwith `artifact=Wireshark` is \"did this laptop family get Wireshark\", which a single\nOR-ed needle can only answer as \"either\".\n\nNot searchable here, deliberately: `path` (an `artifact=/Applications` that matches\nthe whole fleet is a worse answer than none), and old values \u2014 searching the value a\nchange moved *from* is a different query surface, not a filter. A certificate is\nidentified only by its SHA-1 fingerprint and carries no label, so it is reachable by\n`section=certificates`, not by name.\n\n**What is filterable is wider than what the table shows** (#447). Three keys come off the\nrow itself \u2014 `trigger`, the observation the change was found in (`spanId`), and the version\nit moved to (`version`) \u2014 and seven read the dimensions stamped on the row when it was\nderived: `model`, `osVersion`, `fileVault`, `site`, `department`, `managed`, `user`. They are\nthe Mac as *that observation* saw it, not as it is today, which is the whole reason they are\nstamped rather than joined (app.changes.derive.device_dimensions).\n\nTwo bounds a caller has to know, because a filter that silently drops rows is the failure\nthis feed exists to avoid:\n\n* a row derived before the stamp existed carries none, so it matches no dimension filter.\n  The page says so beneath an empty table rather than letting an older change read as \"not\n  a MacBook Air\";\n* a section outside the aperture of the observation stamps nothing, so a webhook's narrow\n  read can leave a row with a model and no department.\n\nA bare `department` searches that raw ID on all connections. Supply `connectionId` with it\nto identify one department, as a name resolved by the Changes prompt does.\nThe page exposes historical device filters. Link-only filters remain visible as chips.\n\n`user` takes two shapes (#446): typed text matches any of the three names, a `u_\u2026` token\nmatches `userToken` exactly, and `userFilter` echoes what it resolved to \u2014 a name for the\nchip, and for text naming one person, the token to rewrite the URL with. The wire is\nunchanged (#188).",
         "operationId": "list_changes_api_changes_get",
         "parameters": [
           {
@@ -25785,6 +24623,23 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/Provider"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Updated-At",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Updated-At"
             }
           }
         ],

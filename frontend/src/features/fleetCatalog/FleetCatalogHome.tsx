@@ -54,7 +54,7 @@ export function FleetCatalogHome() {
         className={`rounded-md px-3 py-2 text-sm font-medium focus-visible:ring-2 ${titles === showTitles ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
         {titles ? t.fleetPlanning.segments.titles : t.fleetPlanning.segments.review}</Link>)}
     </nav>
-    <DeviceScopeBuilder key={value} value={value} onChange={scope => setParams(withParam(params, "deviceScope", scope))} />
+    <DeviceScopeBuilder value={value} onChange={scope => setParams(withParam(params, "deviceScope", scope))} />
     {showTitles ? <FleetTitles /> : <MigrationReview />}
   </section>;
 }

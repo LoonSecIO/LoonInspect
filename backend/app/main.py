@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate
 from pathlib import Path
 
+from apscheduler.executors.asyncio import AsyncIOExecutor
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -35,17 +36,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Route
 
-from app.agent import orders as agent_orders
 from app.agent import runs as agent_runs
-from app.agent import worker as order_worker
 from app.alerts.service import purge_closed_alerts
 from app.api.accounts import router as accounts_router
 from app.api.agent import Refused as AgentRefused
 from app.api.agent import refusal_response as agent_refusal_response
 from app.api.agent import router as agent_router
-from app.api.agent_orders import Refused as AgentOrderRefused
-from app.api.agent_orders import refusal_response as agent_order_refusal_response
-from app.api.agent_orders import router as agent_orders_router
 from app.api.ai import router as ai_router
 from app.api.alerts import router as alerts_router
 from app.api.application_patch_plans import router as application_patch_plans_router
@@ -114,7 +110,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, ends_at_stop, purge_runs, stop_held_runs
+from app.core.runs import AcquisitionBusy, allow_runs, cancel_for_stop, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -141,7 +137,15 @@ configure_logging()
 
 logger = logging.getLogger(__name__)
 
-scheduler = AsyncIOScheduler(timezone=settings.sync_timezone)
+
+class Jobs(AsyncIOExecutor):
+    """The scheduler's executor. Its shutdown cancels the jobs still running, as part of the stop (`cancel_for_stop`)."""
+
+    def shutdown(self, wait: bool = True) -> None:
+        cancel_for_stop(lambda: super(Jobs, self).shutdown(wait))
+
+
+scheduler = AsyncIOScheduler(timezone=settings.sync_timezone, executors={"default": Jobs()})
 
 
 async def sign_in_tick() -> None:
@@ -190,8 +194,8 @@ async def sign_in_tick() -> None:
 @ends_at_stop
 async def collections_tick() -> None:
     """The minute tick that replaced the single nightly cron (#27, docs/ingest-scheduling.md
-    §5): ask the database which collections are due, claim each with a conditional
-    UPDATE, run it. Schedule changes are ordinary row writes; no live scheduler state,
+    §5): ask the database which collections are due, claim each with its run as its turn
+    comes, run it. Schedule changes are ordinary row writes; no live scheduler state,
     identical behaviour on one process or six. Runs sequentially within a tick, and
     APScheduler's max_instances=1 keeps ticks from overlapping, so a long sweep simply
     delays the next tick rather than doubling up. A tick the process's stop cancels mid-sweep
@@ -508,16 +512,11 @@ async def run_cleanup() -> None:
 
     The agent's run records ride the same night on a clock of their own (#1169): `agent_runs.RETENTION_DAYS`
     from a run's start. A step of its own again.
-
-    So do standing orders an administrator stopped or that expired (#1169), with their findings,
-    `agent_orders.KEPT_AFTER` from the stop or the expiry. A step of its own as well: the worker passes
-    over an organization whose switch is off, and the days keep counting there.
     """
     for tenant_id in await operational_tenant_ids():
         await _forget_closed_cases(tenant_id)
         await _purge_change_log(tenant_id)
         await _tidy_agent_runs(tenant_id)
-        await _purge_agent_orders(tenant_id)
         async with tenant_job(tenant_id) as db:
             try:
                 purged = await purge_runs(db, settings.run_retention_days)
@@ -566,26 +565,6 @@ async def _tidy_agent_runs(tenant_id: uuid.UUID) -> None:
                 "count": purged,
                 "retention_days": agent_runs.RETENTION_DAYS,
             },
-        )
-
-
-async def _purge_agent_orders(tenant_id: uuid.UUID) -> None:
-    """The standing orders' step of the night (#1169): stopped and expired orders past their days go,
-    with their findings. A failure names the next check and keeps no other purge from its own."""
-    try:
-        async with tenant_job(tenant_id) as db:
-            purged = await agent_orders.purge(db)
-    except Exception:
-        logger.exception(
-            "standing order cleanup failed for this tenant; no stopped or expired order was deleted for it tonight and "
-            "they stay until a later night succeeds; check the database container is healthy (docker compose ps db)",
-            extra={"tenant_id": str(tenant_id)},
-        )
-        return
-    if purged:
-        logger.info(
-            "deleted stopped and expired standing orders",
-            extra={"tenant_id": str(tenant_id), "count": purged, "kept_days": agent_orders.KEPT_AFTER.days},
         )
 
 
@@ -773,7 +752,6 @@ async def _application_lifespan(app: FastAPI):
 
     summary_task = None
     history_task = None
-    order_task = None
     if settings.scheduler_enabled:
         scheduler.add_job(
             collections_tick,
@@ -844,9 +822,6 @@ async def _application_lifespan(app: FastAPI):
         # organization has the Fleet catalog flag on and only for titles installed there. A
         # loop rather than a job, so a slow title is never an overlapping run.
         history_task = asyncio.create_task(fleet_history_worker(), name="fleet_version_history")
-        # Standing orders (#1169): one pass a minute, at most one order's run in it, and the run
-        # itself awaited. A loop rather than a job, so a run is never cut by a tick's overlap rule.
-        order_task = asyncio.create_task(order_worker.run_worker(app), name="standing_orders")
         logger.info(
             "scheduler started",
             extra={
@@ -860,7 +835,7 @@ async def _application_lifespan(app: FastAPI):
     async with app.state.mcp.lifespan():
         yield
 
-    # The last stop (#1089), the backstop. app.serve's server already ended every run this process held
+    # The application's own stop (#1089), the backstop. app.serve's server already ended every run this process held
     # when it was told to stop, the tick's included, before uvicorn drained its requests. This one closes
     # a run entered during that drain, and every held run under a server other than app.serve's (a test's,
     # `uvicorn app.main:app`), which never made the first stop. Before the scheduler stops, whose shutdown
@@ -868,9 +843,11 @@ async def _application_lifespan(app: FastAPI):
     # tick starts one meanwhile.
     if scheduler.running:
         scheduler.pause()
-    await stop_held_runs(last=True)
-    # The standing orders' worker first, so it records its run's ending and owes the order once more.
-    await order_worker.stop(order_task)
+    await stop_held_runs()
+    if scheduler.running:
+        scheduler.shutdown()
+        await asyncio.sleep(0)  # it does so on the loop's next step, and `allow_runs` below must come after it
+        logger.info("scheduler stopped")
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
     await agent_runs.stop_all()
@@ -881,14 +858,12 @@ async def _application_lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await task
 
-    if scheduler.running:
-        scheduler.shutdown()
-        logger.info("scheduler stopped")
-
     # Every Perpetual cache renewal stopped and every pooled connection to Jamf closed,
     # rather than left for the event loop to find mid-teardown (#412).
     await SIGN_INS.close_all()
 
+    # Not before the scheduler has cancelled its tasks: a tick still waiting on the database would claim a collection.
+    allow_runs()
     logger.info("shutdown complete")
 
 
@@ -1062,8 +1037,6 @@ app.include_router(settings_router)
 app.include_router(ai_router)
 app.include_router(agent_router)
 app.add_exception_handler(AgentRefused, agent_refusal_response)
-app.include_router(agent_orders_router)
-app.add_exception_handler(AgentOrderRefused, agent_order_refusal_response)
 app.include_router(inventory_summaries_router)
 app.include_router(explain_router)
 app.include_router(device_history_router)

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import random
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from types import SimpleNamespace
 
 import httpx
@@ -30,7 +32,16 @@ from app.mdm.addigy.connection import PREVIEW_OFF  # noqa: E402
 from app.mdm.addigy.errors import APPS_REFUSED  # noqa: E402
 from app.models import schema as s  # noqa: E402
 from app.schemas.patch_plans import ApplicationScope, DeviceScope  # noqa: E402
+from tests import addigy_rehearsal as rehearsal  # noqa: E402
+from tests import test_departure_db  # noqa: E402
 from tests.addigy_fake import HOST, ORGANIZATION, OTHER_ORGANIZATION, TOKEN, FakeAddigy, fixture  # noqa: E402
+from tests.explain_http_fixtures import click  # noqa: E402, F401
+from tests.test_changes_prompt_db import _reply  # noqa: E402
+from tests.test_vuln_answer_db import _device, _judge  # noqa: E402
+from tests.test_vuln_library_db import acting_tenant  # noqa: E402, F401
+from tests.test_vuln_library_db import empty as library  # noqa: E402, F401
+
+connection = test_departure_db.connection  # Jamf control for the Explain fixture.
 
 NAME = "Addigy preview test"
 ADMIN = ("addigy-preview@example.com", "addigy-preview-test-password")
@@ -737,3 +748,158 @@ async def test_an_export_names_the_mac_without_calling_its_id_jamfs(preview) -> 
     header, row = lines[0].split(","), lines[1].split(",")
     values = dict(zip(header, row, strict=True))
     assert (values["UDID"], values["Jamf ID"], values["Connection"]) == (fixture("device")["facts"]["udid"]["value"], "", NAME)
+
+
+async def test_addigy_rehearsal(db, library, connection, click, preview, tmp_path):  # noqa: F811
+    """Replay the seven stops in docs/addigy-rehearsal.md, including a Jamf Mac with the same exposed build."""
+    fake, client = preview.fake, preview.client
+    await rehearsal.load_findings(db)
+    jamf = await _device(db, connection, "DEMOJAMF01", [("Harbor Capture.app", "org.example.harbor.capture", "4.7.0")])
+    await _judge(db, jamf)
+    rehearsal.observe(fake, 0)
+    cid = preview.connection.id
+    label = f"{NAME} (synthetic)"
+    (await client.patch(f"/api/mdm/connections/{cid}", json={"name": label})).raise_for_status()
+    scope = {"deviceScope": json.dumps({"connectionId": cid})}
+
+    async def read(path, **params):
+        return (await client.get(f"/api/{path}", params=params)).raise_for_status().json()
+
+    saved = {"connectionId": cid, "provider": "addigy", "baseUrl": HOST, "clientId": ""}
+    test = (await client.post("/api/mdm/connections/test", json=saved)).raise_for_status().json()
+    assert test["success"] and test["organizationId"] == ORGANIZATION
+    baseline = await preview.sweep()
+    assert baseline.status == "succeeded" and baseline.observations["new"] == 3, baseline.error
+    devices = (await read("devices", **scope))["items"]
+    assert {d["hostname"] for d in devices} == {"Studio-Air", "Edit-Pro", "Lobby-Mini"}
+    assert all(d["mdmProvider"] == "addigy" and d["managed"] for d in devices)
+    air = next(d for d in devices if d["hostname"] == "Studio-Air")
+    group = next(g for g in (await read("groups"))["items"] if g["mdmConnectionId"] == cid)
+    assert (group["name"], group["members"]) == ("Studio Macs", 3)
+    detail = await read(f"devices/{air['id']}")
+    assert any(ea["name"] == "Rollout ring" and ea["values"] == ["Pilot"] for ea in detail["extensionAttributes"])
+    rehearsal.observe(fake, 1)
+    repeated = await preview.sweep()
+    assert repeated.observations["unchanged"] == 3 and not await preview.rows(s.DeviceChange)
+    assert {d["id"] for d in devices} == {d["id"] for d in (await read("devices", **scope))["items"]}
+
+    rehearsal.observe(fake, 2)
+    changed = await preview.sweep()
+    assert changed.observations["changed"] == 1 and changed.observations["unchanged"] == 2
+    changes = await read("changes", connectionId=cid)
+    assert changes["devicesTotal"] == 1 and {row["subjectId"] for row in changes["items"]} == {air["externalId"]}
+    (app,) = [row for row in changes["items"] if row["section"] == "applications"]
+    assert app["entryIdentity"]["bundleId"] == "org.example.harbor.capture"
+    assert app["entryIdentity"]["name"] == "Harbor Capture.app"
+    assert (app["oldValue"]["version"], app["newValue"]["version"]) == ("4.8.0", "4.7.0")
+    (os_change,) = [row for row in changes["items"] if row["section"] == "operating_system" and row["field"] == "version"]
+    history = f"devices/{air['id']}/history"
+    latest = (await read(history))["items"][0]
+    point = await read(history + "/point", point=latest["id"])
+    assert {"operating_system", "applications"} <= set(point["recordedSections"])
+    values = {v["key"]: v for v in point["values"]}
+    version = values["operating_system.version"]
+    assert (version["before"]["value"], version["value"]) == ("27.2 (26B120)", "27.2.1 (26B131)")
+
+    exposure = values["findings.total"]
+    assert (exposure["before"]["value"], exposure["value"]) == (1, 2)
+
+    # Only the provider responds with a canned answer. The route must build its evidence from this Mac's change.
+    _, provider = click
+    summary = rehearsal.SCENARIO["mockSummary"]
+    provider.body = _reply(json.dumps({"summary": summary, "inference": None}))
+    payload = {"kind": "change", "subject": {"changeId": os_change["id"]}}
+    answer = (await client.post("/api/explain", json=payload)).raise_for_status().json()
+    assert answer["summary"] == summary and answer["reason"] is None, answer
+    (request,) = provider.requests
+    model_facts = json.loads(json.loads(request.content)["messages"][-1]["content"])["facts"]
+    assert {"old": "27.2"} in model_facts and {"new": "27.2.1"} in model_facts
+    assert any("related" in fact and "application" in fact["related"].lower() for fact in model_facts), model_facts
+    private = (air["hostname"], air["serialNumber"], air["externalId"], TOKEN, "Harbor Capture")
+    assert all(marker not in request.content.decode() for marker in private)
+
+    ranked = await read("applications", **scope, hasFindings=True, order="exposure")
+    capture, notes = ranked["items"]
+    assert [capture["name"], notes["name"]] == ["Harbor Capture.app", "Dock Notes.app"]
+    assert capture["vulnerabilities"]["counts"]["kev"] == 2 and notes["vulnerabilities"]["counts"]["total"] == 3
+    (build,) = (await read("catalog", **scope, vuln="kev"))["items"]
+    assert (build["name"], build["version"], build["deviceCount"]) == ("Harbor Capture.app", "4.7.0", 2)
+    assert build["vuln"]["vulnIDs"] == ["LoonVD-2026-990001"]
+    filters = {"appHash": build["appHash"], "versionHash": build["versionHash"]}
+    mixed = await read("devices", **filters)
+    assert jamf.id in {d["id"] for d in mixed["items"]}
+    affected = (await read("devices", **scope, **filters))["items"]
+    assert {d["hostname"] for d in affected} == {"Studio-Air", "Edit-Pro"}
+    assert all(d["vulnApps"]["onKev"] == 1 for d in affected)
+    csv_file = (await client.get("/api/devices/export.csv", params=scope | filters)).raise_for_status()
+    rows = list(csv.DictReader(StringIO(csv_file.text)))
+    assert len(rows) == 2 and {r["Hostname"] for r in rows} == {d["hostname"] for d in affected}
+    assert all(r["Connection"] == label and r["Jamf ID"] == "" and r["Apps on KEV"] == "1" for r in rows)
+
+    # Simulate the operator remediating one Mac outside LoonInspect. The other remains in scope.
+    rehearsal.observe(fake, 3)
+    assert (await preview.sweep()).status == "succeeded"
+    (remaining,) = (await read("devices", **scope, **filters))["items"]
+    assert remaining["hostname"] == "Edit-Pro"
+    assert (await preview.apps("DEMOAIR001"))["Harbor Capture.app"] == ["4.8.0"]
+    assert (await read("devices", **scope, vuln="kev"))["total"] == 1
+    replay = rehearsal.write_replay(
+        tmp_path,
+        [
+            (
+                "One organization, three Macs",
+                test["message"],
+                ("Policy", "Managed Macs", "Provider"),
+                [(group["name"], group["members"], air["mdmProvider"])],
+            ),
+            (
+                "A baseline we can repeat",
+                f"{repeated.observations['unchanged']} unchanged on the second sweep. No changes recorded.",
+                ("Mac", "macOS", "Apps with findings", "On KEV"),
+                [(d["hostname"], d["osVersion"], d["vulnApps"]["withFindings"], d["vulnApps"]["onKev"]) for d in devices],
+            ),
+            (
+                "An older app returned to Studio-Air",
+                f"Observed {app['observedAt']}. The other two Macs stayed the same.",
+                ("History", "Before", "After"),
+                [
+                    ("macOS", version["before"]["value"], version["value"]),
+                    (app["entryIdentity"]["name"], app["oldValue"]["version"], app["newValue"]["version"]),
+                    ("Open findings", exposure["before"]["value"], exposure["value"]),
+                ],
+            ),
+            (
+                "Explain the change",
+                answer["summary"],
+                ("Source", "Evidence", "Limit"),
+                [("Explain · mock reply", "OS versions and related app change", "No cause established")],
+            ),
+            (
+                "Which Macs are affected?",
+                f"{build['name']} {build['version']} · {build['vuln']['vulnIDs'][0]} (fictional). "
+                "A Jamf Mac with the same build stays outside this selection.",
+                ("Mac", "Connection", "OS version"),
+                [(r["Hostname"], r["Connection"], r["OS version"]) for r in rows],
+            ),
+            (
+                "Prioritize known exploitation",
+                "Harbor Capture comes first despite fewer findings. All KEV flags are simulated.",
+                ("App", "Findings across installs", "On KEV"),
+                [
+                    (a["name"], a["vulnerabilities"]["counts"]["total"], a["vulnerabilities"]["counts"]["kev"])
+                    for a in ranked["items"]
+                ],
+            ),
+            (
+                "Share the list and verify",
+                "Download the original two-Mac CSV. A later sweep sees Studio-Air back on 4.8.0 "
+                "after a simulated external update.",
+                ("Before", "Still on 4.7.0", "Next action"),
+                [(len(rows), remaining["hostname"], "Update in Addigy and sweep again")],
+            ),
+        ],
+        csv_file.content,
+    )
+    slides = replay.read_text(encoding="utf-8")
+    assert slides.count("<section ") == 7 and "<td>None</td>" not in slides and TOKEN not in slides
+    print(f"Synthetic Addigy replay: {replay}")

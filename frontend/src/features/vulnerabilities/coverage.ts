@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { readFailure, type ReadFailure } from "./scope";
 import { listCatalog } from "@/features/catalog/api";
 import { readScope } from "@/features/catalog/deviceScope";
 
@@ -25,21 +26,21 @@ export interface CoverageRead {
 
 /** Both figures from ONE response, so they are counted over the same join and cannot disagree: the
  *  list of builds outside the corpus carries its own total, and the summary beside it counts every
- *  installed build. One read per device filter and none per search, because the line speaks for the
+ *  installed build. One read per device filter or retry and none per search, because the line speaks for the
  *  whole filter. `null` while it is out or where the response has no summary; `"failed"` in words. */
-export function useCoverage(scope: string | undefined, enabled: boolean): CoverageRead | "failed" | null {
-  const [read, setRead] = useState<{ scope: string | undefined; value: CoverageRead | "failed" | null } | null>(null);
+export function useCoverage(scope: string | undefined, enabled: boolean, retry: number): CoverageRead | ReadFailure | null {
+  const [read, setRead] = useState<{ scope: string | undefined; retry: number; value: CoverageRead | ReadFailure | null } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
     listCatalog({ vuln: "unknown_app", pageSize: 1, deviceScope: scope })
       .then((response) => {
         if (cancelled) return;
-        setRead({ scope, value: response.summary ? { installed: response.summary.installed, outside: response.total } : null });
+        setRead({ scope, retry, value: response.summary ? { installed: response.summary.installed, outside: response.total } : null });
       })
-      .catch(() => { if (!cancelled) setRead({ scope, value: "failed" }); });
+      .catch(error => { if (!cancelled) setRead({ scope, retry, value: readFailure(error, scope) }); });
     return () => { cancelled = true; };
-  }, [scope, enabled]);
+  }, [scope, enabled, retry]);
   // A figure read under another filter is not this filter's figure.
-  return enabled && read !== null && read.scope === scope ? read.value : null;
+  return enabled && read !== null && read.scope === scope && read.retry === retry ? read.value : null;
 }

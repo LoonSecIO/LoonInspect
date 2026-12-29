@@ -23,9 +23,9 @@ setting, the audit log by daily file rotation keeping `audit_retention_days` fil
 share log of what left the box after 90 days, terminal inventory summary jobs and cached
 prose after 8 days (including while summaries are disabled), summary metric counters (25 hours), AI usage aggregates and lifecycle metadata (90 UTC days), the URL, text and
 contact written on a coverage request or match report 90 days after its case closes, each question asked of the agent
-with its answer and the tool calls behind it 30 days after it started (#1169), a standing order an administrator stopped
-or that expired, with its findings, 30 days after the stop or the expiry (#1169), expired or revoked sessions a day after
-they die, and the passkey challenges nobody answered once their five minutes are up, as the next is handed out. The change log is not one of them by default: nothing deletes a
+with its answer and the tool calls behind it 30 days after it started (#1169), expired or revoked sessions a day after
+they die, and the passkey challenges nobody answered once their five minutes are up, as the next is handed out.
+The change log is not one of them by default: nothing deletes a
 `device_changes` row while `CHANGE_LOG_RETENTION_DAYS` is `0`, which it is unless you set
 it. Set to a number of days (#785), rows observed longer ago than that are deleted
 nightly at 02:50, in batches of 10,000, and the table holds a steady window from then on.
@@ -400,8 +400,9 @@ do not infer fleet data expiry from payment expiry or corpus retention.
 **The limit.** `LoonInspect.app` ([docs/macos-app.md](docs/macos-app.md)) is the container's
 backend, frontend and PostgreSQL as child processes of a window. Quit it and the scheduler,
 the nightly sweep, the daily update check, webhook ingestion and SIEM delivery stop with it; close the lid and they
-pause until the Mac wakes (the shell asks macOS not to nap it, and sleep still wins). Nothing
-catches up a missed sweep except the next scheduled one. The container has none of this,
+pause until the Mac wakes (the shell asks macOS not to nap it, and sleep still wins). A sweep
+that came due meanwhile runs once when the app is next open; one that a quit cut short waits
+for its next scheduled time. The container has none of this,
 because nothing closes it. In the app the update check asks only on the days it is open, and
 nothing wakes it to check: an app seldom opened learns of a release late. Taking a release is by
 hand in a build without LoonSec's update key, which is 1.5.1 and every build before it:

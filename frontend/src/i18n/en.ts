@@ -23,6 +23,15 @@ export const en = {
     removeCondition: (id: string) => `Remove condition ${id}`, remove: "Remove", field: "field", comparison: "comparison",
     attribute: "attribute", group: "group", value: "value", yes: "Yes", no: "No", days: "Days",
     connectionId: "Connection ID", groupId: "Group ID", eaKey: "EA name or definition ID", selectGroup: "Select observed group",
+    anyConnection: "Any connection", selectUnit: "Choose by name", inventoryConnection: "MDM connection",
+    unitHelp: "Choose a Jamf connection to distinguish IDs used on more than one server.",
+    unitExclusion: "This excludes the ID on the selected server. Known IDs on other servers still match.",
+    unitLegacy: "This server cannot match a unit ID to a connection. In Installed Apps, choose a connection for the entire filter.",
+    unitUnavailable: "Could not load Jamf connections. Check access to Installed Apps and try again.",
+    unitMissing: "This connection is unavailable for Jamf units. Choose another Jamf connection or remove the condition.",
+    invalidConnection: "The MDM connection ID in the link is invalid. Clear it to choose a connection.",
+    clearConnection: "Clear the connection filter",
+    jamfOnly: "Department and building filters require a Jamf connection.",
     dateHelp: "UTC calendar date; the selected day is excluded.", regexHelp: "Case-insensitive regex search. Use ^ and $ for a whole-value match.",
     likeHelp: "Case-insensitive literal substring; % and _ are ordinary characters.",
   },
@@ -311,6 +320,7 @@ export const en = {
     }
   },
   common: {
+    copyFailed: "The browser could not copy this value. Select the text and copy it manually.",
     // The tenant switcher (#36): hidden with one membership, a select past one.
     actingTenant: "Acting for tenant",
     switchTenantFailed: "Could not switch tenant. This account may no longer hold a membership there.",
@@ -695,7 +705,8 @@ export const en = {
       "Could not read the queue depth — the held and dead-letter counts are missing, not zero. Reload, or call GET /api/outbox directly.",
     loading: "Loading destinations…",
     empty: "No destinations configured yet.",
-    errorLoading: "Could not load destinations.",
+    errorLoading: "Destinations could not be read. Any rows shown may be out of date. Check that LoonInspect is running and try again.",
+    retry: "Reload destinations",
     errorCreating: "Could not create the destination.",
     errorUpdating: "Could not update the destination.",
     errorDeleting: "Could not delete the destination."
@@ -1385,7 +1396,7 @@ export const en = {
   devices: {
     inventoryLinks: { attribute: "Open attribute", single: "Find other Macs with this value", match: "Find other Macs with all these values", base: "Open attribute in the current scope without adding a value filter", group: "Open group" },
     exportCsv: "Export CSV",
-    exportCount: (count: number) => `Export CSV (${count} devices)`,
+    exportCount: (count: number) => `Export CSV (${count} device${count === 1 ? "" : "s"})`,
     preparingCsv: "Preparing CSV…",
     csvStarted: "CSV download started.",
     csvFailed: "Could not download the CSV. Check the connection and retry.",
@@ -2415,6 +2426,10 @@ export const en = {
       `Sends the current inventory snapshot of every device on this connection regardless of change — ${devices} device${devices === 1 ? "" : "s"}, about ${megabytes} MB, paced by the outbox. For the events an outage lost after the dead letters were purged; a redrive covers the rest. Nothing is read from ${mdm}.`,
     reEmitDestination: "Send to",
     reEmitEveryDestination: "Every enabled destination",
+    destinationsFailed: "Sending is paused because the destinations could not be read. Check Settings › Destinations, then cancel and reopen Re-emit inventory.",
+    noEnabledDestinations: "No destinations are enabled. Enable the intended destination in Settings › Destinations, then reopen Re-emit inventory.",
+    staleConnections: "These rows may be out of date. Check that LoonInspect is running and reload before editing.",
+    connectionDeleted: (name: string) => `Connection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
     reEmitConfirm: "Re-emit",
     reEmitError: "Could not start the re-emit.",
     // The evidence report (#473). Where an auditor already is: the connection is what the report is *of*,
@@ -2463,6 +2478,10 @@ export const en = {
     add: "Add collection",
     empty: "No collections yet — the defaults are created when a Jamf Pro connection is saved.",
     loading: "Loading collections…",
+    retry: "Reload collections",
+    collectionDeleted: (name: string) => `Collection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
+    sectionsFailed: "Saving is paused because the Jamf sections could not be read. Check that LoonInspect is running, then copy any changes and reopen this form.",
+    noSections: "LoonInspect returned no Jamf sections. A collection of this kind needs at least one section. Check the server version and reopen this form.",
     // A read that failed (#1337), which is never `empty`: the first when there is nothing to
     // show, the second over the rows last read.
     errorLoading:
@@ -2923,6 +2942,7 @@ export const en = {
   },
   ai: {
     explainSettings: {
+      readOnly: "You need the system:write permission to edit these settings.",
       title: "Explain this",
       enable: "Enable Explain this",
       provider: "Saved connection",
@@ -2949,6 +2969,7 @@ export const en = {
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      readOnly: "You need the system:write permission to edit these settings.",
       automatic: "Automatic",
       privateOnly: "Automatic uses only this machine or your private network.",
       bothEligible: "New summaries can use Apple Foundation Models or the OpenAI-compatible service.",
@@ -2962,7 +2983,7 @@ export const en = {
       checkingConnections: "Waiting for saved connections. Reload Settings › AI if they cannot be read.",
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
-      "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change Log to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
+      "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change tracking to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
       "enable": "Enable inventory summaries",
       "provider": "Inventory summary provider",
       "compatible": "OpenAI-compatible",
@@ -3077,6 +3098,16 @@ export const en = {
     appleModelOnly:
       "The Apple card uses only Apple's on-device model, system: Send and Save refuse any other. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the card again with the model system.",
     verifiedContext: "Verified context limit (tokens)",
+    requestTimedOut: "The request timed out.",
+    requestFailed: "The request failed.",
+    needsWrite: "This action requires the system:write permission.",
+    needsFlag: "Enable the ai_features flag on the server.",
+    needsConsent: "Grant consent for AI requests above.",
+    consentUnknown: "Consent could not be confirmed. Reload the page to try again.",
+    needsUrl: "Enter a base URL first.",
+    needsModel: "Enter a model first.",
+    needsPreview: "Run Preview model selection before sending.",
+    invalidLimit: "Enter a whole number from 1 to 2147483647 for the verified context limit or leave it blank.",
     verifiedContextHelp: "Enter the active limit you verified for this base URL, host reach and model. The limit applies when the selected model omits its window.",
     reasoningEffort: "Reasoning effort",
     reasoningDefault: "Endpoint default",
@@ -3120,6 +3151,8 @@ export const en = {
     // Saved cards — what the Changes Prompt bar dials. The key is never read back, so
     // the field says one is there instead of showing it.
     keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
+    unsavedPill: "Unsaved changes",
+    testedDraft: "This test used settings that were unsaved when you sent it.",
     savedPill: "Saved",
     savedBy: (when: string, who: string | null) => (who ? `Saved ${when} by ${who}` : `Saved ${when}`),
     save: "Save",

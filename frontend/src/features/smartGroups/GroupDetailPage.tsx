@@ -9,7 +9,7 @@ import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
 import { deviceFilterParams } from "@/features/devices/api";
 import { DeviceExport } from "@/features/devices/DeviceExport";
 import { DeviceTable } from "@/features/devices/DevicesPage";
-import { ScopeBar } from "@/features/devices/ScopeBar";
+import { ScopeBar, ScopeBoundary } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import { handFocus } from "@/lib/handFocus";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -24,6 +24,10 @@ interface Detail {
 }
 
 export function GroupDetailPage() {
+  return <ScopeBoundary><ScopedRecord /></ScopeBoundary>;
+}
+
+function ScopedRecord() {
   const { connectionId = "", groupId = "" } = useParams();
   const [params] = useSearchParams();
   const raw = params.get("deviceScope");

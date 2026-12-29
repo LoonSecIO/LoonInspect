@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§60, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -106,12 +106,12 @@ they were written — §9 ends by saying the paths continue at §10.
   asked](#55-an-agents-run-stopped-it-could-no-longer-read-as-the-person-who-asked)
 - **§56** [A question to the agent is refused, or its run ends without an
   answer](#56-a-question-to-the-agent-is-refused-or-its-run-ends-without-an-answer)
-- **§57** [A standing order is not kept or renewed, or cannot be read or
-  stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
+- **§57** [Standing orders were retired](#57-standing-orders-were-retired)
 - **§58** [An Addigy connection reads nothing, or its installed apps stand
   still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
 - **§59** ["The sign-in page says *The server did not confirm the
   sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
+- **§60** ["Needs Attention says *Nothing started it*, or that collections came due and nothing started them"](#60-needs-attention-says-nothing-started-it-or-that-collections-came-due-and-nothing-started-them)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -214,6 +214,7 @@ words nobody sees.
 | An application record's *Judged* column reading *Not judged yet* | §5 step 3 |
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
+| Needs Attention saying *Nothing started it*, or *… collections came due and nothing started them* | §60 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *Needs attention:* and a sentence under a connection's name | §12 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
@@ -324,8 +325,8 @@ sweeps nothing ([README §3](../README.md)).
    the cause, and retry; there is no heartbeat-staleness wait for a handled failure.
    A re-emit whose error counts devices did not stop part-way: step 10, before you retry it.
 7. **The panel reports `reclaimed: no heartbeat within 300s — progress was not observed`.**
-   Another acquisition released a stale run. An ordinary stop no longer leaves one: it ends
-   its runs as interrupted (step 8). What is left is a process that was killed first — a stop
+   The minute tick or another acquisition released a stale run. An ordinary stop no longer
+   leaves one: it ends its runs as interrupted (step 8). What is left is a process that was killed first — a stop
    that outlasted `docker stop`'s timeout, an out-of-memory kill, a crash — or a stalled live
    worker. Work through these checks in order; replace `<jobId>` with that run's id and
    `<container>` with the server container name.
@@ -361,20 +362,20 @@ sweeps nothing ([README §3](../README.md)).
       stale window. Inspect the last run line and Jamf connectivity. `The run heartbeat
       could not be saved` means the independent heartbeat write failed; check database
       availability and lock waits. The keeper stops inventing progress for a stuck worker.
-   4. Check whether late work was refused:
+   4. Check whether late work was refused; either line says so:
       ```sh
       docker logs <container> 2>&1 | rg '<jobId>' | rg 'was reclaimed before its observations could be saved'
       curl -s -H "Authorization: Bearer $LOON_API_TOKEN" "$LOON_URL/api/runs/<jobId>/log" | rg 'finish refused: this run was reclaimed; a late result was discarded'
       ```
-      `was reclaimed before its observations could be saved` means the inventory write
-      was rolled back. `finish refused: this run was reclaimed; a late result was discarded`
+      `was reclaimed before its observations could be saved` means the worker's next write,
+      of inventory or of how the sweep ended, was rolled back. `finish refused: this run was reclaimed; a late result was discarded`
       means the final close was refused; the reclaim verdict remains authoritative.
    5. Correct the identified connectivity or worker problem, then Run now. If a scheduled
       collection reports contention, inspect its collection and connection ids:
       ```sh
       docker logs <container> 2>&1 | rg 'The scheduled collection will retry on the next tick' | rg 'collection_id|connection_id'
       ```
-      The tick restores only its own claim and retries next minute. Check active runs if
+      The collection was not claimed: it stays due, and the next minute tries it again. Check active runs if
       it repeats. Raising the stale timeout is a temporary workaround; repeated reclaim
       with a live worker is reportable state **A**.
 8. **The panel reads *Interrupted*, and under *More details* the run's error is
@@ -1772,8 +1773,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `Retry-After: 1`. Admission allows eight reactive events per worker, counted after
    authentication and event filtering; a computer write waits at most five seconds for its
    lock. Check active runs and Jamf response times, then retry. No inventory success is acknowledged for refused work.
-   A tick that exhausts run acquisition restores its own claim for retry on the next
-   tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
+   A collection whose tick exhausts run acquisition was not claimed, and stays due for the
+   next tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
 
 **L.** Callbacks that Jamf Pro sends never produce a request line while the address, the
 network and the webhook's event are right; or a refusal's `reason` names a state the
@@ -2092,7 +2093,10 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      The Mac answers one model request at a time for every app on it, so another app using Apple
      Intelligence makes this one wait: ask again. If it never answers, the Base URL reaches
      something that is not `fm serve` (`gateway.docker.internal`, for one, answers this way);
-     **Send** on Settings › AI with the same card shows the same sentence.
+     **Send** on Settings › AI shows the timeout followed by the server’s diagnosis.
+   - *No AI request slot became available in time* → LoonInspect was still waiting for a
+     free request slot when the timer expired. Wait for a running request to finish and try
+     again. This message alone says nothing about the model service’s response time.
    - *Another AI request from this account is still running …* → nothing was sent and nothing
      waited: this account already had a question with the model. LoonInspect sends at most two AI
      requests at a time for the whole instance, and one at a time for each account, so that one
@@ -2276,11 +2280,22 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    section the model guessed — unless the question named that section itself ("which apps
    changed in Finance" keeps *Applications*). *Corrections to the model's answer* lists both
    moves, the chip reads *Department “Engineering : Product”*, and the answer runs on Enter.
-   Nothing moves when two Jamf connections give the same name to different departments: one
-   filter cannot hold both.
+   If the name matches more than one department, the prompt refuses the question.
+   The current filters stay in place. Check the connection and the department ID in
+   Jamf. Open **Filter by field, time or device** and set **Connection ID** and
+   **Department ID** together. Check the chips and the count before using the results.
 
-   **Department chips that show a number.** *Jamf department 5* instead of the name means
-   LoonInspect holds no name for that id. Names come from Jamf's department and building
+   **The department conflicts with the current selection.** Check both the historical
+   connection and the connection at the top of the device filter. If the other
+   connection was intentional, keep the selection and ask about a department on that
+   server. Otherwise clear the conflicting selection and ask again. A new prompt
+   replaces the previous filters. To keep the other conditions, edit the historical
+   filters directly.
+
+   **Department chips that show a number.** Without a connection, department 5
+   means that ID on any server. The chip shows the number even if one of the servers
+   has a name for it. To see the name, supply the connection too. If the name is
+   still missing, check the last sweep. Names come from Jamf's department and building
    catalogs, read every hour with the group refresh and on every sweep. If the API client's role
    lacks **Read Departments** (or **Read Buildings**), those reads are refused, the names cached
    before are cleared rather than left to go stale, and the run log says *department names
@@ -2295,7 +2310,7 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    can carry a model and no department. `model` and `user` match anywhere in the value,
    `osVersion` and `version` are prefixes, and the rest are exact — a site and a department are
    Jamf's own ids, which is what a Mac carries (a rename is not a change to any Mac), so the
-   chip shows the id and the Prompt bar's correction names the department it resolved.
+   chip uses the name only when both the connection and the department ID are known.
 5. **The filters moved somewhere you did not mean, or nothing matches.** The filters are where the
    model put them; change any of them and the page runs again, or **Clear** to start over.
    *The answer came back after the filters changed, so it was not applied* means a filter moved
@@ -2375,12 +2390,20 @@ nothing is retried.
 > client secret in its body, and http puts it on the wire in clear. Set
 > ALLOW_INSECURE_MDM_BASE_URL=true to accept that for a lab instance.
 
-A run uses a saved Base URL only if a save would accept its scheme, its form and any address
-written in it. (What a hostname resolves to is judged only by the save and by **Test connection**:
-a run still contacts a name that now leads to an address those two refuse.) So a connection saved
-as `http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off, and
-one saved before the address rules existed stops if its URL breaks them; the end of the sentence
-says which rule. The credential is fine → step 6.
+A run checks the saved Base URL's scheme, form and literal address. A connection saved as
+`http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off.
+The end of the sentence says which rule applies. The credential is fine → step 6.
+
+If the run says *the Base URL resolves to a blocked address*, go to step 7.
+This check happens when opening a network connection.
+The Settings page can still look healthy because loading the page does no DNS lookup.
+For a Jamf Pro sign-in kept ready between runs, look for *could not renew the Jamf Pro
+sign-in* in the backend log. The renewal retries automatically.
+
+If **Test connection** instead says *could not verify the Jamf Pro server address* or
+*could not reach Addigy*, the network connection may have dropped before the address
+could be read. Check network access from the server and retry. A dropped connection
+follows the usual network retries and does not count as a blocked address.
 
 An Addigy connection (preview) is held to the same rule. Its sentence ends *nothing is sent to
 Addigy*, and for `http://` it goes on: *The address must use https: Addigy's API token goes out with every
@@ -2449,6 +2472,18 @@ Read it against the two neighbours it is easy to confuse:
      LoonInspect.app the file is `~/Library/Application Support/LoonInspect/.env`, which is not
      there until you make it; then quit and reopen LoonInspect.
    - **Or stop using the connection** → step 4.
+7. **Check the server address.** Open **Settings › Connections**, edit the affected Jamf Pro
+   or Addigy connection and run **Test connection**. Check the spelling of the Base URL.
+   If it needs changing, follow step 6. If it is correct, keep the credential.
+   - Ask the network administrator to check all IPv4 and IPv6 answers and hosts file entries
+     on the machine or container running LoonInspect. One blocked answer stops the request,
+     even alongside a working one. Correct any stale or local-only entries for that server.
+     A private address for on-premises Jamf Pro is supported.
+   - If you use an outbound proxy, confirm the proxy can resolve and reach the MDM server.
+     Check whether `NO_PROXY` sends this host directly. For a direct connection LoonInspect
+     must also be able to verify the address at the other end.
+   - After correcting the address or network settings, repeat **Test connection** and **Sync now**.
+     If the address still cannot be verified, report the run ID and time using §8.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -2459,7 +2494,7 @@ this failure today*). **Sync now** and **Update this device** count as one more 
 either does not send the alert again: read the run it starts. A read that Jamf Pro refuses, such as
 one without **Read Computers** (§1 step 2), is held to the same one a day, for sweeps, webhooks and
 both buttons together. So the silence after the first alarm is not the problem clearing:
-the connection's row is what says whether it is fixed.
+check the next run to confirm recovery.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
 credential or the Base URL is unusable, a connection answers `503` to every callback it would
@@ -2577,6 +2612,46 @@ model `system`, then click **Save** under Endpoint. Return to **Inventory summar
 select Apple, enable summaries, and click **Save inventory settings**. The inventory
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
+
+**Check requirements.** The button keeps the keyboard's place while the context window
+is measured, and a second press while it measures sends nothing. *Measuring the context
+window…* is said beside the button, then *All three requirements are met for the saved
+card* or *Not all requirements are met or verified for the saved card*. For the second,
+read the reason and the next check on that requirement's line above. Both are about the
+card as saved, so save a changed card before checking it.
+
+A measurement that could not finish, and a check that was refused, are each said as an
+alert with the reason, every time it happens. The button stays available: fix what the
+reason names and choose **Check requirements** again. If it says the check did not
+finish and a second press says the same, reload the page.
+
+A **Save** that leaves the card without a measurement starts one when a measurement is
+allowed: the flag is on, consent is granted, the account holds `system:write`, and the
+macOS and chip requirements are met. The page says so beside **Save** and **Send** as
+well, where the Requirements block may be off the screen: *Measuring the context window
+for the saved card*, then one of three lines. *The saved card meets all three
+requirements above*. *The saved card does not meet all three requirements*: the check
+ended and one is not met, and that requirement's line under Requirements says which and
+what to do. *The context window could not be measured*, with the reason under
+Requirements. **Send** stays off until all three are met.
+
+A Save that starts no measurement shows no line beside **Save**. The context window's
+line under Requirements says why. If it says the window is measured, the card already has
+its measurement and nothing is missing. If it says the window is not measured, one of
+those four was missing when **Save** was pressed, or was gone by the time the card was
+saved: a macOS or chip requirement that is not met has its own line under Requirements,
+and the line under **Check requirements** names the flag, the consent and `system:write`.
+Put it right, then choose **Check requirements**. If the block says instead that the
+requirements could not be read, reload the page.
+
+While the window is being measured, **Save** and **Remove** on the Apple card wait. They
+stay where they are, marked as unavailable, and a press does nothing until the measurement
+has ended, which can take a minute; the line beside **Save** says so. In the same way,
+**Check requirements** cannot be chosen while a Save is in flight. So a result is always
+about the card as it stands on this page. If the page says *The card was saved with other
+settings while the measurement ran*, the card was changed somewhere else, in another
+window or by another administrator: that result was for the card as it was and nothing
+was kept, so choose **Check requirements** again.
 
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
@@ -2899,6 +2974,14 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 
 ## 18. "Posture is not in my sidebar, or Vulnerabilities lists nothing"
 
+**Current findings refused a device filter.** Read the reason on the page before
+trying again. If a saved department or building asks for a Jamf connection,
+choose a current one in this organization and reselect the department or building.
+Even on a new bookmark, **Clear device filter** removes just that
+restriction. It can bring in Macs from other connections. To preserve the intended
+population, [check the message and correct the filter](findings-recovery.md)
+before exporting. Reloading sends the same filter again.
+
 **Posture › Vulnerabilities** opens **Current findings** for readers with `vuln:read` when a
 vulnerability corpus is available to the organization or an administrator enables the listing
 override. Without one, the tab is not listed and the page opens **Patch policy** for readers
@@ -3162,7 +3245,7 @@ values (#644). The device-history card names it in the sentence, and adds which 
 the observation did record changes in.
 
 **An extension attribute changed, but the AI says “No updates”.** Three checks, in order. First,
-Settings → Change Log: the definition is muted, or the current level does not log extension
+Settings → Change tracking: the definition is muted, or the current level does not log extension
 attribute updates — the summary follows exactly that policy, and a muted definition is never
 evidence. Second, the collection's quarantine (Settings → Connections → the collection): a
 quarantined definition never reaches the snapshot. Third, the point before it: the first
@@ -3180,7 +3263,7 @@ the next check; unexpected-error container logs carry safe exception types and s
 On the device page, check the selected observation and its collection time. “Not observed” means
 that field was missing; “Not collected in this observation” means the recorded collection did not
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
-Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
+Settings → Change tracking or replace the slot. Layouts are personal to the active tenant.
 
 For a saved group field, **Not present** means a complete membership list omitted that group.
 **Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
@@ -4358,7 +4441,7 @@ which takes no more files: the way out is the next version, from a draft the wor
    - *Postgres did not report ready within 60 s* → a disk so slow or so full that recovery after
      a crash did not finish. `postgres.log` says *redo in progress*; wait for it to end, then
      open the app again.
-   - *The backend exited while starting (status …). Its log is …/backend.log; the last lines:* →
+   - *The backend exited while starting (status …, or signal …). Its log is …/backend.log; the last lines:* →
      `backend.log` is the container's JSON log, line for line. The last line whose `level` is
      `ERROR` names the failure as §4 names it for the container; a migration that failed says
      which revision, and §4 step 3 applies as written.
@@ -4383,8 +4466,17 @@ which takes no more files: the way out is the next version, from a draft the wor
      again, then open the app. If it repeats, report it (§8) with the sentence and what
      `getconf DARWIN_USER_TEMP_DIR` prints in Terminal. A shorter home directory path does without that
      folder.
-   - *postgres exited unexpectedly* or *backend exited unexpectedly (status …)*, after it was
+   - *postgres exited unexpectedly (…)* or *backend exited unexpectedly (…)*, after it was
      running → the named log's last lines, then quit and open the app again, which starts both.
+     The app starts a crashed backend again by itself, three times in any ten minutes, and the
+     page then loads again. *…had already started it again 3 times in the last 10 minutes, so it
+     stays stopped* → it kept crashing. *The local server stopped unexpectedly, and did not come
+     back:* → the rest of the sentence is one of this step's. `shell.log` has a line for each
+     crash and each restart. *status N* is an exit code, and `backend.log` says why. *signal 9*
+     is a kill, by a person or by macOS short of memory; *signal 15* is a request to quit; signal
+     4, 5, 6, 8, 10 or 11 is a crash in compiled code, which `backend.log` may say nothing
+     about. **Console › Crash Reports** then has a report of that minute whose name begins with
+     *python3*. Report it (§8) with that and `shell.log`.
 3. **The window stays on the startup screen or is blank.** If startup is still running, check
    its phase and the log it names; first launch includes database preparation and migrations.
    Once the local server is ready, **View › Reload Window** (⌘R) loads its local app address again,
@@ -6137,6 +6229,17 @@ A quarantined definition is hidden there too.
 
 ## 34. "A CSV export is refused, empty, or shorter than the list"
 
+**Check the connection first.** Department and building IDs are local to a Jamf server.
+Use **MDM connection** in Devices to narrow the list and its CSV together. If the
+connection in a link is invalid, copy the intended filters, clear the connection and
+select the right server before exporting. If the connection list fails, check your
+access to Installed Apps and retry. A department or building condition requires a
+Jamf server. If it names a deleted connection or one from another provider, copy the
+conditions, clear the applied filter, reload and rebuild it with a current Jamf connection.
+For an older server, limit the entire filter to one connection and leave the
+condition unqualified. Check the count again. See the
+[unit filter examples](application-patch-plans.md#department-and-building-ids-on-more-than-one-server).
+
 1. If the export exceeds the row limit, narrow the Devices filter by connection, site, or department and retry. The server's `DEVICE_EXPORT_ROW_CAP` defaults to 100,000 devices.
 2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.
 3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
@@ -6174,6 +6277,12 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 ## 37. "An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"
 
+**Copy on a new API token or an application bundle ID.** If the browser cannot use the
+clipboard, select the displayed value and copy it manually. A new token appears only once.
+Save it securely before dismissing the panel. Check the browser’s clipboard permission and
+use HTTPS if the site is remote.
+
+
 1. ***Account changes require a signed-in browser session…*** or ***The two-step sign-in policy can
    be changed only from a signed-in browser session…***: the request carried an API token. Creating an
    account, changing its name, roles or status, resetting a password, removing a second factor and
@@ -6208,6 +6317,11 @@ Devices page does not send it; a script or an AI client does.
 
 ## 39. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
 
+If you cannot edit a recently saved row, a row disappeared while you were typing, or the
+sections or re-emit destinations failed to load, [check the saved values and the destination
+list](settings-recovery.md) before retrying. Cancel re-emit if you cannot see the intended
+destination. **Every enabled destination** sends a copy to each one.
+
 Settings › Connections lists the connection as **Inactive**, the Last run column of its
 collections reads *Skipped* (*Never*, for one that has not run yet), and the Overview's
 status strip says *sweeps paused* for it.
@@ -6236,10 +6350,11 @@ skipped with the reason instead of running, and its next due time moves on as us
    as stale, which is true, because nothing new has been read. Both clear when the
    connection is active again and the collection succeeds. A connection nobody means to keep
    is better deleted than left inactive.
-5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted
-   while the connection was active, and the connection was made inactive before the run
-   started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
-   record.
+5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted, or a
+   scheduled run had just started, while the connection was active, and the connection was made
+   inactive before the run read anything. The run did nothing and asked Jamf Pro for nothing; the
+   sentence is its whole record. A scheduled one has used its turn, sends no `run.failed`, and
+   leaves its collection's row as it was.
 6. **A red line above the collections.** It is about this browser asking LoonInspect, not
    about Jamf Pro: it neither stops a collection nor says that one has stopped.
    - ***This connection's collections could not be read, which is not the same as having none.
@@ -6368,6 +6483,11 @@ the Changes page says *String should have at most 255 characters*.
 
 ## 43. "A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"
 
+If **Remove** says the AI settings were already removed, no further action is needed.
+If a change was refused, copy your draft before reloading. Check who
+saved it and when, then [compare the saved card with your draft](ai-card-recovery.md)
+before you retry. Do not re-enter a key to resolve a revision conflict.
+
 The rule is the one [§3](#3-events-are-not-arriving-in-splunk-or-any-destination) describes for
 destinations and AI cards, and connections keep it too: a connection's client secret, a
 destination's `authSecret` and an AI card's API key are only ever sent to the URL they were saved
@@ -6462,7 +6582,7 @@ the other sections share the rest, a short section whole.
    request to `/api/devices/<id>/history/point`.
 4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
    the sweep did not read, an application the Mac did not report, or a field turned off in
-   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   **Settings → Change tracking**. An Apple app under `/System` is offered only while that page's *Log Apple
    system apps (/System) individually* is on.
 
 A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
@@ -6514,10 +6634,11 @@ step below is one of them; outside the minute of a change to the account, none o
 ## 47. "LoonInspect.app says another program answered on its port"
 
 The window reads **LoonInspect could not start** (or **The local service stopped**, after **Check for
-Updates Daily** changed), and the sentence under it begins *Another program on this Mac answered on
-127.0.0.1:N, the port LoonInspect started its server on*. The app starts its server on a loopback port it
-checked was free a moment before, and the server opens that port only after its database updates, a second
-or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
+Updates Daily** changed or the server crashed), and the sentence under it names *Another program on this Mac
+answered on 127.0.0.1:N, the port LoonInspect started its server on*. Up to 1.9.1 that port was free for a
+second or two at each start, and any program on this Mac, run by any account, could open it first: update the
+app. A later one opens the port itself and keeps it until it quits, so something on this Mac answered for a
+port it does not hold, such as a filter for loopback traffic: report it (§8). Either way the app
 opens the workspace only when `/api/health` answers with the random identity this start gave its own
 server, while that server is still running. An answer without it, or a redirect, stops the start before the
 window loads the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP
@@ -6799,9 +6920,9 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    - *After This Run was chosen; waiting from …* → the app stayed open and asked every 15 seconds.
      *still waiting … another collection run started meanwhile* names a run it then waited for too.
      *the wait that began at … ended at …: no collection run is in progress. Now, as After This Run
-     said: …* → the runs ended on their own (their rows read `succeeded` or `failed`), and the app
-     did what the sheet promised. *…ended at …: LoonInspect was quit* → a quit came first: the
-     update went in at it, and a run still in progress reads `interrupted`, as above. *still
+     said: …* → the runs ended on their own (their rows read `succeeded` or `failed`), or with a
+     crash of the server, which `shell.log` names, and the app did what the sheet promised.
+     *…ended at …: LoonInspect was quit* → a quit came first: the update went in at it, and a run still in progress reads `interrupted`, as above. *still
      waiting … no answer (…)* → the backend missed an ask, and the wait went on. *…without an
      answer 3 times in a row (…)* → it missed three, 15 seconds apart; the update went in, as at a
      quit it does not answer. *…the update is no longer waiting to be installed* → Sparkle ended
@@ -6810,10 +6931,10 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      with the sheet up: the update went in, and the run reads `interrupted`, as above.
    - *… goes in at this quit without asking whether a collection run is in progress: …* → nothing
      was asked, and the line says why: the quit came from a logout, a restart, a shutdown or a
-     signal, or the backend was not running, was restarting for Check for Updates Daily or a
-     configuration profile, or did not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
-     server answered …* with a status → backend.log says why; a 403 there, or *…is not the list of
-     runs this version of the shell reads*, means the app and its backend disagree: report it (§8).
+     signal, or the backend was not running, was restarting, or did not answer within 2 seconds. A run
+     in progress reads `interrupted`, as above. *the local server answered …* with a status →
+     backend.log says why; a 403 there, or *…is not the list of runs this version of the shell
+     reads*, means the app and its backend disagree: report it (§8).
    - *no collection run is in progress, so nothing was asked* → nothing was stopped.
    - No `in-app update:` line at the quit, a run reads `interrupted`, and the next launch says
      *this is …, the version the update of … asked for* → the quit came in the moments before
@@ -7174,7 +7295,7 @@ file.
    - `auth.tenant.switched`: they switched organization, which is a new session;
    - `auth.mfa.removed`, or `auth.passkey.removed` with `by_administrator: true`: an administrator
      removed their second factor or passkeys on **Settings › Accounts**, which signs them out
-     everywhere and holds their standing orders (step 11);
+     everywhere.
    - `auth.passkey.removed` with `by_administrator: false`: they removed the passkey that signed
      that session in;
    - `account.password.reset` or `account.disabled`: an administrator's reset or disable;
@@ -7219,50 +7340,6 @@ file.
       gives the account a role that can read, on **Settings › Accounts**.
     - *Your administrator requires two-step sign-in for this account…*: set it up on **My Account**
       (§20), then ask.
-11. **A standing order's run: `order_ended`, `setting_off` or `session_ended`.** A standing
-    order's run reads with nobody signed in, under the order itself, and its lines carry
-    `order_id` beside `run_id`. Its `agent.run.started` and `agent.run.ended` entries are under
-    the `system` actor and name the order and its author in their metadata. The standing orders'
-    worker starts these runs (§57 step 7). A read refused part-way ends the run, which is not a
-    miss; the order's next run is then refused before it starts (step 12). The same is asked
-    before each of the run's model calls. A run that stops there has `a standing order's run ended
-    before its next model call, and nothing more was sent to its model: …` in place of the line of
-    step 1, with the same `reason`, `run_id`, `account_id` and `order_id`, and it ends and is read
-    in the same way.
-    - `order_ended`: its author deleted the order, an administrator stopped it or disabled its
-      author's account, it was paused or it expired, or its author renewed it after a password
-      change or reset made since this run began. The order's state and expiry say which. A renewal
-      with no such change before it ends no run. A stopped order cannot be renewed: its author
-      keeps the question again.
-    - `setting_off`: the organization's switch for standing orders is off. This release does
-      not offer the switch. In one that does, an administrator
-      turns **Standing orders** on under **Settings › Feature Flags** (§57 step 2), and the
-      order runs at the worker's next pass.
-    - `session_ended`: an administrator removed the author's second factor or passkeys on
-      **Settings › Accounts**. That signs the author out everywhere, and it holds every standing
-      order the account has, in every organization, whether or not the organization requires
-      two-step sign-in. The audit file's `auth.mfa.removed` entry, or `auth.passkey.removed`
-      with `by_administrator: true`, says when and who. The author signs in again and renews
-      each order. Setting a second factor up again does not lift the hold, and neither does
-      waiting. The rest of step 2 does not apply, since an order's run has no session of its
-      own: a sign-out, an organization switch and a session's lifetime stop no order.
-    - a reason of steps 3 to 6: the same fact, about the order's author. For `generation`, the
-      order waits until its author signs in and renews it. A disable on **Settings › Accounts**
-      stops the order instead (§57 step 7). For `second_factor_owed`, the organization requires
-      two-step sign-in and the sign-in the order was kept or last renewed from does not answer
-      that: it used no second factor, or the author has since removed, on **My Account**, the
-      passkey it used. The author sets a second factor up (§20), signs in with it and renews the
-      order. Where the organization does not require two-step sign-in, the author's own removal of
-      a passkey stops no order. An administrator's removal reads `session_ended` (above) under
-      either policy; where two-step sign-in is required, a renewal from a sign-in with no second
-      factor then reads `second_factor_owed`.
-12. **A standing order's run did not start.** `docker compose logs app` has `standing order's run
-    not started: …` with `reason`, `order_id`, `run_id` and `account_id`. The reasons are those of
-    step 11 and are read the same way. Nothing was read, and no `agent.run.started` entry was
-    written. For `order_ended` and `setting_off` the worker writes nothing more: the order's row
-    already says why, or it runs once the switch is on again. For every other reason the worker
-    pauses the order under that word until its author renews it, and the audit file has one
-    `agent.order.paused` entry with the same `reason` and `run_id` (§57 step 7).
 
 **AI.** An agent run's read was refused for a reason only LoonInspect itself can cause. Report
 these (§8):
@@ -7323,8 +7400,7 @@ beside each status here.
      names it in `runId`, so a page can show it and stop it.
    - *The agent is answering another question…* (429, `other_run`): one run on a LoonInspect
      process at a time, and no queue. Ask again when that run has ended. Nothing says whose run
-     it is, or which. A standing order's run holds the same place (§57 step 7), and its own
-     author is told this too.
+     it is, or which.
    - *Only a signed-in session can ask the agent.* (`not_a_session`), *This account holds none
      of the read permissions…* (`no_read_permissions`), or the two-step sign-in sentence
      (`second_factor_owed`), each 403: §55 step 10. A question from someone these refuse is
@@ -7404,12 +7480,12 @@ beside each status here.
    written by whichever write ended the run's record, so a run has one and it says what the
    record says: the run's own process, or, for a run cut off with its process, the read, the
    stop or the nightly cleanup that marked it *Interrupted*. That one names the person by
-   account id alone, in `actor_label` too, and both its counts are 0. A standing order's run
-   has the `system` actor on both entries instead, with `order_id`, `author_account_id` and
-   `author` beside them (§55 step 11). Neither entry holds the question or the answer. AI Activity lists the same run under the same id, as the feature
-   `agent`. A run with a start and no end was cut off with its process, or the database did
-   not take its last write (`an agent run's ending was not written` in the log): its end is
-   written when it is marked *Interrupted*, from three minutes after the question (step 4).
+   account id alone, in `actor_label` too, and both its counts are 0.
+   Neither entry holds the question or the answer. AI Activity lists the same run under the
+   same id, as the feature `agent`. A run with a start and no end was cut off with its process,
+   or the database did not take its last write (`an agent run's ending was not written` in the log).
+   Its end is written when it is marked *Interrupted*, from three minutes after the question
+   (step 4).
 6. ***Stopped: an unexpected error in LoonInspect*.** A fault in LoonInspect itself. `docker
    compose logs app` has `an agent run failed` at that time, with the fault's type, the file
    and line that raised it, and the run's id. The line never holds the fault's own text, which
@@ -7442,8 +7518,7 @@ beside each status here.
    cut off, within three minutes of the question (step 4). The page keeps one run for this
    browser, the last one asked from it, and lists no others
    ([KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §12). While the switch is off the address says
-   *Ask is off* and asks LoonInspect nothing about a run. In a release that offers standing orders
-   it still shows a person the ones they keep (§57 step 10).
+   *Ask is off* and asks LoonInspect nothing about a run.
 
 **AJ.** An agent's run ended *Stopped: an unexpected error in LoonInspect*; or a run reads as
 running more than three minutes after its question, after a read of it. Report these (§8):
@@ -7454,216 +7529,12 @@ running more than three minutes after its question, after a read of it. Report t
 - the audit file's `agent.run.started` and `agent.run.ended` entries for that run;
 - the card's model, and the run's `outcome` and `counts`.
 
-## 57. A standing order is not kept or renewed, or cannot be read or stopped
+## 57. Standing orders were retired
 
-**This release does not offer standing orders.** **Settings › Feature Flags** does not list
-their switch, a keep and a renewal are refused (step 2), and the worker runs none. The rest of
-this section is for a release that offers them, and for a copy that kept orders while it ran a
-development build.
-
-A standing order is a question the agent has just answered, kept by the person who asked it. Seven
-routes hold it, all under `/api/agent/orders`: keep (`POST`, with the answered run's `runId`), the
-caller's own list (`GET`), renew (`POST …/{id}/renew`), delete (`DELETE …/{id}`), an order's
-findings (`GET …/{id}/findings`), and for an administrator the list of every order (`GET …/all`)
-and the stop (`POST …/{id}/stop`). A refusal carries one sentence in `detail` and that sentence's
-word in `reason`, as §56's do. The sentences below are the product's own, and the status and the
-word are beside each. The Ask page uses all seven in a release that offers standing orders (step 10),
-and none in this one. While **Standing orders** is on,
-the standing orders' worker asks each active order's question again every 24 hours as the person
-who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
-
-1. **Every route refuses, whatever is asked.** The sentence says why:
-   - *Not authenticated* (401): nobody is signed in. Sign in.
-   - *Only a signed-in session can keep, read or change a standing order.* (403,
-     `not_a_session`): the request carried a personal API token or an AI connection's
-     credential. A read is refused the same way. Use a browser signed in to LoonInspect.
-   - *Your administrator requires two-step sign-in for this account…* (403): set it up on **My
-     Account** (§20).
-   - *Your active organization changed. Reload the page, then try again.* (409,
-     `organization_changed`): the request named another organization than the one the session
-     now acts for (`X-Expected-Tenant-ID`). A request that names none is answered. Reload.
-   - *Invalid CSRF token* (403), on a keep, a renewal, a delete or a stop: the request did not
-     carry the session's `X-CSRF-Token`. Reload the page and try again.
-2. **A keep or a renewal says something is off.** Each needs four things on, asked in this
-   order, and the sentence names the first that is not:
-   - *Standing orders are off. This release does not offer them.* (409, `orders_off`): nothing
-     turns them on here. In a release that offers them the sentence is *Standing orders are off
-     for this organization…*: the **Standing orders** switch on **Settings › Feature Flags** is
-     off here, which is how it ships.
-     An administrator turns it on. Off, nothing is deleted: a person still lists their orders,
-     reads their findings and deletes them, an administrator still lists and stops every order,
-     and each order's 30 days keep counting. Turned on again, every order is as it was, and each
-     one that came due meanwhile runs once, at the worker's next passes.
-   - *The agent is off for this organization…* (409, `agent_off`): the **Ask** switch on the
-     same page (§56 step 1).
-   - *AI features or AI-inference consent is off* (409, `ai_off`): turn on **AI features** on
-     **Settings › Feature Flags** (§13), and grant AI-inference consent on **Settings › AI**.
-
-   No AI card is asked for: none of these routes calls a model.
-3. **A keep is refused.** A keep takes the id of a run and nothing typed. The order's question,
-   its read permissions and its first answer are that run's.
-   - *No run of yours with that id is kept here…* (404, `no_run`): the id is not a run this
-     person asked in this organization. Another person's run, another organization's and an id
-     nobody holds answer the same. Ask the question again, then keep it.
-   - *Only a question that has just been answered can be kept, and that run did not end with a
-     checked answer.* (409, `not_answered`): the run has not ended, or it ended some other way.
-     §56 says why a run ends so.
-   - *That answer is more than 15 minutes old…* (409, `too_old`): ask it again, then keep it.
-   - *This answer was read with permissions this account no longer holds.* (403,
-     `permissions_lowered`): a role was taken from the account after the run. An administrator
-     gives it back, or the person asks again with what they hold now.
-   - *A standing order was already kept from that run.* (409, `already_kept`): it is in the
-     person's own list.
-   - *You have 3 standing orders here, the most one person can keep…* (409, `person_limit`):
-     delete one first. A paused order counts. A stopped or an expired one does not.
-   - *This organization has 10 standing orders, the most it can hold…* (409,
-     `organization_limit`): one has to be deleted or expire first. An administrator's list
-     (step 6) shows whose they are.
-   - *Your roles here hold none of the read permissions a standing order's run needs.* (403,
-     `no_read_permissions`): an administrator gives the account a role that can read, on
-     **Settings › Accounts**.
-4. **A renewal is refused.** A renewal gives the order another 30 days and makes a paused order
-   active. It also writes again what the order stands for: how its author's session signed in,
-   when that session was made, the account's credential generation and the read permissions its
-   author holds now.
-   - *No standing order of yours has that id.*: step 5.
-   - *This standing order was stopped, by an administrator or when its account was disabled, so
-     it cannot be renewed…* (409, `stopped`): delete it, then keep the question again.
-   - *Your roles here hold none of the read permissions…* (403, `no_read_permissions`): as in
-     step 3.
-   - *You have 3 standing orders here…* or *This organization has 10 standing orders…* (409): the
-     order had expired and its place was taken meanwhile. An expired order (`expired: true`)
-     takes no place until it is renewed. Delete one, then renew.
-5. **An order is not found.** *No standing order of yours has that id.* (404, `no_order`): a
-   renewal, a delete and an order's findings are its author's alone, in the organization the
-   order was kept in. Another person's order, another organization's and an id nobody holds
-   answer this one sentence, and an administrator is no exception. The person's own list holds
-   every order they can reach from the organization they act in now. An order kept while acting
-   for another organization is listed there, after a switch to it.
-6. **An administrator cannot list or stop.**
-   - *Listing or stopping every standing order here needs the permission to change feature
-     flags.* (403, `not_an_administrator`): the list of every order and the stop are for whoever
-     may change feature flags. An administrator gives that role on **Settings › Accounts**.
-   - *No standing order in this organization has that id.* (404, `no_order_here`): the stop
-     named an order of another organization, or an id nobody holds.
-
-   The list shows, for each order of the organization, who kept it, its question, its state,
-   when it was kept, when it expires and how its last run ended. It never shows an answer, a
-   finding or a permission: those go to the author alone. A stop is not undone. The order reads
-   *Stopped by an administrator*, and its author can still read it and delete it and cannot
-   renew it. A second stop of the same order answers as the first did and changes nothing. A run
-   of the order in progress when it is stopped still ends, and nothing of it is written on the
-   order, which stays stopped. A stopped order and its findings are deleted 30 days after the stop, and an expired
-   one 30 days after it expired unless its author renews it first, on the nightly cleanup.
-7. **An order is listed, and nothing comes of it.** The standing orders' worker asks each active
-   order's question again 24 hours after the keep, and then 24 hours after each run began. It
-   makes one pass a minute and at most one order's run in it, on the pod's one place for the
-   agent: while anyone's question holds that place the pass starts nothing, and while an order's
-   run holds it whoever asks is told *The agent is answering another question…* (§56 step 1), the
-   order's author included. Its author reads and stops that run through `/api/agent/runs/{id}`
-   as their own; a stop is not a miss. `docker compose logs app` has `standing orders' worker
-   started` at start and `standing orders' worker stopped` at shutdown, and, once each time it
-   changes, `standing orders are not run in this organization: …` with its `reason`: a switch of
-   step 2, the consent, the AI card (§56 step 1) or the budget. `a standing order's turn failed
-   in this organization: <type> at <file>:<line>`, logged once while the same fault repeats,
-   means that organization's turn failed and its orders are tried again at each pass; the other
-   organizations' orders still run. An unreadable card key or a 503 for the card is the AI card
-   (§56 step 1); a database error is the database container (`docker compose ps db`). `standing
-   orders' pass could not run: <type> at <file>:<line>` means no organization's turn was tried
-   in that pass, most often because the database could not be reached. Neither line holds a
-   question or a value. Read the order's row in the person's own list:
-   - `lastRunAt` is empty: it has not run yet. Its first run is at `nextRunAt`, at the worker's
-     first pass after that with the switches on and the card usable.
-   - `lastOutcome` is `budget`, *Not run: this organization's standing orders have used their
-     model budget for the last 24 hours. It runs when there is room.*: the organization's
-     standing orders started runs in the last 24 hours that read more than 900,000 of their
-     1,000,000 input tokens, a run left running or ended by a stopped process counting as
-     100,000. It is not a miss, the order stays due, and it runs at the first pass with room. A
-     person's own questions are not counted.
-   - `lastOutcome` is `interrupted`: LoonInspect stopped during the run. The order runs once
-     more at the next start; a second interruption in a row waits the 24 hours. A process that
-     was killed writes nothing: its run is settled as interrupted within a few minutes of the
-     next start and the order runs again.
-   - `expired: true`: its 30 days ran out. Its author renews it (step 4) or deletes it.
-   - *Paused: its last runs gave no answer that passed the check. Renew it to try again.*: three
-     runs in a row ended without a checked answer. Its author renews it. The model server's own
-     stops, a card changed or removed during the run, the switches and a person's stop are not
-     counted.
-   - *Paused: the password of the account that kept it was changed or reset since it was kept or
-     last renewed. Its author renews it from a new sign-in.* (`generation`): the author's password
-     was changed or reset. Its author signs in and renews it.
-   - *Paused: an administrator removed the second factor or the passkeys of the account that
-     kept it, which ended the sign-in it was kept or last renewed from. Its author renews it
-     from a new sign-in.* (`session_ended`): an administrator removed the author's second factor
-     or passkeys (§55 step 11). Its author signs in again and renews it.
-   - *Paused: this organization requires two-step sign-in, and the sign-in it was kept or last
-     renewed from does not answer that. Its author sets it up on My Account, signs in with it
-     and renews the order.* (`second_factor_owed`): two-step sign-in is required and the sign-in
-     the order stands for did not use it (§55 step 11).
-   - *Paused: the account that kept it is not active. Its author renews it once the account is
-     active again.* (`inactive`): the account's row says it is not active, and no disable on
-     **Settings › Accounts** ended the order (a disable there stops it, below). Whoever changed the
-     row puts it back, then the author signs in and renews it.
-   - *Paused: the account that kept it no longer holds a membership in this organization. Its
-     author renews it once it holds one again.* (`membership`): the account lost its membership
-     here. Whoever runs this deployment restores it, then the author renews it.
-   - *Paused: the account that kept it holds none of the read permissions it was kept with. Its
-     author renews it once their roles hold one.* (`no_permissions`): a role was taken from the
-     account. An administrator gives one back on **Settings › Accounts**, then the author renews
-     it.
-   - *Stopped by an administrator*: step 6.
-   - *Stopped: the account that kept it was disabled. Enabling the account again does not bring it
-     back; its author keeps the question again.*: an administrator disabled the author's account on
-     **Settings › Accounts**, which stops every order the account holds, in every organization, in
-     the same step. A run in progress then reads nothing more, sends its model nothing more and
-     writes nothing on the order. Once the account is enabled again, its author deletes the order
-     and keeps the question again. Otherwise it is deleted, with its findings, 30 days after the disable.
-   - active and not expired, and its run is refused part-way: §55 step 11.
-
-   Each pause the worker writes has one `agent.order.paused` entry (step 9).
-8. **A finding shows an id and a time and nothing else.** Its `withheld` says
-   `permissions_lowered`: the finding was read with a permission its author no longer holds, so
-   what it found is not given. Given the role back, the same request shows it whole. The route
-   gives an order's newest 30 findings.
-9. **Who did what.** The audit file has one entry for each keep, renewal, delete and stop:
-   `agent.order.created`, `agent.order.renewed`, `agent.order.deleted` and `agent.order.stopped`.
-   Each has `agent_order` as its `target_type` and the order's id as its `target_id`. A keep adds
-   the run's id, a keep and a renewal add the expiry and the read permissions, and a stop adds
-   `reason: administrator` and the author's label. A disable writes one `agent.order.stopped`
-   for each order it ended, in that order's own organization, under the `system` actor, with
-   `reason: account_disabled` and `author_account_id`; the account's own `account.disabled` is
-   in its home. A record in another organization carries the disable's `request_id`, and no
-   `ip` or `user_agent`. When an entry cannot be written the disable and its stops stand. The container
-   log has `audit write failed`, with `audit_action` `agent.order.stopped`, when the file could not
-   be opened, and `--- Logging error ---` with the system's reason when the volume is full. No entry
-   holds a question, an answer or a value.
-   A refusal writes no entry, and neither does a second stop. The worker writes
-   `agent.order.paused` when it pauses an order, under the `system` actor, with the same
-   `target_type` and `target_id`: `reason` is `no_checked_answer` or the word its run's grant was
-   refused with, beside `author_account_id` and the `run_id` of the run that missed or was not
-   started. An order's runs have their own `agent.run.started` and `agent.run.ended` entries,
-   under the `system` actor, naming the order (§55 step 11).
-10. **On the Ask page.** A release that offers standing orders shows them at **Ask** (`/ask`). This
-    one shows nothing of them there. The page shows LoonInspect's sentences above as they are sent,
-    and in German its own translation.
-    - **Keep** is under a checked answer, as *Ask this every day*, while that answer is less than 15
-      minutes old and the **Standing orders** switch is on. It is not under a run that ended another
-      way. An answer that an order was kept from, or that an order's last run gave, says *This
-      question is one of your standing orders.* instead.
-    - *Your standing orders* is under the question box, with each order's state, its findings,
-      **Renew for 30 days** and **Delete**. **Renew** is missing from a stopped order, and from every
-      order while one of step 2's switches is off. The orders can still be read and deleted then.
-      With **Ask** off the menu has no Ask entry: open `/ask` by its address.
-    - *Every standing order in this organization* is below that, folded, for whoever may change
-      feature flags. It is read when it is opened. **Stop** is there and nowhere else.
-    - *Due since … and not asked yet. This organization's standing orders may have used their model
-      budget…*: an order more than an hour past its time that LoonInspect gave no reason for. The
-      consent and the AI card leave no reason on the order: read the log line of step 7.
-    - *LoonInspect did not answer, so this page does not know whether that was done…*: a press got no
-      reply. Read the list again before pressing once more. A second keep of the same answer is
-      refused (`already_kept`), so it cannot make two orders.
-    - The lists are read when the page opens and after a press, and never on a clock. Reload the page
-      to see a run that ended since.
+No published release offered standing orders. If you used a development build, v1.10.0
+removes the scheduler and the switch (#1393). To check again, sign in and ask a fresh
+question on **Ask** (§56), or open **Changes** to see the latest inventory changes.
+See [Rollback](operations.md#5-rollback) for records left by development builds.
 
 ## 58. An Addigy connection reads nothing, or its installed apps stand still
 
@@ -7759,3 +7630,33 @@ LoonInspect tab that was already open stays signed in until it is reloaded, so c
    takes when its last one is busy), or the browser could not remember, most often because its storage for
    this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
    for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.
+
+## 60. "Needs Attention says *Nothing started it*, or that collections came due and nothing started them"
+
+A collection is more than an hour past its due time, and its scheduled run has not started. It is still due:
+it runs once when its turn comes, for the latest time it was due. Changing when it runs, or switching
+it off, gives up that turn. A run by hand counts only if it began after the due time, and once it has succeeded,
+so this can show while one is running, or after one that failed.
+
+1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
+   those ahead of it. A device sweep or recent activity also waits for either of the two running on its own
+   connection, and group definitions for a run of group definitions there. If a connection in **Settings ›
+   Connections** reads *Syncing...*, this message goes away as the queue reaches each collection. A server with
+   more than one organization runs them in turn too, and another organization's sync does not show here.
+2. **Did its last run just fail?** Then its *Last run* reads failed. The schedule tries it again at the
+   earliest an hour after that run began, 15 minutes after for group definitions, and at the next minute for
+   recent activity, once those ahead of it are done.
+3. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
+   `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
+4. **Can it read the schedule?** `docker compose logs app --since 2h | grep "cannot read its schedule"` has a
+   line each minute, with the collection's id, for one whose time zone, frequency or interval this version
+   cannot use, as after going back to an older version. Edit that collection under **Settings › Connections**
+   and save it with a time zone such as `America/Chicago`, or a shorter interval. That page cannot list a connection's collections while
+   one has a frequency it does not know: set it with `PATCH /api/mdm/collections/<id>` and
+   `{"frequency": "daily", "atHour": 1}`, `"hourly"` for group definitions or `"quarter_hourly"` for recent
+   activity.
+5. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
+   line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
+   (**LoonInspect › Show Logs in Finder**).
+6. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
+   `GET /api/mdm/connections/<id>/collections`.

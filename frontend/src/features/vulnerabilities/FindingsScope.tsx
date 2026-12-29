@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { DeviceScopeBuilder } from "@/features/catalog/DeviceScopeBuilder";
 import { defaultScope } from "@/features/catalog/deviceScope";
 import type { Locale } from "@/i18n/LocaleContext";
@@ -50,7 +50,9 @@ export function Coverage({ read, scoped, viewing, onShow, locale }: {
  *  The builder is mounted only while open, because it reads its options on mount and most visits
  *  never open it. `canEdit` is `device:read`, which the builder's own reads require; without it an
  *  applied filter can still be seen and cleared. */
-export function DeviceFilter({ value, canEdit, onChange, locale }: {
+export function DeviceFilter({ value, canEdit, onChange, locale, reported, retry }: {
+  reported: ReadonlySet<string>;
+  retry: number;
   value: string | undefined;
   canEdit: boolean;
   onChange: (next: string | undefined) => void;
@@ -58,6 +60,7 @@ export function DeviceFilter({ value, canEdit, onChange, locale }: {
 }) {
   const copy = findingsCopy[locale];
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const applied = value !== undefined;
   const scope = value ?? JSON.stringify(defaultScope);
   if (!canEdit && !applied) return null;
@@ -66,12 +69,13 @@ export function DeviceFilter({ value, canEdit, onChange, locale }: {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-medium text-muted-foreground">{copy.macs}</h2>
         {canEdit
-          ? <button type="button" aria-expanded={open} className={chip(applied)} onClick={() => setOpen(!open)}>{applied ? copy.macsFiltered : copy.macsAll}</button>
+          ? <button ref={toggle} type="button" aria-expanded={open} className={chip(applied)} onClick={() => setOpen(!open)}>{applied ? copy.macsFiltered : copy.macsAll}</button>
           : <span className="text-sm">{copy.macsFiltered}</span>}
-        {applied && <button type="button" className="text-sm underline underline-offset-4" onClick={() => onChange(undefined)}>{copy.macsClear}</button>}
+        {applied && <button type="button" className="text-sm underline underline-offset-4" onClick={() => onChange(value)}>{copy.refreshFiltered}</button>}
+        {applied && <button type="button" className="text-sm underline underline-offset-4" onClick={() => { toggle.current?.focus(); onChange(undefined); }}>{copy.macsClear}</button>}
       </div>
       {open && canEdit && (
-        <DeviceScopeBuilder key={scope} value={scope} onChange={(next) => onChange(appliedScope(new URLSearchParams({ deviceScope: next })))} />
+        <DeviceScopeBuilder reported={reported} retry={retry} value={scope} onChange={(next) => onChange(appliedScope(new URLSearchParams({ deviceScope: next })))} />
       )}
     </>
   );

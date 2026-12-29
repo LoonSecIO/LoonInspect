@@ -28,6 +28,81 @@ function Language() {
   const { setLocale } = useLocale();
   return <button onClick={() => setLocale("de")}>switch to German</button>;
 }
+
+describe("Jamf departments and buildings", () => {
+  const connections = [
+    { id: 3, provider: "jamf", name: "London" },
+    { id: 8, provider: "jamf", name: "Berlin" },
+    { id: 11, provider: "addigy", name: "Preview" },
+  ];
+  const orgUnits = [
+    { connectionId: 3, kind: "department", name: "Sales", id: "7" },
+    { connectionId: 8, kind: "department", name: "Finance", id: "7" },
+    { connectionId: 8, kind: "building", name: "HQ", id: "28" },
+  ];
+  function catalogue(extra: object = {}) {
+    request.mockImplementation(async path => path.includes("scope-options")
+      ? { devices: 42, connections, groups: [], attributes: [], orgUnits, ...extra } : { available: false });
+  }
+  const choose = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const add = async (field: string) => {
+    await screen.findByText(/42 current Macs/);
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    choose("Condition 1 field", field);
+  };
+  it("selects both IDs for the right kind, permits typed values, and forgets the connection for unknown", async () => {
+    catalogue();
+    const apply = setup();
+    await add("department");
+    const picker = screen.getByLabelText("Condition 1 Choose by name");
+    expect(within(picker).getByText("Sales · London · #7")).toBeTruthy();
+    expect(within(picker).queryByText(/HQ/)).toBeNull();
+    const finance = within(picker).getByText("Finance · Berlin · #7") as HTMLOptionElement;
+    choose("Condition 1 Choose by name", finance.value);
+    const servers = screen.getByLabelText("Condition 1 Connection ID") as HTMLSelectElement;
+    expect(within(servers).queryByText(/Preview/)).toBeNull();
+    expect(servers.value).toBe("8");
+    const submit = () => {
+      fireEvent.click(screen.getByText("Apply device filter"));
+      return JSON.parse(apply.mock.lastCall![0]).rules[0];
+    };
+    expect(submit()).toEqual({ ...newRule("department"), value: "7", unitConnectionId: 8 });
+    choose("Condition 1 comparison", "is_not");
+    expect(screen.getByText(/Known IDs on other servers still match/)).toBeTruthy();
+    expect(submit()).toEqual({ ...newRule("department"), operator: "is_not", value: "7", unitConnectionId: 8 });
+    choose("Condition 1 comparison", "contains");
+    choose("Condition 1 value", "07");
+    expect(submit()).toEqual({ ...newRule("department"), operator: "contains", value: "07", unitConnectionId: 8 });
+    choose("Condition 1 comparison", "unknown");
+    expect(submit()).toEqual({ ...newRule("department"), operator: "unknown" });
+    expect(screen.queryByLabelText("Condition 1 Connection ID")).toBeNull();
+    choose("Condition 1 field", "building");
+    expect(screen.getByText("HQ · Berlin · #28")).toBeTruthy();
+  });
+  it("allows typed building IDs on a named server without a catalog", async () => {
+    catalogue({ orgUnits: [] });
+    const apply = setup();
+    await add("building");
+    choose("Condition 1 Connection ID", "3");
+    choose("Condition 1 value", "B-14");
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(apply.mock.calls[0][0]).rules).toEqual([{ ...newRule("building"), value: "B-14", unitConnectionId: 3 }]);
+    choose("Condition 1 Connection ID", "");
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(apply.mock.calls[1][0]).rules).toEqual([{ ...newRule("building"), value: "B-14" }]);
+    fireEvent.click(screen.getByText("switch to German"));
+    expect(screen.getByLabelText("Bedingung 1 – Verbindungs-ID")).toBeTruthy();
+  });
+  it("offers only a plain ID and the main connection filter on an older server", async () => {
+    const apply = setup();
+    await add("department");
+    expect(screen.getByText(/This server cannot match a unit ID/)).toBeTruthy();
+    expect(screen.queryByLabelText("Condition 1 Connection ID")).toBeNull();
+    choose("Condition 1 value", "7");
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(apply.mock.calls[0][0]).rules[0]).toEqual({ ...newRule("department"), value: "7" });
+  });
+});
 describe("device scope builder", () => {
   it("shows and applies an imported registry condition without replacing its key or comparison", async () => {
     const change = setup();
@@ -293,7 +368,10 @@ describe("the device filter editor in German (#1163)", () => {
     expect(within(result).getByText("1.234 Macs entsprachen dem Vorschlag, als er erstellt wurde.")).toBeTruthy();
     expect(within(result).getByText("Vorgeschlagenes JSON")).toBeTruthy();
     expect(within(result).getByText("ollama · Qwen · Prüfung erforderlich")).toBeTruthy();
-    fireEvent.click(within(result).getByRole("button", { name: "Vorschlag in den Editor laden" }));
+    const load = within(result).getByRole("button", { name: "Vorschlag in den Editor laden" });
+    load.focus();
+    fireEvent.click(load);
+    expect(document.activeElement).toBe(document.querySelector("[data-device-builder]"));
     expect(screen.getByRole("status").textContent).toBe("KI-Vorschlag als Entwurf geladen. Prüfen Sie den Gerätefilter und wenden Sie ihn an, wenn Sie so weit sind.");
   });
 
@@ -382,4 +460,74 @@ describe("the device filter editor in German (#1163)", () => {
     expect(english.filter(([, text], i) => text === german[i][1]).map(([path]) => path)).toEqual([]);
     expect([...english, ...german].filter(([, text]) => !text.trim()).map(([path]) => path)).toEqual([]);
   });
+});
+
+it("keeps focus on the surviving group when a rule or group changes position", async () => {
+  setup();
+  await screen.findByText(/42 current Macs/);
+  const root = document.querySelector("fieldset")!;
+  const match = root.querySelector("legend select");
+  const press = (name: string) => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  };
+  press("Add condition");
+  press("Add group");
+  press("Remove condition 1");
+  expect(document.activeElement).toBe(match);
+  press("Remove group 1");
+  expect(document.activeElement).toBe(match);
+});
+
+it("keeps Add focusable at the limit and ignores further presses", async () => {
+  const value = JSON.stringify({ ...defaultScope, rules: Array.from({ length: 19 }, () => newRule("managed")) });
+  render(<MemoryRouter><LocaleProvider><DeviceScopeBuilder value={value} onChange={vi.fn()} /></LocaleProvider></MemoryRouter>);
+  await screen.findByText(/42 current Macs/);
+  const add = screen.getByRole("button", { name: "Add condition" });
+  add.focus();
+  fireEvent.click(add);
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(add);
+  fireEvent.click(add);
+  fireEvent.click(screen.getByRole("button", { name: "Add group" }));
+  expect(screen.getAllByRole("button", { name: /Remove condition/ })).toHaveLength(20);
+});
+
+it.each(["en", "de"] as const)("keeps the keyboard on the editor across URL changes in %s", async locale => {
+  localStorage.setItem("locale", locale);
+  const copy = scopeEditorCopy[locale];
+  const update = vi.fn();
+  const page = (value: string) => <MemoryRouter><LocaleProvider>
+    <DeviceScopeBuilder value={value} onChange={update} />
+  </LocaleProvider></MemoryRouter>;
+  const { rerender } = render(page("{}"));
+  await screen.findByText(copy.matching(42));
+  const box = document.querySelector("[data-device-builder]")!;
+  fireEvent.click(screen.getByRole("button", { name: copy.addGroup }));
+  for (const name of [copy.apply, copy.clear]) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+    rerender(page(update.mock.calls.at(-1)![0]));
+    await screen.findByText(copy.matching(42));
+    expect(document.activeElement).toBe(box);
+    expect(box.isConnected).toBe(true);
+  }
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: copy.removeNamed("1") })).toBeNull();
+});
+
+it("keeps Add group focusable at ten groups without adding an eleventh", async () => {
+  const value = JSON.stringify({ ...defaultScope, rules: Array.from({ length: 8 },
+    () => ({ match: "any", rules: [newRule("managed")] })) });
+  render(<MemoryRouter><LocaleProvider><DeviceScopeBuilder value={value} onChange={vi.fn()} /></LocaleProvider></MemoryRouter>);
+  await screen.findByText(/42 current Macs/);
+  const add = screen.getAllByRole("button", { name: "Add group" }).at(-1)!;
+  add.focus();
+  fireEvent.click(add);
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(add);
+  expect(document.activeElement).toBe(add);
+  expect(screen.getAllByRole("button", { name: /^Remove group / })).toHaveLength(9);
 });

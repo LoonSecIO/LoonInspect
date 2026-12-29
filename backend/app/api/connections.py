@@ -39,6 +39,7 @@ from app.core.runs import (
     LOCK_RE_EMIT,
     STATUS_RUNNING,
     TRIGGER_MANUAL,
+    AcquisitionBusy,
     RunReclaimed,
     acquire,
     ends_at_stop,
@@ -386,7 +387,10 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         article = "a" if payload.provider is MdmProvider.jamf else "an"
         return MdmConnectionTestResult(success=False, message=f"Enter {article} {noun} to test.")
 
-    user_agent_override = payload.user_agent_override or (existing.user_agent_override if existing else None)
+    # Omission lets older clients reuse the saved value. Explicit null or empty clears it for this test only.
+    user_agent_override = payload.user_agent_override or None
+    if existing is not None and "user_agent_override" not in payload.model_fields_set:
+        user_agent_override = existing.user_agent_override
     # The sentence, the detail and the audit reason for each failure are the MDM's own (app.mdm.factory.check_connection).
     check = await check_connection(payload.provider, base_url, supplied, user_agent_override)
     if not check.success:
@@ -802,7 +806,12 @@ async def trigger_sync(
     # The connection-level status the Connections list renders. Derived from the run
     # now rather than being the lock itself — kept because the UI reads it, and set
     # here so it flips the moment the lock is taken rather than when the task starts.
-    await set_sync_status(db, connection, SyncStatus.syncing)
+    try:
+        await set_sync_status(db, connection, SyncStatus.syncing, run_id=acquisition.run.id)
+    except RunReclaimed:
+        # This request stalled past the stale window, and its run was ended before it began.
+        await db.rollback()
+        raise AcquisitionBusy(connection_id, LOCK_DEVICE_SWEEP) from None
 
     audit(
         AuditAction.CONNECTION_SYNC_TRIGGERED,
@@ -842,7 +851,7 @@ async def _refuse_while_running(db: AsyncSession, connection_id: int, act: str) 
     A live sweep is writing devices and spans under this connection right now, and deleting the
     run row out from under it is the expired-instance sad path (#125) in a new place. Gated on the
     heartbeat, not on `status == 'running'` alone: a run whose process died sits `running` until
-    the next acquisition reclaims it, and "start a sync before you can delete it" is not an
+    the next minute tick or acquisition reclaims it, and "start a sync before you can delete it" is not an
     instruction to hand anyone. After the stale window the connection is free again on its own."""
     live_run = await db.scalar(
         select(Run.id)

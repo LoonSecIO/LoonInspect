@@ -1,0 +1,21 @@
+{
+  "tokenName": "North Pier Studio (synthetic)",
+  "policy": "Studio Macs",
+  "macs": [
+    {"name": "Studio-Air", "serial": "DEMOAIR001", "model": "MacBook Air", "hardware": "Mac15,12", "capture": "4.8.0"},
+    {"name": "Edit-Pro", "serial": "DEMOPRO002", "model": "MacBook Pro", "hardware": "Mac16,1", "capture": "4.7.0"},
+    {"name": "Lobby-Mini", "serial": "DEMOMINI03", "model": "Mac mini", "hardware": "Mac16,10", "capture": "4.8.0"}
+  ],
+  "observations": [
+    {"at": "2026-12-24T21:00:00Z", "os": "27.2", "build": "26B120", "capture": "4.8.0"},
+    {"at": "2026-12-24T22:00:00Z", "os": "27.2", "build": "26B120", "capture": "4.8.0"},
+    {"at": "2026-12-25T01:00:00Z", "os": "27.2.1", "build": "26B131", "capture": "4.7.0"},
+    {"at": "2026-12-25T02:00:00Z", "os": "27.2.1", "build": "26B131", "capture": "4.8.0"}
+  ],
+  "builds": [
+    {"name": "Harbor Capture", "bundle": "org.example.harbor.capture", "version": "4.7.0", "findings": ["LoonVD-2026-990001"], "kev": 1},
+    {"name": "Harbor Capture", "bundle": "org.example.harbor.capture", "version": "4.8.0", "findings": [], "kev": 0},
+    {"name": "Dock Notes", "bundle": "org.example.dock.notes", "version": "2.1.0", "findings": ["LoonVD-2026-990002"], "kev": 0}
+  ],
+  "mockSummary": "The recorded macOS version changed from 27.2 to 27.2.1. An application also changed in the same observation window."
+}

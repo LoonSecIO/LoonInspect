@@ -29,13 +29,14 @@ export function RequireAuth() {
     return <Navigate to="/setup" replace />;
   }
 
+  const from = location.pathname + location.search + location.hash;
   if (status === "unauthenticated") {
     // Carry the attempted path so login can return them where they were headed.
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return <Navigate to="/login" replace state={{ from }} />;
   }
 
   const held = enrolmentRedirect(user, location.pathname);
-  if (held) return <Navigate to={held} replace />;
+  if (held) return <Navigate to={held} replace state={{ afterEnrolment: from, account: user?.id }} />;
 
   return <Outlet />;
 }

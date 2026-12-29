@@ -1,10 +1,14 @@
-import { startTransition, useOptimistic } from "react";
+import { handFocus } from "@/lib/handFocus";
+import { startTransition, useOptimistic, useRef, useState } from "react";
+import { useUnitOptions } from "./useDeviceScopeBar";
+import { Button } from "@/components/ui/button";
 import { inventoryCopy } from "./inventoryCopy";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
 import type { DeviceFilters, VersionOperator } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
 interface FilterBarProps {
+  searchRef?: React.RefObject<HTMLInputElement | null>;
   filters: DeviceFilters;
   /** The corpus answering for this organization, or null (#535). The two toggles are offered
    *  only where there is something to select: under `off` the filter is refused, and a control
@@ -40,10 +44,18 @@ function fromTriState(value: string): boolean | undefined {
   return value === "true";
 }
 
-export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
+export function FilterBar({ filters, corpusAsOf, onChange, searchRef }: FilterBarProps) {
+  const localSearch = useRef<HTMLInputElement>(null);
+  const search = searchRef ?? localSearch;
   const { t, locale } = useLocale();
-  const more = [filters.osVersion, filters.site, filters.building, filters.department, filters.managed, filters.supervised].filter(v => v !== undefined).length;
+  const more = [filters.osVersion, filters.site, filters.mdmConnectionId, filters.building, filters.department, filters.managed, filters.supervised].filter(v => v !== undefined).length;
   const disclosure = useStickyOpen(more > 0);
+  const [choosingConnection, setChoosingConnection] = useState(false);
+  const hasUnit = !!(filters.building || filters.department);
+  const { options, retry, retrying } = useUnitOptions(choosingConnection || hasUnit || !!filters.mdmConnectionId);
+  const connections = options?.connections ?? [];
+  const selected = connections.find(c => c.id === filters.mdmConnectionId);
+  const otherProvider = !!selected?.provider && selected.provider !== "jamf";
 
   // The router applies URL changes in a transition. Echo each edit immediately so
   // React cannot restore the previous URL's value between two fast keystrokes.
@@ -51,7 +63,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
   const [draft, setDraft] = useOptimistic(filters);
   function update(patch: Partial<DeviceFilters>) {
     const next = { ...draft, ...patch, page: 1 };
-    if ("q" in patch || "site" in patch) {
+    if ("q" in patch || "site" in patch || "department" in patch || "building" in patch) {
       startTransition(() => {
         setDraft(next);
         onChange(next);
@@ -68,7 +80,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           className={`${inputClasses} min-w-[200px] flex-1`}
           aria-label={t.devices.searchPlaceholder}
           placeholder={t.devices.searchPlaceholder}
-          data-page-search=""
+          ref={search} data-page-search=""
           maxLength={FILTER_TEXT_MAX}
           value={draft.q ?? ""}
           onChange={(e) => update({ q: e.target.value || undefined })}
@@ -88,7 +100,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
       </div>
 
       <details open={disclosure.open} onToggle={disclosure.onToggle}>
-        <summary className="cursor-pointer font-medium text-primary">{inventoryCopy[locale].filters}{more > 0 && ` (${more})`}</summary>
+        <summary className="cursor-pointer font-medium text-primary" onClick={() => setChoosingConnection(true)}>{inventoryCopy[locale].filters}{more > 0 && ` (${more})`}</summary>
         <div className="mt-3 flex flex-wrap gap-3">
           {/* The operator and its value stay a pair, but the pair wraps too: on a phone
               the two together are wider than the screen, and an unwrappable row is the
@@ -120,20 +132,48 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
             value={draft.site ?? ""}
             onChange={(e) => update({ site: e.target.value || undefined })}
           />
+          <label className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {t.scopeBar.inventoryConnection}
+            <select
+              className={`${selectClasses} min-w-0 max-w-full`}
+              onFocus={() => setChoosingConnection(true)}
+              onPointerEnter={() => setChoosingConnection(true)}
+              value={filters.mdmConnectionId ?? ""}
+              onChange={event => update({ mdmConnectionId: event.target.value ? Number(event.target.value) : undefined })}
+            >
+              <option value="">{t.scopeBar.anyConnection}</option>
+              {filters.mdmConnectionId && !selected && <option value={filters.mdmConnectionId}>
+                {t.scopeBar.connection(filters.mdmConnectionId)}
+              </option>}
+              {connections.map(c => <option key={c.id} value={c.id} disabled={hasUnit && !!c.provider && c.provider !== "jamf"}>
+                {c.name} · {c.provider === "jamf" ? "Jamf · " : c.provider === "addigy" ? "Addigy · " : ""}#{c.id}
+              </option>)}
+            </select>
+          </label>
+          {options === null && <span role="alert" className="text-sm text-destructive">
+            {t.scopeBar.unitUnavailable}{" "}
+            <Button type="button" variant="outline" size="sm" aria-disabled={retrying || undefined} onClick={retry}>{inventoryCopy[locale].retry}</Button>
+          </span>}
           <input
             className={inputClasses}
+            aria-label={t.devices.buildingPlaceholder}
             placeholder={t.devices.buildingPlaceholder}
+            disabled={otherProvider && !filters.building}
             maxLength={FILTER_TEXT_MAX}
-            value={filters.building ?? ""}
+            value={draft.building ?? ""}
             onChange={(e) => update({ building: e.target.value || undefined })}
           />
           <input
             className={inputClasses}
+            aria-label={t.devices.departmentPlaceholder}
             placeholder={t.devices.departmentPlaceholder}
+            disabled={otherProvider && !filters.department}
             maxLength={FILTER_TEXT_MAX}
-            value={filters.department ?? ""}
+            value={draft.department ?? ""}
             onChange={(e) => update({ department: e.target.value || undefined })}
           />
+          {otherProvider && <span className="text-sm text-muted-foreground">{t.scopeBar.jamfOnly}</span>}
+          {hasUnit && !filters.mdmConnectionId && <span className="text-sm text-muted-foreground">{t.scopeBar.unitHelp}</span>}
 
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             {t.devices.managed}
@@ -196,7 +236,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
             <button
               type="button"
               className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-              onClick={() => update({ vuln: undefined })}
+              onClick={event => { handFocus(event.currentTarget, search.current); update({ vuln: undefined }); }}
             >
               {filters.vuln === "kev" ? t.devices.onKevChip : t.devices.withFindingsChip}
               <span aria-hidden="true">×</span>

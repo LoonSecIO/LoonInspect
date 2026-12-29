@@ -1,3 +1,4 @@
+import { returnTo } from "./returnTo";
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { KeyRound } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router";
@@ -73,7 +74,7 @@ export function LoginPage() {
     return () => controller.abort();
   }, [offersConditional, armed, signInWithPasskey, copy]);
 
-  const from = (location.state as { from?: string } | null)?.from ?? "/";
+  const from = returnTo(location.state?.from);
 
   if (status === "authenticated") return <Navigate to={from} replace />;
   if (status === "setup-required") return <Navigate to="/setup" replace />;

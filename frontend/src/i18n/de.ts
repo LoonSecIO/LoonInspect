@@ -24,6 +24,15 @@ export const de: Translations = {
     removeCondition: (id: string) => `Bedingung ${id} entfernen`, remove: "Entfernen", field: "Feld", comparison: "Vergleich",
     attribute: "Attribut", group: "Gruppe", value: "Wert", yes: "Ja", no: "Nein", days: "Tage",
     connectionId: "Verbindungs-ID", groupId: "Gruppen-ID", eaKey: "Attributname oder Definitions-ID", selectGroup: "Beobachtete Gruppe auswählen",
+    anyConnection: "Alle Verbindungen", selectUnit: "Nach Namen auswählen", inventoryConnection: "MDM-Verbindung",
+    unitHelp: "Wählen Sie eine Jamf-Verbindung, um gleichlautende IDs auf verschiedenen Servern zu unterscheiden.",
+    unitExclusion: "Die ID wird auf dem gewählten Server ausgeschlossen. Bekannte IDs auf anderen Servern bleiben im Ergebnis.",
+    unitLegacy: "Dieser Server kann die ID keiner Verbindung zuordnen. Wählen Sie unter „Installierte Apps“ eine Verbindung für den gesamten Filter.",
+    unitUnavailable: "Jamf-Verbindungen konnten nicht geladen werden. Prüfen Sie den Zugriff auf installierte Apps und versuchen Sie es erneut.",
+    unitMissing: "Diese Verbindung ist für Jamf-Abteilungen und -Gebäude nicht verfügbar. Wählen Sie eine andere Jamf-Verbindung oder entfernen Sie die Bedingung.",
+    invalidConnection: "Die ID der MDM-Verbindung im Link ist ungültig. Löschen Sie sie und wählen Sie eine Verbindung aus.",
+    clearConnection: "Verbindungsfilter entfernen",
+    jamfOnly: "Filter für Abteilung und Gebäude erfordern eine Jamf-Verbindung.",
     dateHelp: "UTC-Kalenderdatum. Der gewählte Tag ist ausgeschlossen.", regexHelp: "Groß- und Kleinschreibung wird ignoriert. Mit ^ und $ prüfen Sie den ganzen Wert.",
     likeHelp: "Teilzeichenfolge ohne Beachtung der Groß- und Kleinschreibung. % und _ sind gewöhnliche Zeichen.",
   },
@@ -295,6 +304,7 @@ export const de: Translations = {
     }
   },
   common: {
+    copyFailed: "Der Browser konnte diesen Wert nicht kopieren. Markieren und kopieren Sie den Text von Hand.",
     actingTenant: "Handelt für Mandant",
     switchTenantFailed: "Mandant konnte nicht gewechselt werden. Dieses Konto hat dort womöglich keine Mitgliedschaft mehr.",
     darkMode: "Dunkelmodus",
@@ -800,7 +810,8 @@ export const de: Translations = {
       "Die Warteschlangentiefe konnte nicht gelesen werden — die Zähler für zurückgehaltene und unzustellbare Ereignisse fehlen, sie sind nicht null. Neu laden oder GET /api/outbox direkt aufrufen.",
     loading: "Ziele werden geladen…",
     empty: "Noch keine Ziele konfiguriert.",
-    errorLoading: "Ziele konnten nicht geladen werden.",
+    errorLoading: "Die Ziele konnten nicht gelesen werden. Angezeigte Einträge sind möglicherweise veraltet. Prüfen Sie, ob LoonInspect läuft, und versuchen Sie es erneut.",
+    retry: "Ziele neu laden",
     errorCreating: "Das Ziel konnte nicht erstellt werden.",
     errorUpdating: "Das Ziel konnte nicht aktualisiert werden.",
     errorDeleting: "Das Ziel konnte nicht gelöscht werden."
@@ -1432,7 +1443,7 @@ export const de: Translations = {
   devices: {
     inventoryLinks: { attribute: "Attribut öffnen", single: "Andere Macs mit diesem Wert finden", match: "Andere Macs mit allen diesen Werten finden", base: "Attribut im aktuellen Gerätefilter ohne zusätzlichen Wertfilter öffnen", group: "Gruppe öffnen" },
     exportCsv: "CSV exportieren",
-    exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
+    exportCount: (count: number) => `CSV exportieren (${count} Gerät${count === 1 ? "" : "e"})`,
     preparingCsv: "CSV wird vorbereitet…",
     csvStarted: "CSV-Download gestartet.",
     csvFailed: "CSV konnte nicht heruntergeladen werden. Verbindung prüfen und erneut versuchen.",
@@ -2378,6 +2389,10 @@ export const de: Translations = {
       `Sendet den aktuellen Inventar-Snapshot jedes Geräts dieser Verbindung, unabhängig von Änderungen — ${devices} Gerät${devices === 1 ? "" : "e"}, etwa ${megabytes} MB, vom Outbox-Takt dosiert. Für die Ereignisse, die ein Ausfall nach dem Löschen der Dead Letters verloren hat; den Rest deckt Redrive ab. Aus ${mdm} wird nichts gelesen.`,
     reEmitDestination: "Senden an",
     reEmitEveryDestination: "Jedes aktive Ziel",
+    destinationsFailed: "Senden ist gesperrt, weil die Ziele nicht gelesen werden konnten. Prüfen Sie Einstellungen › Ziele, brechen Sie ab und öffnen Sie „Inventar erneut senden“ erneut.",
+    noEnabledDestinations: "Es gibt keine aktiven Ziele. Aktivieren Sie das gewünschte Ziel unter Einstellungen › Ziele und öffnen Sie „Inventar erneut senden“ erneut.",
+    staleConnections: "Die angezeigten Zeilen können veraltet sein. Prüfen Sie, ob LoonInspect läuft, und laden Sie die Seite vor dem Bearbeiten neu.",
+    connectionDeleted: (name: string) => `Die Verbindung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Verbindung hinzufügen.`,
     reEmitConfirm: "Erneut senden",
     reEmitError: "Das erneute Senden konnte nicht gestartet werden.",
     evidenceReport: "Nachweisbericht",
@@ -2420,6 +2435,10 @@ export const de: Translations = {
     add: "Sammlung hinzufügen",
     empty: "Noch keine Sammlungen – die Standardsammlungen entstehen beim Speichern einer Jamf-Pro-Verbindung.",
     loading: "Sammlungen werden geladen…",
+    retry: "Sammlungen neu laden",
+    collectionDeleted: (name: string) => `Die Sammlung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Sammlung hinzufügen.`,
+    sectionsFailed: "Speichern ist gesperrt, weil die Jamf-Abschnitte nicht gelesen werden konnten. Prüfen Sie, ob LoonInspect läuft, kopieren Sie Ihre Änderungen und öffnen Sie das Formular erneut.",
+    noSections: "LoonInspect meldet keine Jamf-Abschnitte. Diese Art von Sammlung benötigt mindestens einen Abschnitt. Prüfen Sie die Serverversion und öffnen Sie das Formular erneut.",
     errorLoading:
       "Die Sammlungen dieser Verbindung konnten nicht gelesen werden – und unbekannt ist nicht dasselbe wie keine. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §39, Schritt 6.",
     errorRefreshing:
@@ -2830,6 +2849,7 @@ export const de: Translations = {
   },
   ai: {
     explainSettings: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       title: "Erklären",
       enable: "Erklären aktivieren",
       provider: "Gespeicherte Verbindung",
@@ -2856,6 +2876,7 @@ export const de: Translations = {
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       automatic: "Automatisch",
       privateOnly: "„Automatisch“ verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
       bothEligible: "Neue Zusammenfassungen können Apple Foundation Models oder den OpenAI-kompatiblen Dienst verwenden.",
@@ -2869,7 +2890,7 @@ export const de: Translations = {
       checkingConnections: "Gespeicherte Verbindungen werden abgerufen. Laden Sie Einstellungen › KI bei einem Lesefehler erneut.",
       "title": "Inventar-Zusammenfassungen",
       "description": "Nur relevante Änderungen senden eine separate SIEM-Zusammenfassung: Apps und ihre Befunde, Betriebssystemversion und Build, FileVault, SIP, Gatekeeper, Firewall und die Erweiterungsattribute, die das Änderungsprotokoll erfasst. Ohne Änderungen wird lokal „No updates“ gespeichert, ohne KI-Aufruf oder zusätzliches SIEM-Ereignis. Ausstehende Zusammenfassungen verfallen nach einer Stunde.",
-      "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsprotokoll bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
+      "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsverfolgung bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
       "enable": "Inventar-Zusammenfassungen aktivieren",
       "provider": "Anbieter für Inventar-Zusammenfassungen",
       "compatible": "OpenAI-kompatibel",
@@ -2972,7 +2993,17 @@ export const de: Translations = {
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",
     verifiedContext: "Bestätigtes Kontextlimit (Token)",
-    verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
+    requestTimedOut: "Die Zeit für die Anfrage ist abgelaufen.",
+    requestFailed: "Die Anfrage ist fehlgeschlagen.",
+    needsWrite: "Für diese Aktion benötigen Sie die Berechtigung system:write.",
+    needsFlag: "Aktivieren Sie die Funktion ai_features auf dem Server.",
+    needsConsent: "Erteilen Sie oben die Einwilligung für KI-Anfragen.",
+    consentUnknown: "Die Einwilligung konnte nicht bestätigt werden. Laden Sie die Seite erneut.",
+    needsUrl: "Geben Sie zuerst eine Basis-URL ein.",
+    needsModel: "Geben Sie zuerst ein Modell ein.",
+    needsPreview: "Prüfen Sie vor dem Senden die Modellauswahl mit „Auswahl prüfen“.",
+    invalidLimit: "Geben Sie als Kontextlimit eine ganze Zahl von 1 bis 2147483647 ein oder lassen Sie das Feld leer.",
+    verifiedContextHelp: "Geben Sie das aktive Limit an, das Sie für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft haben. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",
     reasoningDefaultHelp: "„Standard des Endpunkts“ sendet keine Vorgabe zum Denkaufwand, daher gilt die Standardstufe des Modells. Sie ist je nach Modell verschieden.",
@@ -3011,6 +3042,8 @@ export const de: Translations = {
     saveFailed: "Die Einwilligung konnte nicht geändert werden.",
     keySaved:
       "Ein Schlüssel ist gespeichert – leer lassen, um ihn zu behalten. Senden und Modelle laden verwenden nur einen hier eingegebenen Schlüssel.",
+    unsavedPill: "Ungespeicherte Änderungen",
+    testedDraft: "Beim Senden dieses Tests waren die verwendeten Einstellungen noch nicht gespeichert.",
     savedPill: "Gespeichert",
     savedBy: (when: string, who: string | null) => (who ? `Gespeichert am ${when} von ${who}` : `Gespeichert am ${when}`),
     save: "Speichern",

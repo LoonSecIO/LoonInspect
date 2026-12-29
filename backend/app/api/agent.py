@@ -22,13 +22,10 @@ model call, whatever the name answers later. A call to a pinned address uses no 
 environment. Nothing here judges an address, and no sentence that names the card's address is
 stored on a run or shown to the person who asked.
 
-**One at a time.** One run on a pod and no queue: the next person is told to wait. A standing
-order's run (`app.agent.worker`) holds the same place, and whoever asks meanwhile, its author
-included, is told the same: the agent is answering another question.
+**One at a time.** One run on a pod and no queue: the next person is told to wait.
 
-**Who reads a run.** The person who asked, in the organization they asked in. A standing order's
-run is its author's, who reads and stops it here as their own. Another person's run, another
-organization's and an id nobody holds answer the same 404. A stored answer is refused
+**Who reads a run.** The person who asked, in the organization they asked in. Another person's
+run, another organization's and an id nobody holds answer the same 404. A stored answer is refused
 to its own asker once they hold fewer permissions than it was read with.
 
 **Refusals.** Each has a status, a sentence a person reads (`detail`) and a word for a page
@@ -80,8 +77,6 @@ from app.core.auth import (
     MFA_ENROLMENT_REQUIRED,
     Principal,
     current_principal,
-    order_refusal,
-    order_standing,
     require_session,
 )
 from app.core.database import get_db, session_for_tenant
@@ -319,7 +314,6 @@ def _record_end(grant: run_grant.RunGrant, outcome: str, counts: Counts | None =
         email=grant.email,
         model_calls=counts.model_calls if counts else 0,
         tool_calls=counts.tool_calls if counts else 0,
-        order_id=grant.order_id,
     )
 
 
@@ -426,29 +420,6 @@ async def _card_changed(db: AsyncSession, saved_at: Any) -> bool:
     return latest is None or latest.updated_at != saved_at
 
 
-async def _order_ended(grant: run_grant.RunGrant) -> bool:
-    """Whether a standing order's run may send nothing more: the rule each of its reads is held to
-    (`order_standing`), asked of its model calls too. A person's run is held to it by its reads alone
-    (docs/auth-design.md §4.11). In a session of its own: that function binds it to the account's home."""
-    if grant.order_id is None:
-        return False
-    async with session_for_tenant(grant.acting_tenant_id) as own:
-        _, _, refused = await order_standing(own, grant)
-    if refused is None:
-        return False
-    logger.warning(
-        "a standing order's run ended before its next model call, and nothing more was sent to its model: %s",
-        order_refusal(refused).replace("; nothing was read", ""),  # written for a read, and the run may have read
-        extra={
-            "reason": refused,
-            "run_id": str(grant.run_id),
-            "account_id": grant.account_id,
-            "order_id": str(grant.order_id),
-        },
-    )
-    return True
-
-
 async def _target(db: AsyncSession, run_id: UUID, card: Any, address: str) -> ModelTarget | Run:
     """Where the run's model is, or the run's ending when the card cannot be used now. `address` is
     the one the card's name was pinned to: the model selection dials it, and so will the run."""
@@ -525,7 +496,7 @@ async def _answer(
             async def stopped_by() -> tuple[str, str | None] | None:
                 if await _card_changed(db, saved_at):
                     return "card_changed", CARD_CHANGED
-                return ("access_ended", None) if await _order_ended(grant) else None
+                return None
 
             run = await _target(db, run_id, card, address)
             if isinstance(run, ModelTarget):

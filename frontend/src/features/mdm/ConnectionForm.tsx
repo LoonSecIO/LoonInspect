@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Info, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ApiError } from "@/config/api";
 import { createConnection, getProviders, testConnection, updateConnection } from "@/features/mdm/api";
 import { mdmName } from "@/features/mdm/provider";
 import type {
@@ -17,6 +18,7 @@ import { useLocale } from "@/i18n/LocaleContext";
 
 interface ConnectionFormProps {
   connection?: MdmConnection;
+  deleting?: boolean;
   onSaved: () => void;
   onCancel: () => void;
   /** Told when a save is sent and when it is answered: until then no other form may take this one's place. */
@@ -43,9 +45,14 @@ function sameBaseUrl(supplied: string, stored: string): boolean {
   return supplied.trim().replace(/\/+$/, "") === stored.trim().replace(/\/+$/, "");
 }
 
-export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: ConnectionFormProps) {
+export function ConnectionForm({ connection: current, deleting, onSaved, onCancel, onSaving }: ConnectionFormProps) {
   const { t, locale } = useLocale();
   const patchProviderLabels = t.connectionForm.patchProviderLabels;
+  // Keep the identity of an edit even if the row disappears on a refresh (#1356).
+  const [opened] = useState(current);
+  const [notFound, setNotFound] = useState(false);
+  const connection = current ?? opened;
+  const deleted = notFound || Boolean(opened && !current);
 
   const [name, setName] = useState(connection?.name ?? "");
   const [provider, setProvider] = useState<MdmProviderType>(connection?.provider ?? "jamf");
@@ -181,7 +188,8 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
         ...(addigy
           ? { clientId: "", credentials: Object.fromEntries(Object.entries(credentials).filter(([, value]) => value)) }
           : { clientId: credentials.clientId ?? "", clientSecret: credentials.clientSecret || undefined }),
-        userAgentOverride: userAgentOverride || undefined
+        // A cleared override tests the product default. Omission would reuse the saved override.
+        userAgentOverride: userAgentOverride || (openedOverride ? null : undefined)
       });
       setTestStatus(result.success ? "success" : "failure");
       setTestMessage(result.message);
@@ -206,6 +214,7 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (deleted || deleting || submitting) return;
     setError(null);
 
     // The server refuses a URL change that would reuse the stored secret
@@ -256,8 +265,6 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
     if (Object.keys(filledCredentials).length > 0) input.credentials = filledCredentials;
     // An edit sends it only when it was changed here. The server leaves alone what a save leaves out, so any
     // other save neither names the override in the audit entry nor undoes one saved since this form opened.
-    // An add sends it whenever it is filled in, changed here or not: deleting the connection being edited
-    // leaves this form open as an add, with that connection's values still in it.
     // Emptied goes as null, which removes it: "" would be stored as it came.
     if (userAgentOverride !== (connection ? openedOverride : "")) input.userAgentOverride = userAgentOverride || null;
     // 400 is the default: stored as null so a connection that never deviated (or slid
@@ -272,8 +279,9 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
         await createConnection(input as MdmConnectionInput);
       }
       onSaved();
-    } catch {
-      setError(t.connectionForm.saveError);
+    } catch (caught) {
+      if (connection && caught instanceof ApiError && caught.status === 404) setNotFound(true);
+      else setError(t.connectionForm.saveError);
     } finally {
       setSubmitting(false);
       onSaving?.(false);
@@ -282,6 +290,7 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border bg-card p-6">
+      {deleted && connection && <p role="alert" className="text-sm text-destructive">{t.settings.connectionDeleted(connection.name)}</p>}
       {connection?.retiredAt && (
         <p className="text-sm text-muted-foreground">
           {t.connectionForm.reconnectHelp(new Date(connection.retiredAt).toLocaleDateString(locale))}
@@ -427,7 +436,7 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
             type="button"
             variant="outline"
             size="sm"
-            disabled={!canTest || testStatus === "testing"}
+            disabled={deleted || deleting || !canTest || testStatus === "testing"}
             onClick={handleTest}
           >
             {testStatus === "testing" ? (
@@ -629,7 +638,7 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       <div className="flex gap-2">
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={deleted || deleting || submitting}>
           {connection ? t.connectionForm.saveChanges : t.connectionForm.addConnectionButton}
         </Button>
         <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
