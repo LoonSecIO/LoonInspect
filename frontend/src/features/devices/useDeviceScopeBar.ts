@@ -1,3 +1,4 @@
+import { handFocus } from "@/lib/handFocus";
 import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { apiRequest } from "@/config/api";
@@ -71,4 +72,8 @@ export function useDeviceScopeBar() {
     return !!next;
   }
   return { scope, setScope, addRule, withRule };
+}
+
+export function focusScope(button: HTMLElement) {
+  handFocus(button, button.closest<HTMLElement>("[data-scope-boundary]"));
 }

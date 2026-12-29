@@ -1,4 +1,5 @@
-import { startTransition, useOptimistic, useState } from "react";
+import { handFocus } from "@/lib/handFocus";
+import { startTransition, useOptimistic, useRef, useState } from "react";
 import { useUnitOptions } from "./useDeviceScopeBar";
 import { Button } from "@/components/ui/button";
 import { inventoryCopy } from "./inventoryCopy";
@@ -7,6 +8,7 @@ import type { DeviceFilters, VersionOperator } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
 interface FilterBarProps {
+  searchRef?: React.RefObject<HTMLInputElement | null>;
   filters: DeviceFilters;
   /** The corpus answering for this organization, or null (#535). The two toggles are offered
    *  only where there is something to select: under `off` the filter is refused, and a control
@@ -42,7 +44,9 @@ function fromTriState(value: string): boolean | undefined {
   return value === "true";
 }
 
-export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
+export function FilterBar({ filters, corpusAsOf, onChange, searchRef }: FilterBarProps) {
+  const localSearch = useRef<HTMLInputElement>(null);
+  const search = searchRef ?? localSearch;
   const { t, locale } = useLocale();
   const more = [filters.osVersion, filters.site, filters.mdmConnectionId, filters.building, filters.department, filters.managed, filters.supervised].filter(v => v !== undefined).length;
   const disclosure = useStickyOpen(more > 0);
@@ -76,7 +80,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           className={`${inputClasses} min-w-[200px] flex-1`}
           aria-label={t.devices.searchPlaceholder}
           placeholder={t.devices.searchPlaceholder}
-          data-page-search=""
+          ref={search} data-page-search=""
           maxLength={FILTER_TEXT_MAX}
           value={draft.q ?? ""}
           onChange={(e) => update({ q: e.target.value || undefined })}
@@ -232,7 +236,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
             <button
               type="button"
               className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-              onClick={() => update({ vuln: undefined })}
+              onClick={event => { handFocus(event.currentTarget, search.current); update({ vuln: undefined }); }}
             >
               {filters.vuln === "kev" ? t.devices.onKevChip : t.devices.withFindingsChip}
               <span aria-hidden="true">×</span>

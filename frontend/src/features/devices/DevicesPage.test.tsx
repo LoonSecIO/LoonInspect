@@ -156,10 +156,16 @@ it("keeps Back to results through the filter bar and both chips", async () => {
   fireEvent.change(screen.getByLabelText(en.devices.searchPlaceholder), { target: { value: "Mac" } });
   await waitFor(() => expect(query().get("q")).toBe("Mac"));
   expect(back()).toBe("/devices/applications?q=Editor");
-  fireEvent.click(screen.getByRole("button", { name: /^No check-in since/ }));
+  const dateChip = screen.getByRole("button", { name: /^No check-in since/ });
+  dateChip.focus();
+  fireEvent.click(dateChip);
+  expect(document.activeElement).toBe(screen.getByLabelText(en.devices.searchPlaceholder));
   await waitFor(() => expect(query().has("lastCheckInBefore")).toBe(false));
   expect(back()).toBe("/devices/applications?q=Editor");
-  fireEvent.click(screen.getByRole("button", { name: new RegExp("^" + en.devices.carrierChipUnnamed) }));
+  const carrierChip = screen.getByRole("button", { name: new RegExp("^" + en.devices.carrierChipUnnamed) });
+  carrierChip.focus();
+  fireEvent.click(carrierChip);
+  expect(document.activeElement).toBe(screen.getByLabelText(en.devices.searchPlaceholder));
   await waitFor(() => expect(query().has("appHash")).toBe(false));
   expect(back()).toBe("/devices/applications?q=Editor");
 });
