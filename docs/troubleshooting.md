@@ -7390,11 +7390,15 @@ beside each status here.
    - *AI features or AI-inference consent is off* (409, `ai_off`): every AI feature needs both. Turn
      on **AI features** on **Settings › Feature Flags** (§13), and grant AI-inference consent on
      **Settings › AI**.
-   - *The agent needs a saved OpenAI-compatible card with one of its listed models…* (409,
-     `no_card`): no OpenAI-compatible card is saved. The agent runs on that card alone, whichever
-     card the other AI features use. An administrator saves one under **Settings › AI**, with one of
-     the agent's two models (step 3).
-   - *The agent runs only on a model on this machine or a private network…* (409, `card_not_local`):
+   - *Ask needs a saved OpenAI-compatible card.* (409, `no_card`) An administrator saves one
+     under **Settings › AI**. For a local model see step 3.
+   - *Ask could not use this endpoint.* (409, `card_not_local`) For a router, enter its HTTPS
+     base URL and API key, select a pinned model that supports tool calls, and review **Fields Ask
+     can send**. Select **Allow Ask to use this HTTPS router** and save. Ask can send questions and
+     permitted inventory results to that service, which may forward them. A successful test prompt
+     verifies a chat response only. If Ask fails, check tool support and DNS from this instance.
+     Link-local and metadata addresses are refused even when another DNS answer is usable.
+     For a card without that approval,
      the card's address is judged twice when a question is asked. First by its text. Accepted:
      `localhost`; a name ending `.localhost` or `.internal`, such as `host.docker.internal`; and
      an IP address that is loopback or private, such as `127.0.0.1`, `10.1.2.3` or `[::1]`. Any
@@ -7442,8 +7446,8 @@ beside each status here.
 3. **The run ended, and `outcome` is not `answered`.** Read `outcomeLabel`, and `detail` where
    there is one:
    - *Not run: this model is not on the agent's list*, or *Not run: the agent does not use
-     Apple's on-device model*: the card's model is not one of the two the agent was measured on,
-     which `detail` names for the first. Choose one of them on the card and save.
+     Apple's on-device model*. For a local server choose a listed model and save. For a hosted
+     router, follow step 1 and save the model and approval together. Ask requires tool calls.
    - *Answer withheld: it failed the check*: the model wrote an answer and LoonInspect's check of
      it against the tools' results refused it; `refusal` says which check. Nothing the model
      wrote is shown. Ask again, or ask a narrower question.
@@ -7462,7 +7466,7 @@ beside each status here.
      LoonInspect listens at the card's port: a run keeps no sentence that names the card's
      address, and the log has it, after `an agent run's ending named its card's address`.
    - *The model declined*: sending the same question to the same model again is not the fix.
-     Choose the other listed model on the card.
+     Choose another supported model on the card. For a router, review the approval again.
    - *The model's context window filled*: the question and what the tools returned filled the
      model's window. Ask about less at once, or raise the context length the model server
      gives that model.

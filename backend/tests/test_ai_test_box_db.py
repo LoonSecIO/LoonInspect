@@ -496,8 +496,8 @@ async def test_saved_key_only_works_at_the_same_revision_url_and_reach(clean, db
     path = "/api/system/ai/configs/openai_compatible"
     card = {"baseUrl": "https://router.example.com/v1", "hostReach": "custom", "model": "tool-model", "apiKey": KEY}
     try:
-        saved = await client.put(path, json=card)
-        assert saved.status_code == 200 and KEY not in saved.text
+        saved = await client.put(path, json=card | {"allowAsk": True})
+        assert saved.status_code == 200 and saved.json()["allowAsk"] and KEY not in saved.text
         body = _body(baseUrl=card["baseUrl"], hostReach="custom", model="tool-model", savedKeyUpdatedAt=saved.json()["updatedAt"])
         response = await client.post("/api/system/ai/test", json=body)
         assert response.json()["outcome"] == "answered" and KEY not in response.text
@@ -523,7 +523,7 @@ async def test_saved_key_only_works_at_the_same_revision_url_and_reach(clean, db
         attempts = await db.scalars(select(AIUsageAttempt.reported).where(AIUsageAttempt.finished_at >= echo_time))
         assert KEY not in attempts.all()
         updated = await client.put(path, json=card | {"model": "other-model"})
-        assert updated.status_code == 200
+        assert updated.json()["allowAsk"] is False
         assert (await client.post("/api/system/ai/test", json=body)).status_code == 409
         assert len(endpoint.requests) == 4
     finally:

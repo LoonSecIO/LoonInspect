@@ -357,6 +357,33 @@ describe("the keyboard keeps its place", () => {
   });
 });
 
+it("uses the saved key only at the saved URL and binds router consent to the model", async () => {
+  const router = { ...ollama, baseUrl: "https://router.example.com/v1" };
+  const saved = { ...router, ...kept, hasKey: true };
+  await open([router], {
+    "/system/ai/configs": () => ({ configs: [saved] }),
+    "/system/ai/test": () => ({ outcome: "answered", content: "OK", latencyMs: 5 }),
+    "/system/ai/configs/openai_compatible": () => ({ ...saved, allowAsk: true })
+  });
+  const test = await screen.findByRole("button", { name: "Test with saved key" });
+  fireEvent.click(test);
+  await screen.findByText("OK");
+  const sent = vi.mocked(apiRequest).mock.calls.find(([path]) => path === "/system/ai/test")?.[1]?.json;
+  expect(sent).toMatchObject({ savedKeyUpdatedAt: SAVED_AT, baseUrl: router.baseUrl });
+  expect(sent).not.toHaveProperty("apiKey");
+  const approval = screen.getByRole("checkbox", { name: "Allow Ask to use this HTTPS router" }) as HTMLInputElement;
+  expect(approval.checked).toBe(false);
+  fireEvent.click(approval);
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/openai_compatible",
+    expect.objectContaining({ json: expect.objectContaining({ allowAsk: true }) })));
+  fireEvent.change(screen.getByDisplayValue(router.model), { target: { value: "another" } });
+  expect(approval.checked).toBe(false);
+  fireEvent.change(screen.getByDisplayValue(router.baseUrl), { target: { value: "https://another.example.com" } });
+  expect(screen.queryByRole("button", { name: "Test with saved key" })).toBeNull();
+  expect(approval.disabled).toBe(true);
+});
+
 it("keeps saved fm serve addresses until an administrator switches to the built-in model", async () => {
   await open([apple]);
   fireEvent.click(screen.getByRole("radio", { name: "Built-in" }));

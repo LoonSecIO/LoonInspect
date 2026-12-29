@@ -23,6 +23,7 @@ export interface HostReachEntry {
 }
 
 export interface ProvidersResponse {
+  askFields?: string[];
   entries: ProviderEntry[];
   reaches: HostReachEntry[];
   reasoningEfforts: string[];
@@ -99,6 +100,7 @@ export interface ModelsResponse {
 export interface VerifiedWindow { baseUrl: string; model: string; hostReach?: HostReach | null; tokens: number }
 
 export interface SavedConfig {
+  allowAsk?: boolean;
   verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string | null;
   serviceKind?: "auto" | "openai" | "ollama" | "compatible" | null;
@@ -121,6 +123,7 @@ export interface SavedConfigsResponse {
 
 /** `apiKey` omitted or null keeps the stored key; `clearKey` removes it. */
 export interface SaveConfigRequest {
+  allowAsk?: boolean;
   expectedUpdatedAt: string | null;
   verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string;

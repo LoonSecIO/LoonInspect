@@ -4,6 +4,11 @@
       "AIConfigIn": {
         "description": "A card's Save. The provider is the path.",
         "properties": {
+          "allowAsk": {
+            "default": false,
+            "title": "Allowask",
+            "type": "boolean"
+          },
           "apiKey": {
             "anyOf": [
               {
@@ -133,6 +138,11 @@
       },
       "AIConfigOut": {
         "properties": {
+          "allowAsk": {
+            "default": false,
+            "title": "Allowask",
+            "type": "boolean"
+          },
           "baseUrl": {
             "title": "Baseurl",
             "type": "string"
@@ -13178,6 +13188,13 @@
       },
       "ProvidersOut": {
         "properties": {
+          "askFields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Askfields",
+            "type": "array"
+          },
           "entries": {
             "items": {
               "$ref": "#/components/schemas/ProviderEntryOut"
@@ -13201,6 +13218,7 @@
           }
         },
         "required": [
+          "askFields",
           "entries",
           "reaches",
           "reasoningEfforts"

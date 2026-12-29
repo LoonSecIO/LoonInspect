@@ -1123,6 +1123,7 @@ class AIProviderConfig(Base):
     provider: Mapped[str] = mapped_column(String(32))
     # app.ai.providers.HostReach; NULL is the card's default reach.
     host_reach: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    allow_ask: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     # Stored as judged: validate_inference_base_url caps it at the width of share_log.endpoint.
     base_url: Mapped[str] = mapped_column(String(255))
     model: Mapped[str] = mapped_column(String(200))

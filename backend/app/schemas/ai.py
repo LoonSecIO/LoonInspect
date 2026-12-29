@@ -129,6 +129,7 @@ class ProvidersOut(BaseModel):
     entries: list[ProviderEntryOut]
     reaches: list[HostReachOut]
     reasoning_efforts: list[str]
+    ask_fields: list[str]
 
 
 class HostDetectionOut(BaseModel):
@@ -219,6 +220,7 @@ class AIConfigIn(BaseModel):
     api_key: str | None = Field(default=None, json_schema_extra={"maxLength": API_KEY_MAX_LENGTH})
     # Removes the stored key. A key sent beside it replaces the stored one instead.
     clear_key: bool = False
+    allow_ask: bool = False
 
 
 class AIConfigOut(BaseModel):
@@ -236,6 +238,7 @@ class AIConfigOut(BaseModel):
     reasoning_effort: str | None
     # Whether a key is stored. The key itself never leaves the server.
     has_key: bool
+    allow_ask: bool = False
     updated_at: datetime | None
     updated_by: str | None
 

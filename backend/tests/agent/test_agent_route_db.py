@@ -1186,3 +1186,39 @@ async def test_a_question_and_what_it_read_are_in_the_runs_row_and_nowhere_else(
         kept += [repr({name: getattr(row, name) for name in row.__table__.c.keys()}) for row in await _all(model)]  # noqa: SIM118
     elsewhere = "\n".join([*kept, audit_path_for(str(OPERATIONAL_TENANT_ID)).read_text(), caplog.text])
     assert kept and "ZQ-ASKED-MARKER" not in elsewhere and value not in elsewhere
+
+
+async def test_explicit_https_router_runs_a_pinned_tool_model_with_the_saved_key(ready, monkeypatch):
+    names = {"router.example.com": ["93.184.216.34"]}
+    _answering(monkeypatch, names)
+    seen = []
+
+    class Router(Server):
+        async def handle(self, request):
+            seen.append((request.url.host, request.headers["host"], request.headers["authorization"]))
+            names["router.example.com"] = ["93.184.216.35"]
+            return await super().handle(request)
+
+    server = _stands_in(monkeypatch, Router(asks(("list_connections", {})), says(answer(PROVIDER))))
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        await save_config(
+            db,
+            Provider.openai_compatible,
+            host_reach="custom",
+            base_url="https://router.example.com/v1",
+            model="provider/tool-model",
+            reasoning_effort=None,
+            api_key="fixture",
+            clear_key=False,
+            updated_by=None,
+            allow_ask=True,
+        )
+    async with signed_in(ready.asker) as browser:
+        started = await _ask(browser)
+        assert started.status_code == 202, started.text
+        assert (await _ended(browser, started.json()["id"]))["outcome"] == "answered"
+        names["router.example.com"] = ["93.184.216.34", "169.254.169.254"]
+        assert (await _ask(browser)).json()["reason"] == "card_not_local"
+    assert seen == [("93.184.216.34", "router.example.com", "Bearer fixture")] * 2
+    assert all(b["model"] == "provider/tool-model" and "reasoning_effort" not in b for b in server.bodies)
+    assert {row.endpoint for row in await _all(ShareLog)} == {"https://router.example.com"}

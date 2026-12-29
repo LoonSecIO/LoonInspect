@@ -295,6 +295,9 @@ export function AISettingsPage() {
   const previewed = preview?.identity === previewIdentity ? preview : undefined;
   const previewBusy = previewing === previewIdentity;
   const [apiKey, setApiKey] = useState("");
+  const [askApproval, setAskApproval] = useState<string | null>(null);
+  const askPair = JSON.stringify([baseUrl, model]);
+  const isRouter = provider === "openai_compatible" && baseUrl.trim().startsWith("https://") && !ollamaPolicy;
   const [reasoningEffort, setReasoningEffort] = useState<string>("");
   const [prompt, setPrompt] = useState(t.ai.promptDefault);
 
@@ -508,6 +511,7 @@ export function AISettingsPage() {
     setWindowTokens(window && (kept.hostReach ?? reach) === reach && (window.hostReach ?? reach) === reach ? String(window.tokens) : "");
     setServiceLabel(kept?.serviceLabel ?? "");
     setServiceKind(kept?.serviceKind ?? "auto");
+    setAskApproval(kept?.allowAsk ? JSON.stringify([kept.baseUrl, kept.model]) : null);
     setPreferLoaded(Boolean(kept?.ollamaPolicy));
     setPreferences((kept?.ollamaPolicy?.preferences??[]).join(", "));
     setFallback(kept?.ollamaPolicy?.fallback??"");
@@ -591,6 +595,7 @@ export function AISettingsPage() {
         verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
+        ...(isRouter && askApproval === askPair ? { allowAsk: true } : {}),
         ollamaPolicy,
         hostReach,
         baseUrl,
@@ -1234,6 +1239,22 @@ export function AISettingsPage() {
             />
             {stored?.hasKey && <span className="block text-xs text-muted-foreground">{t.ai.keySaved}</span>}
           </label>
+        )}
+        {isRouter && (
+          <div className="min-w-0 space-y-2 rounded-md border p-3 text-sm md:col-span-2">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={askApproval === askPair} disabled={!canWrite || cardsLocked || !model.trim() || !(savedKey || apiKey.trim())}
+                onChange={event => setAskApproval(event.target.checked ? askPair : null)} />
+              {de ? "Diesen HTTPS-Router für Fragen zulassen" : "Allow Ask to use this HTTPS router"}
+            </label>
+            <p className="break-all font-mono text-xs">{baseUrl} · {model}</p>
+            <p className="text-muted-foreground">{de
+              ? "API-Schlüssel eintragen oder den gespeicherten verwenden. Nach dem Speichern erhält dieses Modell die Frage und die erlaubten Werkzeugergebnisse. Der Router kann diese Daten weiterleiten. Das Modell muss Werkzeugaufrufe unterstützen."
+              : "Enter an API key or use the saved key. Once saved, this model receives the question and permitted tool results. The router may forward this data. Choose a model that supports tool calls."}</p>
+            <details><summary className="cursor-pointer">{de ? "Mögliche Datenfelder" : "Fields Ask can send"}</summary>
+              <p className="mt-1 text-xs">{providers?.askFields?.join(" · ")}</p>
+            </details>
+          </div>
         )}
         {/* Not on the Apple card: fm serve refuses any reasoning effort on its system
             model, so a control there could only set up a call that fails. */}

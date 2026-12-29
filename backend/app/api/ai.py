@@ -289,8 +289,11 @@ async def list_providers(db: AsyncSession = Depends(get_db)) -> ProvidersOut:
     """What the cards fill in, served rather than duplicated in the SPA so there is
     one table (``app.ai.providers``). Behind the flag, like everything else in the area."""
     await _flag_or_409(db, AI_PROVIDER_TABLE_FEATURE)
+    from app.agent.run import ask_fields
+
     native = is_native_mac_app()
     return ProvidersOut(
+        ask_fields=ask_fields(),
         entries=[
             ProviderEntryOut(
                 provider=d.provider,
@@ -568,6 +571,7 @@ def config_out(config: SavedConfig) -> AIConfigOut:
         model=config.model,
         reasoning_effort=config.reasoning_effort,
         has_key=config.has_key,
+        allow_ask=config.allow_ask,
         updated_at=config.updated_at,
         updated_by=config.updated_by,
         verified_window=matching_window(config, config.base_url, config.model, host),
@@ -663,6 +667,17 @@ async def save_provider_config(
     if has_key and not payload.api_key and base_url != stored.base_url:
         _refuse_key_move(provider, destination)
 
+    if payload.allow_ask and (
+        provider is not Provider.openai_compatible
+        or not base_url.startswith("https://")
+        or not has_key
+        or payload.ollama_policy is not None
+        or not payload.model.strip()
+        or payload.model in APPLE_FM_MODELS
+    ):
+        raise HTTPException(
+            422, "To allow Ask on a router, choose OpenAI-compatible, HTTPS, a pinned tool-calling model and an API key."
+        )
     validate_policy(provider, base_url, payload.ollama_policy)
     window = payload.verified_window
     if window and (
@@ -684,6 +699,7 @@ async def save_provider_config(
             reasoning_effort=payload.reasoning_effort,
             api_key=payload.api_key,
             clear_key=payload.clear_key,
+            allow_ask=payload.allow_ask,
             verified_window={**window.model_dump(), "base_url": base_url} if window else None,
             # The Apple card's window is a measurement, never the client's to set or to clear: a Save
             # that keeps the endpoint keeps it, and one that moves the endpoint drops it (`save_config`).
@@ -706,6 +722,7 @@ async def save_provider_config(
         destination=destination,
         model=config.model,
         has_key=config.has_key,
+        **({"allow_ask": True} if config.allow_ask else {}),
     )
     return config_out(config)
 

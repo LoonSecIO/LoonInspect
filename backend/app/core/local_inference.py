@@ -34,6 +34,17 @@ def local_address(value: str) -> bool:
 
 
 async def pinned_address(url: str) -> str:
+    return await _pin(url, allow_https_router=False)
+
+
+async def pinned_router_address(url: str) -> str:
+    """Only Ask's explicitly approved HTTPS card may use a public address."""
+    if not url.startswith("https://"):
+        raise BlockedBaseUrl(LOCAL_ONLY)
+    return await _pin(url, allow_https_router=True)
+
+
+async def _pin(url: str, *, allow_https_router: bool) -> str:
     host = dialled_host(url)
     if not host:
         raise BlockedBaseUrl(LOCAL_ONLY)
@@ -47,7 +58,11 @@ async def pinned_address(url: str) -> str:
             raise BlockedBaseUrl("The local AI endpoint could not be resolved. Check its address and DNS, then retry.") from exc
     else:
         addresses = [str(address)]
-    if not addresses or not all(local_address(address) for address in addresses):
+    if not addresses or not all(
+        local_address(address)
+        or (allow_https_router and _address(address).is_global and inference_blocked_reason(_address(address)) is None)
+        for address in addresses
+    ):
         raise BlockedBaseUrl(LOCAL_ONLY)
     return addresses[0]
 

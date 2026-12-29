@@ -57,6 +57,7 @@ class SavedConfig:
     service_label: str | None = None
     service_kind: str | None = None
     verified_window: dict | None = None
+    allow_ask: bool = False
 
 
 # The columns of a `SavedConfig`, in its field order. The key is tested, never selected.
@@ -74,6 +75,7 @@ _SAVED_COLUMNS = (
     AIProviderConfig.service_label,
     AIProviderConfig.service_kind,
     AIProviderConfig.verified_window,
+    AIProviderConfig.allow_ask,
 )
 
 
@@ -153,6 +155,7 @@ async def save_config(
     verified_window: dict | None = None,
     update_window: bool = False,
     create_only: bool = False,
+    allow_ask: bool = False,
 ) -> SavedConfig:
     """Save one provider card in Settings. The key follows
     ``keeps_key``: written when sent, NULLed when cleared, and otherwise not in the
@@ -170,6 +173,7 @@ async def save_config(
         "host_reach": host_reach,
         "base_url": base_url,
         "model": model,
+        "allow_ask": allow_ask,
         "ollama_policy": ollama_policy,
         "reasoning_effort": reasoning_effort,
         # Stamped on every Save, changed or not: the card says when an admin last stood
