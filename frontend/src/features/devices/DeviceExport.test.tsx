@@ -5,11 +5,21 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { LocaleProvider } from "@/i18n/LocaleContext";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { DevicesPage } from "./DevicesPage";
 
 vi.mock("@/features/auth/store", () => ({ useHasPermission: vi.fn() }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([
+  [0, "Export CSV (0 devices)", "CSV exportieren (0 Geräte)"],
+  [1, "Export CSV (1 device)", "CSV exportieren (1 Gerät)"],
+  [2, "Export CSV (2 devices)", "CSV exportieren (2 Geräte)"]
+] as const)("labels a CSV containing %i devices in both languages", (count, english, german) => {
+  expect(en.devices.exportCount(count)).toBe(english);
+  expect(de.devices.exportCount(count)).toBe(german);
+});
 
 function open(canRead = true, extra = "") {
   vi.mocked(useHasPermission).mockImplementation(permission => canRead && permission === PERMISSIONS.DEVICE_READ);
