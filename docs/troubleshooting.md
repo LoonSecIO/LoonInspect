@@ -2533,23 +2533,34 @@ incomplete. Ask for a shorter answer. This label also applies to the built-in Ap
 model. Explain discards a capped reply and reports `budget_exhausted`.
 
 
-One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
-**AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address
-refuses in words, and the page's own two reads answer `409`. It takes effect at once in the
-session that flipped it; other open sessions see it at their next reload or sign-in.
+One switch owns the AI settings: **AI features**, on **Settings › Feature Flags**. It no longer
+decides whether **AI** is listed under Settings. Since v1.11.0 (#1396) that page holds three
+sections, and the entry is listed for an account that may see any of them: the settings and
+**AI Activity** need system read access, and **AI connections** needs the permission to create
+tokens. With the switch off the page still opens: where the settings would be it says *AI
+features are off*, the settings' own two reads answer `409`, and AI Activity and AI connections
+are under that sentence as before. The switch takes effect at once in the session that flipped
+it; other open sessions see it at their next reload or sign-in.
 
-1. **The AI entry is not under Settings.** Check whether **Data Sharing** is listed there.
-   Both need the same permission, so if neither is listed it is the role, not the switch — ask
-   an administrator for an account that can read system settings. If Data Sharing is listed and
-   AI is not, the switch is off: turn on **AI features** on Settings › Feature Flags, which
-   needs an administrator, and the entry appears without a reload.
-2. **The address `/settings/ai` says *AI features are off*.** Same switch, same fix — the link
-   under the sentence goes straight to Feature Flags for an account that may toggle it.
+1. **The AI entry is not under Settings.** That is the role, not the switch. Check whether
+   **Data Sharing** or **API Tokens** is listed there: the first needs system read access and the
+   second the permission to create tokens, and AI is listed with either. If neither is listed,
+   ask an administrator for an account with one of those. Turning **AI features** on or off
+   does not add or remove the entry.
+2. **`/settings/ai` says *AI features are off* at the top.** That is the switch: the link under
+   the sentence goes straight to Feature Flags for an account that may toggle it, and the settings
+   appear in its place without a reload. **AI Activity** and **AI connections**, further down the
+   same page, do not wait for it. The links at the top of the page go to them.
 3. **It says *This area could not be checked*, and *the feature flags could not be read*.**
    That is not the switch being off: the answer is missing. This instance did not answer
    `GET /api/feature-flags`, which needs only a session, so the rest of the app is failing too.
    Reload; then read `docker compose logs app --since 15m` and § 4 above, which is the path for
    an instance that cannot serve its own settings. Nothing here is evidence about the switch.
+   While it lasts, an **AI Activity** further down that is empty and has no AI service configured
+   says *Whether AI features are on has not been read, so the provider setup is not shown here*
+   in place of its link to the setup; it is the same missing answer, and the same steps. With a
+   service configured, an empty history says to check the range or use a configured AI feature, as
+   it always did.
 4. **An administrator turned it on, and your session still hides it.** Each session reads the
    flags once, when it signs in. A toggle made in another browser, another tab or by another
    person reaches yours at the next reload — ⌘R. This is deliberate and not a fault.
@@ -5034,7 +5045,7 @@ Open **Daily coverage** beside the daily crawl. A covered miss means the crawl f
 
 ### AI Activity: missing usage or work falling behind
 
-Open **Overview → AI Activity**, or **Settings → AI Activity**. Its historical range is
+Open **Overview → AI Activity**, or **Settings → AI → AI Activity**. Its historical range is
 UTC, inclusive, and limited to 90 days. **Live workload** always describes the current
 15-minute interval; changing the historical range does not change the live interval.
 The view requires `system:read`; it remains readable with AI disabled so retained
@@ -5121,7 +5132,7 @@ If no compatible model is loaded, load a chat-capable model or explicitly set a 
 
 ## 29. "Codex or Claude cannot use LoonInspect"
 
-Start in **Settings → AI connections**, with the intended organization selected. The
+Start in **Settings → AI → AI connections**, with the intended organization selected. The
 [MCP runbook](mcp.md) has the Mac and hosted setup. Choose the step matching the refusal:
 
 1. **The page is absent, or AI features/MCP access is off.** Viewers cannot create
@@ -5219,7 +5230,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
       privileges to check.
     - *The patch plan was not found in this organization.* The ID is not one of this
       organization's saved plans. Check it with `list_patch_plans`, and check the
-      organization selected in **Settings → AI connections**.
+      organization selected in **Settings → AI → AI connections**.
     - *No current Mac has this hostname or serial number.* `get_device` was given a `name`, and
       no Mac in the fleet today has it as its whole hostname or serial number. Only the case of
       A to Z is ignored, so `café` is not `CAFÉ` and `STRASSE` is not `Straße`. `list_devices`
@@ -5228,7 +5239,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
     - *More than one current Mac has this hostname or serial number.* Two Macs in the fleet
       share the name. `list_devices` with `q` set to the name lists them: read the one meant by
       its `device_id`. The refusal names neither Mac, because an error is not recorded as a
-      disclosure in **Settings → AI connections**.
+      disclosure in **Settings → AI → AI connections**.
     - *Too many Macs have this name inside their hostname or serial number to look it up whole.*
       `get_device` reads at most 1,000 Macs whose hostname or serial number holds the name.
       Find the Mac with `list_devices`, narrowed by its other filters, and read it by its

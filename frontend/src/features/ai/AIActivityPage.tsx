@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
+import { Heading } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
+import { HASH_HEADING, IN_PLACE } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
 import { handFocus } from "@/lib/handFocus";
 import { ActivitySummary } from "./ActivitySummary";
@@ -19,15 +21,59 @@ function Filter({ label, value, options, onChange }: {
   </select></label>;
 }
 
-export function AIActivityPage() {
+/** Where the provider setup is, for a section that links to it and words an empty history by it: on the same
+ *  page under this id; not drawn because AI features are off; or not drawn because the switch has not been
+ *  read (still loading, or unreadable), which is not the same as off. */
+export type ProviderSetup = { state: "here"; id: string } | { state: "off" } | { state: "unknown" };
+
+/** AI Activity. With `section` it is a section of Settings › AI (#1396): its title is drawn as a section's
+ *  and carries that id, which an address can name. `setup` says where the provider setup is there.
+ *
+ *  Three things hold for it as a section that a page of its own got for free:
+ *  - a filter makes the address name the section, so a filtered report that is bookmarked opens at it,
+ *    and the page does not take the keyboard to the heading for it. A filter control above the report
+ *    stays on the page and keeps the keyboard. A drilldown inside the report (a service, a purpose, a
+ *    day) is a button the new read takes away with the old report, here as on the page of its own:
+ *    where the keyboard goes then is as it was before #1396;
+ *  - coming to the section reads the history again, since the settings above it can have changed what
+ *    it holds without this page being opened afresh;
+ *  - with the settings not drawn, the empty history does not send a reader to a setup that is not there. */
+export function AIActivityPage({ section, setup }: { section?: string; setup?: ProviderSetup } = {}) {
   const c = useLocale().t.aiActivity, h = c.history;
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  // One visit to the section: a move that comes to an address naming it, which reads the history again.
+  // A filter edit is not one. It is made within the visit it found and carries that visit with it, so
+  // what it reads is decided by its search alone, as on the page of its own: an edit that leaves the
+  // search as it was, such as a drilldown that is already selected, reads nothing and redraws nothing.
+  // What an edit carried counts for the move that made its entry. Coming back or forward to that entry,
+  // or reloading it, is a visit of its own, named by the entry: the settings can have changed since.
+  const carried = useNavigationType() === "POP" ? undefined : (location.state as { visit?: unknown } | null)?.visit;
+  const visit = !section || location.hash !== `#${section}` ? "" : typeof carried === "string" ? carried : location.key;
   const query = activityQuery(params);
   const queryString = query.toString();
+  // Every change of a filter goes through here. As a page of its own the search changes and nothing else
+  // does. As a section the address also comes to name the section, whatever it named before, and the move
+  // is marked as made in place: the page takes nobody to the heading for it.
+  //
+  // The address is always written in full, as the report will be read: a date that was cleared is the
+  // date the report falls back to, and dates a person chose go into an address that held none, so a
+  // bookmark of it opens the same days on another day. An edit that leaves the report as it is, such
+  // as a drilldown that is already selected, takes the place of the entry it was made on where that
+  // entry is already this section's, so going back never lands on a copy of the entry just left. Made
+  // from an entry that names another section or none, it adds one like any other edit, and going back
+  // returns to that entry.
+  const setParams = (next: URLSearchParams) => {
+    const search = activityQuery(next).toString();
+    const here = !section || location.hash === `#${section}`;
+    void navigate({ search, hash: section ? `#${section}` : location.hash },
+      { replace: here && search === queryString, ...(section ? { state: { ...IN_PLACE, visit } } : {}) });
+  };
   const start = query.get("start")!, end = query.get("end")!;
   const invalid = rangeError(start, end, c);
   const [refresh, setRefresh] = useState(0);
-  const key = `${queryString}:${refresh}`;
+  const key = `${queryString}:${refresh}:${visit}`;
   const [reading, setReading] = useState<{ key: string; data?: ActivityReport; error?: { reason: unknown } }>({ key });
   if (reading.key !== key) setReading({ key });
   useEffect(() => {
@@ -57,12 +103,15 @@ export function AIActivityPage() {
   const filters = useStickyOpen(filtered), protocol = useStickyOpen(!!query.get("provider"));
   const filtersSummary = useRef<HTMLElement>(null);
   return <div className="space-y-6">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-3xl font-bold tracking-tight">{c.title}</h1>
+    <header className="flex flex-wrap items-start justify-between gap-3"><div>
+      {section ? <Heading level={1} id={section} tabIndex={-1} className={`text-2xl font-bold tracking-tight ${HASH_HEADING}`}>{c.title}</Heading>
+        : <Heading level={1} className="text-3xl font-bold tracking-tight">{c.title}</Heading>}
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{c.intro}</p></div>
-      <Link to="/settings/ai" className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link></header>
+      {!section ? <Link to="/settings/ai" className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link>
+        : setup?.state === "here" && <Link to={{ search: location.search, hash: `#${setup.id}` }} className="text-sm font-medium underline underline-offset-4">{c.providerSetup}</Link>}</header>
     <LiveActivityPanel />
     <section aria-labelledby="ai-history-title" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="ai-history-title" className="text-lg font-semibold">{h.title}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><Heading level={2} id="ai-history-title" className="text-lg font-semibold">{h.title}</Heading>
         <p className="text-sm text-muted-foreground">{h.intro}</p></div>
         <Button variant="outline" size="sm" disabled={!!invalid} onClick={() => setRefresh(value => value + 1)}>{h.refresh}</Button></div>
       <div className="space-y-3 rounded-lg border bg-card p-4">
@@ -94,7 +143,7 @@ export function AIActivityPage() {
       </div>
       {invalid ? <p role="alert" className="text-sm text-destructive">{invalid}</p>
         : reading.key === key && reading.error ? <p role="alert" className="text-sm text-destructive">{readFailure(reading.error.reason, false, c)}</p>
-        : report ? <ActivitySummary report={report} select={select} /> : <p role="status" className="text-sm text-muted-foreground">{h.reading}</p>}
+        : report ? <ActivitySummary report={report} select={select} setup={section ? setup?.state ?? "unknown" : "here"} /> : <p role="status" className="text-sm text-muted-foreground">{h.reading}</p>}
     </section>
   </div>;
 }

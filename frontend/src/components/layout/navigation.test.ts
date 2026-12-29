@@ -52,45 +52,39 @@ describe("visibleNavigation", () => {
     }
   });
 
-  it("an admin sees the Settings entries in their declared order", () => {
-    expect(settingsChildren(visibleNavigation(EVERYTHING, NO_FLAGS))).toEqual([
+  it("an admin sees the same AI entries with the flag off or on (#1396)", () => {
+    const expected = [
       "connections",
       "changeTracking",
       "destinations",
-      "aiActivity",
-      "aiConnections",
+      "ai",
       "dataSharing",
       "accounts",
       "apiTokens",
       "myAccount",
       "featureFlags",
       "support"
-    ]);
+    ];
+    for (const flags of [NO_FLAGS, AI_ON]) {
+      expect(settingsChildren(visibleNavigation(EVERYTHING, flags, SILENT))).toEqual(expected);
+    }
   });
 
-  it("the AI entry needs the flag and the permission, and leads the AI group", () => {
-    // The flag alone: the permission gate still holds.
-    expect(settingsChildren(visibleNavigation(VIEWER, AI_ON))).toEqual(["myAccount", "support"]);
-    // The permission alone: no top-level /ai exists until the switch is on (#319).
-    expect(settingsChildren(visibleNavigation([PERMISSIONS.SYSTEM_READ], NO_FLAGS))).toEqual([
-      "aiActivity",
-      "dataSharing",
-      "myAccount"
-    ]);
-    // Both.
-    expect(settingsChildren(visibleNavigation([PERMISSIONS.SYSTEM_READ], AI_ON))).toEqual([
-      "ai",
-      "aiActivity",
-      "dataSharing",
-      "myAccount"
-    ]);
-  });
-
-  it("AI connection setup remains reachable while AI is off, only for accounts that can mint tokens", () => {
-    expect(settingsChildren(visibleNavigation([PERMISSIONS.TOKEN_CREATE], NO_FLAGS))).toEqual([
-      "aiConnections", "apiTokens", "myAccount"
-    ]);
-    expect(settingsChildren(visibleNavigation(VIEWER, AI_ON))).not.toContain("aiConnections");
+  it("the AI entry is listed for an account that may see any of its sections, with the switch on or off (#1396)", () => {
+    // AI Activity stays readable with inference off, so the entry does not follow the switch.
+    for (const flags of [NO_FLAGS, AI_ON]) {
+      // The settings and the activity: SYSTEM_READ.
+      expect(settingsChildren(visibleNavigation([PERMISSIONS.SYSTEM_READ], flags))).toEqual(["ai", "dataSharing", "myAccount"]);
+      // The connections alone: TOKEN_CREATE.
+      expect(settingsChildren(visibleNavigation([PERMISSIONS.TOKEN_CREATE], flags))).toEqual(["ai", "apiTokens", "myAccount"]);
+      // Neither: nothing of AI is listed, whatever the switch says.
+      expect(settingsChildren(visibleNavigation(VIEWER, flags))).toEqual(["myAccount", "support"]);
+    }
+    // It opens the page and stays lit on an address under it.
+    const entry = settings(navigationItems)?.children?.find((child) => child.labelKey === "ai");
+    expect(entry).toMatchObject({ to: "/settings/ai", end: false, anyPermission: [PERMISSIONS.SYSTEM_READ, PERMISSIONS.TOKEN_CREATE] });
+    expect(entry?.permission).toBeUndefined();
+    expect(entry?.flag).toBeUndefined();
   });
 
   describe("Posture › Vulnerabilities", () => {
@@ -225,15 +219,12 @@ describe("Settings, grouped (#1247)", () => {
   const declared = () => settings(navigationItems)?.children ?? [];
   const shape = (runs: ReturnType<typeof navRuns>) => runs.map((run) => [run.group, run.items.map((item) => item.labelKey)]);
 
-  // The 1.8 destinations, by address: thirteen entries, each with its gate. Grouping may
-  // reorder them. It never adds, drops, re-addresses or re-gates one.
+  // The AI entry accepts either section permission. Each section still checks its own.
   /** The six top-level entries of 1.8. Grouping happens inside Settings and adds none. */
   const TOP_LEVEL = ["overview", "ask", "devices", "patchPlans", "posture", "settings"];
   const DESTINATIONS = [
     ["/settings/accounts", P.ACCOUNT_READ, null],
-    ["/settings/ai", P.SYSTEM_READ, "ai_features"],
-    ["/settings/ai-connections", P.TOKEN_CREATE, null],
-    ["/settings/ai/activity", P.SYSTEM_READ, null],
+    ["/settings/ai", [P.SYSTEM_READ, P.TOKEN_CREATE], null],
     ["/settings/api-tokens", P.TOKEN_CREATE, null],
     ["/settings/change-tracking", P.CONNECTION_READ, null],
     ["/settings/connections", P.CONNECTION_READ, null],
@@ -245,8 +236,8 @@ describe("Settings, grouped (#1247)", () => {
     ["/settings/support", P.DEVICE_READ, null]
   ];
 
-  it("keeps every 1.8 destination at its address behind its gate, and adds no top-level entry", () => {
-    const rows = declared().map((item) => [item.to, item.permission ?? null, item.flag ?? item.requires ?? null]);
+  it("keeps every destination at its address behind its gate, and adds no top-level entry", () => {
+    const rows = declared().map((item) => [item.to, item.permission ?? item.anyPermission ?? null, item.flag ?? item.requires ?? null]);
     expect(rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual(DESTINATIONS);
     expect(navigationItems.map((item) => item.labelKey)).toEqual(TOP_LEVEL);
   });
@@ -262,7 +253,7 @@ describe("Settings, grouped (#1247)", () => {
     const all = settings(visibleNavigation(EVERYTHING, AI_ON, new Set(["intelligenceAccess"])))?.children ?? [];
     expect(shape(navRuns(all))).toEqual([
       ["data", ["connections", "changeTracking", "destinations"]],
-      ["ai", ["ai", "aiActivity", "aiConnections"]],
+      ["ai", ["ai"]],
       ["sharing", ["dataSharing", "intelligenceAccess"]],
       ["access", ["accounts", "apiTokens", "myAccount"]],
       ["system", ["featureFlags", "support"]]
@@ -273,10 +264,10 @@ describe("Settings, grouped (#1247)", () => {
   });
 
   it("drops a heading with its last entry, and stays flat where headings would organise nothing", () => {
-    // No Accounts, no Feature Flags, AI off: the AI group keeps two entries and its heading.
+    // No Accounts, no Feature Flags, AI off: the AI group keeps its one entry and its heading.
     expect(shape(navRuns(settings(visibleNavigation(ANALYST, NO_FLAGS))?.children ?? []))).toEqual([
       ["data", ["connections", "changeTracking", "destinations"]],
-      ["ai", ["aiActivity", "aiConnections"]],
+      ["ai", ["ai"]],
       ["sharing", ["dataSharing"]],
       ["access", ["apiTokens", "myAccount"]],
       ["system", ["support"]]

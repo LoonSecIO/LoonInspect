@@ -1,5 +1,4 @@
 import {
-  Activity,
   AppWindow,
   Database,
   FileCheck,
@@ -52,6 +51,9 @@ export interface NavItem {
   permission?: PermissionName;
   /** Every permission required by a compound read surface. */
   permissions?: readonly PermissionName[];
+  /** Listed for an account that holds at least one of these: a page whose sections each keep a
+   *  permission of their own, and which draws the sections this account may see (#1396). */
+  anyPermission?: readonly PermissionName[];
   /** Listed only while this feature flag is on (Settings › AI, #319). Where `requires` is
    *  declared too the flag is that requirement's OVERRIDE and not a second condition —
    *  see `visibleNavigation`. */
@@ -155,34 +157,18 @@ export const navigationItems: NavItem[] = [
         permission: PERMISSIONS.DESTINATION_READ,
         group: "data"
       },
-      // Flag-gated as well as permission-gated: no top-level /ai exists, and this entry
-      // appears only once the `ai_features` switch is on (#319). It is judged against the
-      // shared set the toggle writes into (#402), so the flag adds or removes it at once,
-      // and a read that failed leaves it hidden, as it always has.
+      // One entry for three sections (#1396): the AI settings, AI Activity and AI connections.
+      // Each section keeps its own rule on the page: the settings need SYSTEM_READ and the
+      // `ai_features` switch, the activity needs SYSTEM_READ alone and stays readable with
+      // inference off, and the connections need TOKEN_CREATE. So the entry is listed for an
+      // account that holds either permission, whatever the switch says: with it off the page
+      // still holds the history, and says that AI is off where its settings would be.
       {
         labelKey: "ai",
         icon: FlaskConical,
         to: "/settings/ai",
-        end: true,
-        permission: PERMISSIONS.SYSTEM_READ,
-        flag: "ai_features",
-        group: "ai"
-      },
-      // Operational history stays visible with inference disabled.
-      {
-        labelKey: "aiActivity",
-        icon: Activity,
-        to: "/settings/ai/activity",
         end: false,
-        permission: PERMISSIONS.SYSTEM_READ,
-        group: "ai"
-      },
-      {
-        labelKey: "aiConnections",
-        icon: Plug,
-        to: "/settings/ai-connections",
-        end: false,
-        permission: PERMISSIONS.TOKEN_CREATE,
+        anyPermission: [PERMISSIONS.SYSTEM_READ, PERMISSIONS.TOKEN_CREATE],
         group: "ai"
       },
       {
@@ -274,6 +260,7 @@ export function visibleNavigation(
   const allowed = (item: NavItem) => {
     if (item.permission && !granted.has(item.permission)) return false;
     if (item.permissions?.some(permission => !granted.has(permission))) return false;
+    if (item.anyPermission && !item.anyPermission.some(permission => granted.has(permission))) return false;
     const flagOn = item.flag !== undefined && enabledFlags.has(item.flag);
     // A `requires` entry is listed when the data answers **or** the flag overrides it. The
     // flag is not a second condition: an entry that followed both would be hidden for

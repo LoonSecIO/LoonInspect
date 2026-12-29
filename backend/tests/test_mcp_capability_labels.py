@@ -1,4 +1,4 @@
-"""Settings > AI connections' capability labels, held to the tools' permissions (#1161). Pure; reads a file.
+"""Settings > AI > AI connections' capability labels, held to the tools' permissions (#1161). Pure; reads a file.
 
 The page names what each capability allows in words written by hand
 (`frontend/src/features/mcp/copy.ts`, English and German), and a tool asks for its capabilities in
