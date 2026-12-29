@@ -3242,7 +3242,7 @@ values (#644). The device-history card names it in the sentence, and adds which 
 the observation did record changes in.
 
 **An extension attribute changed, but the AI says “No updates”.** Three checks, in order. First,
-Settings → Change Log: the definition is muted, or the current level does not log extension
+Settings → Change tracking: the definition is muted, or the current level does not log extension
 attribute updates — the summary follows exactly that policy, and a muted definition is never
 evidence. Second, the collection's quarantine (Settings → Connections → the collection): a
 quarantined definition never reaches the snapshot. Third, the point before it: the first
@@ -3260,7 +3260,7 @@ the next check; unexpected-error container logs carry safe exception types and s
 On the device page, check the selected observation and its collection time. “Not observed” means
 that field was missing; “Not collected in this observation” means the recorded collection did not
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
-Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
+Settings → Change tracking or replace the slot. Layouts are personal to the active tenant.
 
 For a saved group field, **Not present** means a complete membership list omitted that group.
 **Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
@@ -6579,7 +6579,7 @@ the other sections share the rest, a short section whole.
    request to `/api/devices/<id>/history/point`.
 4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
    the sweep did not read, an application the Mac did not report, or a field turned off in
-   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   **Settings → Change tracking**. An Apple app under `/System` is offered only while that page's *Log Apple
    system apps (/System) individually* is on.
 
 A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
