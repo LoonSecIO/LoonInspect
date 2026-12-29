@@ -809,7 +809,8 @@ export const de: Translations = {
       "Die Warteschlangentiefe konnte nicht gelesen werden — die Zähler für zurückgehaltene und unzustellbare Ereignisse fehlen, sie sind nicht null. Neu laden oder GET /api/outbox direkt aufrufen.",
     loading: "Ziele werden geladen…",
     empty: "Noch keine Ziele konfiguriert.",
-    errorLoading: "Ziele konnten nicht geladen werden.",
+    errorLoading: "Die Ziele konnten nicht gelesen werden. Angezeigte Einträge sind möglicherweise veraltet. Prüfen Sie, ob LoonInspect läuft, und versuchen Sie es erneut.",
+    retry: "Ziele neu laden",
     errorCreating: "Das Ziel konnte nicht erstellt werden.",
     errorUpdating: "Das Ziel konnte nicht aktualisiert werden.",
     errorDeleting: "Das Ziel konnte nicht gelöscht werden."
@@ -2387,6 +2388,10 @@ export const de: Translations = {
       `Sendet den aktuellen Inventar-Snapshot jedes Geräts dieser Verbindung, unabhängig von Änderungen — ${devices} Gerät${devices === 1 ? "" : "e"}, etwa ${megabytes} MB, vom Outbox-Takt dosiert. Für die Ereignisse, die ein Ausfall nach dem Löschen der Dead Letters verloren hat; den Rest deckt Redrive ab. Aus ${mdm} wird nichts gelesen.`,
     reEmitDestination: "Senden an",
     reEmitEveryDestination: "Jedes aktive Ziel",
+    destinationsFailed: "Senden ist gesperrt, weil die Ziele nicht gelesen werden konnten. Prüfen Sie Einstellungen › Ziele, brechen Sie ab und öffnen Sie „Inventar erneut senden“ erneut.",
+    noEnabledDestinations: "Es gibt keine aktiven Ziele. Aktivieren Sie das gewünschte Ziel unter Einstellungen › Ziele und öffnen Sie „Inventar erneut senden“ erneut.",
+    staleConnections: "Die angezeigten Zeilen können veraltet sein. Prüfen Sie, ob LoonInspect läuft, und laden Sie die Seite vor dem Bearbeiten neu.",
+    connectionDeleted: (name: string) => `Die Verbindung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Verbindung hinzufügen.`,
     reEmitConfirm: "Erneut senden",
     reEmitError: "Das erneute Senden konnte nicht gestartet werden.",
     evidenceReport: "Nachweisbericht",
@@ -2429,6 +2434,10 @@ export const de: Translations = {
     add: "Sammlung hinzufügen",
     empty: "Noch keine Sammlungen – die Standardsammlungen entstehen beim Speichern einer Jamf-Pro-Verbindung.",
     loading: "Sammlungen werden geladen…",
+    retry: "Sammlungen neu laden",
+    collectionDeleted: (name: string) => `Die Sammlung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Sammlung hinzufügen.`,
+    sectionsFailed: "Speichern ist gesperrt, weil die Jamf-Abschnitte nicht gelesen werden konnten. Prüfen Sie, ob LoonInspect läuft, kopieren Sie Ihre Änderungen und öffnen Sie das Formular erneut.",
+    noSections: "LoonInspect meldet keine Jamf-Abschnitte. Diese Art von Sammlung benötigt mindestens einen Abschnitt. Prüfen Sie die Serverversion und öffnen Sie das Formular erneut.",
     errorLoading:
       "Die Sammlungen dieser Verbindung konnten nicht gelesen werden – und unbekannt ist nicht dasselbe wie keine. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §39, Schritt 6.",
     errorRefreshing:

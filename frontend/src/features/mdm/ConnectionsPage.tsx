@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { CollectionsPanel } from "@/features/mdm/CollectionsPanel";
@@ -48,65 +48,43 @@ export function ConnectionsPage() {
   // panel says how much before the click that does it. Destinations are read when the
   // panel opens, never before.
   const [pendingReEmitId, setPendingReEmitId] = useState<number | null>(null);
-  const [reEmitDestinations, setReEmitDestinations] = useState<Destination[] | null>(null);
+  const destinationRead = useRef(0);
+  const [reEmitDestinations, setReEmitDestinations] = useState<Destination[] | "loading" | "failed">("loading");
   const [reEmitDestinationId, setReEmitDestinationId] = useState<number | "">("");
   const [reEmitting, setReEmitting] = useState(false);
   const [reEmitError, setReEmitError] = useState<string | null>(null);
 
-  /** The one read of the table, as a promise chain rather than `await`: the first read is
-   *  started by the effect below, and an effect body is the one place React asks callers
-   *  not to set state (#15). `loading` starts true; `refresh` turns it back on and clears
-   *  the error line, where a click is what asked for the re-read.
-   *
-   *  Held against the dictionary — the failure line is written in it — so a language switch
-   *  re-reads (#479); `live` is how the effect drops a read that switch superseded, leaving
-   *  the language just left unable to write the last word. A click's re-read is not the
-   *  effect's, is not what the switch replaces, and passes none. */
-  const load = useCallback(
-    (live: () => boolean = () => true): Promise<void> =>
-      Promise.all([listConnections(), listSyncStatus()])
-        .then(([rows, statuses]) => {
-          if (!live()) return;
-          setConnections(rows);
-          setSyncStatuses(Object.fromEntries(statuses.map((s) => [s.mdmConnectionId, s])));
-        })
-        .catch((caught: unknown) => {
-          // Without this, a failed load leaves connections empty and the table says
-          // "no connections yet" — failure must not read as emptiness. A 503 carries a
-          // sentence worth showing: the stored credentials cannot be read (#374).
-          if (!live()) return;
-          setLoadError(caught instanceof ApiError && caught.status === 503 && caught.detail ? caught.detail : t.settings.errorLoading);
-        })
-        .finally(() => {
-          if (live()) setLoading(false);
-        }),
-    [t]
-  );
-
-  function refresh(): Promise<void> {
+  // A locale change and a save can each start a read. Only the newest can reopen Edit (#1354).
+  const [revision, setRevision] = useState(0);
+  const [asked, setAsked] = useState({ revision, t });
+  if (asked.revision !== revision || asked.t !== t) {
+    setAsked({ revision, t });
     setLoading(true);
     setLoadError(null);
-    return load();
   }
 
-  // A language switch re-runs the read below, and the page has to read as asking rather than
-  // leave the previous language's answer standing as this one's. Adjusted during the render
-  // that moved the locale, keyed on the effect's whole dependency array — the frontend rule
-  // in CONTRIBUTING.md, and the reason it is there (#479).
-  const [asked, setAsked] = useState({ load });
-  if (asked.load !== load) {
-    setAsked({ load });
-    setLoading(true);
-    setLoadError(null);
+  function refresh() {
+    setRevision((current) => current + 1);
   }
 
   useEffect(() => {
     let cancelled = false;
-    void load(() => !cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [load]);
+    Promise.all([listConnections(), listSyncStatus()])
+      .then(([rows, statuses]) => {
+        if (cancelled) return;
+        setConnections(rows);
+        setSyncStatuses(Object.fromEntries(statuses.map((s) => [s.mdmConnectionId, s])));
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        // A 503 can explain why the stored credentials cannot be read (#374).
+        setLoadError(caught instanceof ApiError && caught.status === 503 && caught.detail ? caught.detail : t.settings.errorLoading);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [revision, t]);
 
   // A manual sync runs in the background, so the only way to see it finish is to keep
   // asking. Polling stops as soon as nothing is in flight rather than running forever.
@@ -144,15 +122,24 @@ export function ConnectionsPage() {
   }
 
   function openReEmit(id: number) {
+    const request = ++destinationRead.current;
     setPendingReEmitId(id);
+    setReEmitDestinations("loading");
     setReEmitDestinationId("");
     setReEmitError(null);
     listDestinations()
-      .then((rows) => setReEmitDestinations(rows.filter((row) => row.enabled)))
-      .catch(() => setReEmitDestinations([]));
+      .then((rows) => {
+        if (request === destinationRead.current) setReEmitDestinations(rows.filter((row) => row.enabled));
+      })
+      .catch(() => {
+        if (request === destinationRead.current) setReEmitDestinations("failed");
+      });
   }
 
+  const canSend = Array.isArray(reEmitDestinations) && reEmitDestinations.length > 0 && !reEmitting;
+
   async function handleReEmit(id: number) {
+    if (!canSend) return;
     setReEmitting(true);
     setReEmitError(null);
     try {
@@ -171,8 +158,9 @@ export function ConnectionsPage() {
     setDeleteError(null);
     try {
       await (act === "retire" ? retireConnection(id) : deleteConnection(id));
+      setFormMode((current) => current === id ? "closed" : current);
       setPending(null);
-      await refresh();
+      refresh();
     } catch (caught) {
       // refresh() reports its own failures, so this catch is the call's own.
       const own = act === "retire" ? t.settings.errorRetiring : t.settings.errorDeleting;
@@ -214,6 +202,7 @@ export function ConnectionsPage() {
           // A form reads its row once, when it opens, so each row gets a form of its own (#1348).
           key={formMode}
           connection={editingConnection}
+          deleting={deleting && pending?.id === formMode}
           onSaving={setSaving}
           onSaved={() => {
             setFormMode("closed");
@@ -246,8 +235,9 @@ export function ConnectionsPage() {
             )}
             {!loading && loadError && (
               <tr>
-                <td className="px-4 py-4 text-destructive" colSpan={7}>
+                <td role="alert" className="px-4 py-4 text-destructive" colSpan={7}>
                   {loadError}
+                  {connections.length > 0 && <> {t.settings.staleConnections}</>}
                 </td>
               </tr>
             )}
@@ -325,7 +315,7 @@ export function ConnectionsPage() {
                       <Button
                         variant={pending.act === "retire" ? "default" : "destructive"}
                         size="sm"
-                        disabled={deleting}
+                        disabled={deleting || saving}
                         onClick={() => handlePending(pending)}
                       >
                         {pending.act === "retire"
@@ -369,7 +359,7 @@ export function ConnectionsPage() {
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={pendingReEmitId === connection.id}
+                          disabled={pendingReEmitId === connection.id || reEmitting}
                           onClick={() => openReEmit(connection.id)}
                         >
                           {t.settings.reEmit}
@@ -385,15 +375,15 @@ export function ConnectionsPage() {
                       )}
                       {canWrite && (
                         <>
-                          <Button variant="outline" size="sm" disabled={saving} onClick={() => setFormMode(connection.id)}>
+                          <Button variant="outline" size="sm" disabled={saving || loading || Boolean(loadError)} onClick={() => setFormMode(connection.id)}>
                             {connection.retiredAt ? t.settings.reconnect : t.settings.edit}
                           </Button>
                           {!connection.retiredAt && (
-                            <Button variant="outline" size="sm" onClick={() => setPending({ id: connection.id, act: "retire" })}>
+                            <Button variant="outline" size="sm" disabled={deleting || loading || Boolean(loadError)} onClick={() => setPending({ id: connection.id, act: "retire" })}>
                               {t.settings.retire}
                             </Button>
                           )}
-                          <Button variant="destructive" size="sm" onClick={() => setPending({ id: connection.id, act: "delete" })}>
+                          <Button variant="destructive" size="sm" disabled={deleting || loading || Boolean(loadError)} onClick={() => setPending({ id: connection.id, act: "delete" })}>
                             {t.settings.delete}
                           </Button>
                         </>
@@ -415,24 +405,28 @@ export function ConnectionsPage() {
                     <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-sm">
                       <p className="font-medium">{t.settings.reEmitTitle}</p>
                       <p className="text-muted-foreground">{t.settings.reEmitHelp(mdmName(connection.provider), devices, megabytes)}</p>
-                      <label className="flex flex-wrap items-center gap-2">
-                        <span>{t.settings.reEmitDestination}</span>
-                        <select
-                          className="rounded-md border border-input bg-background px-2 py-1 text-sm"
-                          value={reEmitDestinationId}
-                          onChange={(event) => setReEmitDestinationId(event.target.value === "" ? "" : Number(event.target.value))}
-                        >
-                          <option value="">{t.settings.reEmitEveryDestination}</option>
-                          {(reEmitDestinations ?? []).map((destination) => (
-                            <option key={destination.id} value={destination.id}>
-                              {destination.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      {reEmitDestinations === "loading" ? <p role="status">{t.settings.loading}</p>
+                        : reEmitDestinations === "failed" ? <p role="alert" className="text-destructive">{t.settings.destinationsFailed}</p>
+                        : reEmitDestinations.length === 0 ? <p role="status">{t.settings.noEnabledDestinations}</p>
+                        : (
+                          <label className="flex flex-wrap items-center gap-2">
+                            <span>{t.settings.reEmitDestination}</span>
+                            <select
+                              className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+                              disabled={reEmitting}
+                              value={reEmitDestinationId}
+                              onChange={(event) => setReEmitDestinationId(event.target.value === "" ? "" : Number(event.target.value))}
+                            >
+                              <option value="">{t.settings.reEmitEveryDestination}</option>
+                              {reEmitDestinations.map((destination) => (
+                                <option key={destination.id} value={destination.id}>{destination.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                       {reEmitError && <p className="text-destructive">{reEmitError}</p>}
                       <div className="flex gap-2">
-                        <Button size="sm" disabled={reEmitting} onClick={() => handleReEmit(connection.id)}>
+                        <Button size="sm" disabled={!canSend} onClick={() => handleReEmit(connection.id)}>
                           {t.settings.reEmitConfirm}
                         </Button>
                         <Button variant="outline" size="sm" disabled={reEmitting} onClick={() => setPendingReEmitId(null)}>

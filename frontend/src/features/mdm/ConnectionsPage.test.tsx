@@ -3,9 +3,12 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
-import { createConnection, deleteConnection, getProviders, listConnections, retireConnection, updateConnection } from "@/features/mdm/api";
+import { listDestinations } from "@/features/destinations/api";
+import type { Destination } from "@/features/destinations/types";
+import { createConnection, deleteConnection, getProviders, listConnections, reEmitConnection, retireConnection, updateConnection } from "@/features/mdm/api";
 import type { MdmConnection, ProviderInfo } from "@/features/mdm/types";
 import { en } from "@/i18n/en";
+import { de } from "@/i18n/de";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ConnectionsPage } from "./ConnectionsPage";
 
@@ -18,9 +21,12 @@ vi.mock("@/features/mdm/api", () => ({
   getProviders: vi.fn(),
   createConnection: vi.fn(),
   updateConnection: vi.fn(),
+  reEmitConnection: vi.fn(),
   retireConnection: vi.fn(),
   deleteConnection: vi.fn()
 }));
+vi.mock("@/features/destinations/api", () => ({ listDestinations: vi.fn() }));
+vi.mock("@/features/mdm/RunLogPanel", () => ({ RunLogPanel: () => null }));
 vi.mock("@/features/mdm/CollectionsPanel", () => ({ CollectionsPanel: ({ connection }: { connection: MdmConnection }) => <p>{`Collections of ${connection.name}`}</p> }));
 vi.mock("@/features/auth/store", () => ({ useHasPermission: () => may.write }));
 const row = (id: number, name: string) => ({
@@ -53,9 +59,9 @@ const edits = () => screen.getAllByRole<HTMLButtonElement>("button", { name: set
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const secret = () => screen.getByLabelText<HTMLInputElement>(/^Client secret/);
 const type = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } });
-async function open() {
+async function open(locale = "en") {
   may.write = true;
-  localStorage.setItem("locale", "en");
+  localStorage.setItem("locale", locale);
   render(<MemoryRouter><LocaleProvider><ConnectionsPage /></LocaleProvider></MemoryRouter>);
   await settle();
 }
@@ -82,6 +88,82 @@ it.each([
   expect(id).toBe(2);
   expect(sent).toMatchObject({ name: "Chicago", baseUrl: "https://chicago.example", sweepPageSize: 200 });
   expect(sent).not.toHaveProperty("credentials");
+});
+
+it.each(["success", "failure"])("holds Edit through the read after saving a connection (%s)", async (outcome) => {
+  await open();
+  await press(edits()[0]);
+  type(field(words.name), "Saved");
+  const saved = row(1, "Saved");
+  vi.mocked(updateConnection).mockResolvedValueOnce(saved);
+  let answer = () => {};
+  vi.mocked(listConnections).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    answer = () => outcome === "success" ? resolve([saved]) : reject(new Error("offline"));
+  }));
+  await press(button(words.saveChanges));
+  expect(edits()[0].disabled).toBe(true);
+  answer();
+  await settle();
+  if (outcome === "success") {
+    await press(edits()[0]);
+    expect(field(words.name).value).toBe("Saved");
+  } else {
+    expect(edits()[0].disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain(settings.staleConnections);
+  }
+});
+
+it.each([true, false])("deleting a connection closes only its own form (same row %s)", async (same) => {
+  await open();
+  await press(edits()[0]);
+  type(field(words.name), "Draft");
+  vi.mocked(listConnections).mockResolvedValueOnce([]);
+  await press(screen.getAllByRole("button", { name: settings.delete })[same ? 0 : 1]);
+  await press(button(settings.confirm));
+  if (same) {
+    expect(screen.queryByLabelText(words.name)).toBeNull();
+  } else {
+    expect(screen.queryByRole("button", { name: words.addConnectionButton })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(settings.connectionDeleted("Berlin"));
+    expect(field(words.name).value).toBe("Draft");
+    expect(button(words.saveChanges).disabled).toBe(true);
+  }
+});
+
+it.each([["en", en], ["de", de]] as const)("keeps re-emit off for failed and empty destination reads in %s", async (locale, t) => {
+  vi.mocked(listDestinations).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+  await open(locale);
+  const start = () => press(screen.getAllByRole("button", { name: t.settings.reEmit })[0]);
+  await start();
+  expect(screen.getByRole("alert").textContent).toBe(t.settings.destinationsFailed);
+  expect(button(t.settings.reEmitConfirm).disabled).toBe(true);
+  expect(screen.queryByText(t.settings.reEmitEveryDestination)).toBeNull();
+  await press(button(t.settings.cancel));
+  await start();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(t.settings.noEnabledDestinations)).toBeTruthy();
+  expect(button(t.settings.reEmitConfirm).disabled).toBe(true);
+  expect(reEmitConnection).not.toHaveBeenCalled();
+});
+
+it("ignores an older destination read and sends only to the selected enabled destination", async () => {
+  const selected = { id: 44, enabled: true, name: "North" } as Destination;
+  let late = () => {};
+  vi.mocked(listDestinations)
+    .mockImplementationOnce(() => new Promise((resolve) => { late = () => resolve([]); }))
+    .mockResolvedValueOnce([selected, { ...selected, id: 77, name: "South", enabled: false }]);
+  vi.mocked(reEmitConnection).mockResolvedValueOnce({ connectionId: 2, jobId: "re-emit", status: "syncing", started: true });
+  await open();
+  const start = screen.getAllByRole("button", { name: settings.reEmit });
+  await press(start[0]);
+  expect(button(settings.reEmitConfirm).disabled).toBe(true);
+  await press(start[1]);
+  late();
+  await settle();
+  expect(screen.queryByText("South")).toBeNull();
+  fireEvent.change(screen.getByLabelText(settings.reEmitDestination), { target: { value: "44" } });
+  await press(button(settings.reEmitConfirm));
+  expect(reEmitConnection).toHaveBeenCalledExactlyOnceWith(2, 44);
 });
 
 // While a save is on its way no other form can take its place: a late one would close that form over what was

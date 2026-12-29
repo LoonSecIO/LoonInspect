@@ -6300,6 +6300,11 @@ Devices page does not send it; a script or an AI client does.
 
 ## 39. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
 
+If you cannot edit a recently saved row, a row disappeared while you were typing, or the
+sections or re-emit destinations failed to load, [check the saved values and the destination
+list](settings-recovery.md) before retrying. Cancel re-emit if you cannot see the intended
+destination. **Every enabled destination** sends a copy to each one.
+
 Settings › Connections lists the connection as **Inactive**, the Last run column of its
 collections reads *Skipped* (*Never*, for one that has not run yet), and the Overview's
 status strip says *sweeps paused* for it.

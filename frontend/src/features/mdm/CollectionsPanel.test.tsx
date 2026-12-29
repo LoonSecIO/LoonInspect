@@ -92,7 +92,9 @@ it("keeps the rows when a re-read fails, says the list was not refreshed, and ta
   expect(alerts()).toEqual([words.errorRefreshing]);
   expect(screen.getByText("Groups")).toBeTruthy();
   answers.GET = () => [{ ...groups, enabled: false }];
-  await press(words.disable);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: words.disable }).disabled).toBe(true);
+  await press(words.retry);
+  expect(patches()).toHaveLength(1);
   expect(alerts()).toEqual([]);
   expect(screen.getByRole("button", { name: words.enable })).toBeTruthy();
 });
@@ -209,4 +211,127 @@ it.each([
   expect(edits().map((each) => each.disabled)).toEqual([false, false]);
   expect(screen.queryByText("That name is taken") !== null).toBe(how === "refused");
   expect(cancel()?.disabled).toBe(how === "refused" ? false : undefined);
+});
+
+it.each(["success", "failure"])("holds Edit through the read after saving a collection (%s)", async (outcome) => {
+  await open();
+  await pressEdit(0);
+  fireEvent.change(nameField(), { target: { value: "Saved" } });
+  let answer = () => {};
+  answers.GET = () => new Promise((resolve, reject) => {
+    answer = () => outcome === "success" ? resolve([{ ...groups, name: "Saved" }]) : reject(new Error("offline"));
+  });
+  await press(words.form.save);
+  expect(edits()[0].disabled).toBe(true);
+  answer();
+  await settle();
+  if (outcome === "success") {
+    await pressEdit(0);
+    expect(nameField().value).toBe("Saved");
+  } else {
+    expect(edits()[0].disabled).toBe(true);
+    expect(alerts()).toEqual([words.errorRefreshing]);
+  }
+});
+
+it("a collection poll from before a save cannot put the old row back", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  await open();
+  await press(words.runNow);
+  await pressEdit(0);
+  fireEvent.change(nameField(), { target: { value: "Saved" } });
+  let late = () => {};
+  answers.GET = () => new Promise((resolve) => { late = () => resolve([groups]); });
+  vi.advanceTimersByTime(3000);
+  await settle();
+  answers.GET = () => [{ ...groups, name: "Saved" }];
+  await press(words.form.save);
+  late();
+  await settle();
+  await pressEdit(0);
+  expect(nameField().value).toBe("Saved");
+});
+
+it("deleting the collection being edited closes its form", async () => {
+  await open();
+  await pressEdit(0);
+  await press(words.delete);
+  answers.GET = () => [];
+  await press(en.settings.confirm);
+  expect(screen.queryByLabelText(words.form.name)).toBeNull();
+  expect(screen.getByRole("button", { name: words.add })).toBeTruthy();
+});
+
+it("keeps unsaved text when a poll reports the collection was deleted elsewhere", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  await open();
+  await press(words.runNow);
+  await pressEdit(0);
+  fireEvent.change(nameField(), { target: { value: "Draft" } });
+  answers.GET = () => [];
+  vi.advanceTimersByTime(3000);
+  await settle();
+  expect(nameField().value).toBe("Draft");
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: words.form.save });
+  expect(save.disabled).toBe(true);
+  expect(alerts()).toEqual([words.collectionDeleted("Groups")]);
+  fireEvent.submit(save.form!);
+  expect(patches()).toEqual([]);
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+});
+
+it.each([["en", en], ["de", de]] as const)("blocks Add and Edit when Jamf sections cannot be read in %s", async (locale, t) => {
+  const c = t.collections;
+  answers.GET = () => [daily];
+  await open(locale);
+  answers.GET = down;
+  for (const action of [c.add, c.edit]) {
+    await press(action);
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: c.form.save });
+    expect(save.disabled).toBe(true);
+    expect(alerts()).toEqual([c.sectionsFailed]);
+    fireEvent.submit(save.form!);
+    await press(c.form.cancel);
+  }
+  expect(vi.mocked(apiRequest).mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  answers.GET = () => [];
+  await press(c.add);
+  expect(alerts()).toEqual([]);
+  expect(screen.getByText(c.noSections)).toBeTruthy();
+});
+
+it("a pending section read blocks a device sweep but leaves the group catalog available", async () => {
+  await open();
+  answers.GET = () => new Promise(() => {});
+  await press(words.add);
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: words.form.save });
+  expect(save.disabled).toBe(true);
+  fireEvent.change(screen.getByRole("combobox", { name: /^Kind/ }), { target: { value: "catalog" } });
+  expect(save.disabled).toBe(false);
+});
+
+it("does not open a collection's old enabled value during its toggle, even when another action finishes first", async () => {
+  const other = { ...groups, id: 8, name: "Other" };
+  answers.GET = () => [groups, other];
+  await open();
+  let answer = () => {};
+  answers.PATCH = () => new Promise(resolve => { answer = () => resolve({ ...groups, enabled: false }); });
+  fireEvent.click(screen.getAllByRole("button", { name: words.disable })[0]);
+  expect(edits()[0].disabled).toBe(true);
+  fireEvent.click(screen.getAllByRole("button", { name: words.runNow })[1]);
+  await settle();
+  expect(edits()[0].disabled).toBe(true);
+  await pressEdit(0);
+  expect(screen.queryByLabelText(words.form.name)).toBeNull();
+  answers.GET = () => [{ ...groups, enabled: false }, other];
+  answer();
+  await settle();
+  await pressEdit(0);
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: words.form.enabled }).checked).toBe(false);
+  const enable = () => screen.getByRole<HTMLButtonElement>("button", { name: words.enable });
+  expect(enable().disabled).toBe(true);
+  fireEvent.click(enable());
+  expect(patches()).toHaveLength(1);
+  await press(words.form.cancel);
+  expect(enable().disabled).toBe(false);
 });
