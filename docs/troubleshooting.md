@@ -4993,7 +4993,9 @@ app build, and backend build separate, and Copy includes all three.
 
 ### Missing macOS adoption or eligibility evidence
 
-Open Posture → macOS and select the reporting date in UTC. Counts carry the latest retained inventory forward for each Mac. The device history shows when Jamf reported each version and build. A blank interval before the first observation has no inventory evidence. Check that the collection reads Hardware and Operating System.
+In **Posture › macOS versions**, select the reporting date in UTC. Choose a version below the chart to filter the Macs for that day. The list wraps and scrolls inside the chart. Select **Group by macOS family** to combine patch releases, including separate families for 10.14 and 10.15. Choosing a bar segment sets both the day and the filter. Choose **All** to clear the version filter.
+
+Counts carry the latest retained inventory forward for each Mac. The device history shows when Jamf reported each version and build. A blank interval before the first observation has no inventory evidence. Check that the collection reads Hardware and Operating System.
 
 The release markers and hardware catalog use the [SOFA macOS feed maintained by Mac Admins Open Source](https://sofa.macadmins.io/). The SOFA timestamp identifies the local compatibility catalog used for the selected day. An administrator can refresh the catalog on the macOS page. Check outbound HTTPS to sofafeed.macadmins.io and write access to SOFA_CACHE_DIR if refresh fails. Historical days before the earliest retained catalog have unknown eligibility.
 

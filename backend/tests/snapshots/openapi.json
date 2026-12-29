@@ -22951,6 +22951,22 @@
           },
           {
             "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Family"
+            }
+          },
+          {
+            "in": "query",
             "name": "eligibility",
             "required": false,
             "schema": {

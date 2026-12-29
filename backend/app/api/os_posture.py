@@ -28,11 +28,18 @@ WHERE s.subject_kind='computer'
 """
 
 
+def version_family(version: str) -> str:
+    """macOS 10.x releases have separate families. Later versions use the major number."""
+    parts = version.split(".")
+    return ".".join(parts[:2]) if parts[0] == "10" else parts[0]
+
+
 @router.get("")
 async def adoption(
     day: date | None = None,
     target: int | None = Query(None, ge=1, le=999),
     version: str | None = None,
+    family: str | None = None,
     eligibility: str | None = None,
     page: int = Query(0, ge=0),
     db=Depends(get_db),
@@ -89,7 +96,12 @@ async def adoption(
     for item in sorted(devices.values(), key=lambda r: (r["hostname"] or "", r["id"])):
         patch, latest, compatible = assessment(item["version"], item["build"], item["model"], target_key, catalog)
         totals[compatible] += 1
-        if (version and version != (item["version"] or "unknown")) or (eligibility and eligibility != compatible):
+        installed = item["version"] or "unknown"
+        if (
+            (version and version != installed)
+            or (family and family != version_family(installed))
+            or (eligibility and eligibility != compatible)
+        ):
             continue
         matches.append(
             {
