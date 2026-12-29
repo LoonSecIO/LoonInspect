@@ -205,10 +205,27 @@ export const en = {
       sendBlockedOff: "Sharing is off, so there is nothing to send. Choose a tier under Participation first.",
       sendRequestFailed:
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
+      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be at work.
+      sendOutcomeUnknown:
+        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists each attempt with its time, trigger, outcome and error. A row alone does not mean an upload was tried: an attempt whose payload is null stopped before one. An exchange can still be at work after its row appears. Check docker compose logs app for a matching entry, if there is one.",
+      // #1396: an exchange is built from what the instance holds, so Send now waits until the page knows what that is.
+      sendWaitsExclusions: "Send now waits until the exclusions in the box are saved, so that nothing they cover is sent.",
+      sendWaitsStatus: "Send now waits until this page has confirmed what this instance holds.",
+      // #1396: a save with no answer can still be carried out, after the page has read the status again.
+      sendWaitsUnanswered:
+        "This page has no answer to a change made here, so this instance may still carry it out, over what is shown. Send now stays off until the page is reloaded. Wait a few minutes before you reload, then check the tier and the exclusions before you send.",
+      exclusionsUnsaved: "These exclusions are not saved, so they do not apply yet. They are saved when you leave the box.",
+      exclusionsSave: "Save the exclusions",
+      statusUnconfirmed:
+        "This page could not read what this instance holds after the last change or exchange. The choices shown here may be out of date, and sharing may be on. Read the status again, or choose a tier to set it.",
+      statusReadAgain: "Read again",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>
         `Failed at ${when} — ${host} accepted nothing. This is the row the exchange wrote to the share log; the payload below is what it tried to send.`,
+      // A withdrawal that still waits holds the upload back (#622): the row has a reason and no payload.
+      resultHeld: (when: string) =>
+        `Not uploaded: the attempt at ${when} stopped before it tried an upload, for the reason below. It wrote a row to the share log, with no payload.`,
       identityHeading: "Submission identity",
       identityHelp:
         "The random ID that lets LoonSec replace this tenant's previous snapshot instead of counting it twice. Resetting it severs the link to everything sent before.",
@@ -315,7 +332,7 @@ export const en = {
         loadFailed: "Could not load promoted applications."
       },
       logHeading: "Share log",
-      logHelp: "Every exchange attempt, with the verbatim payload the run assembled — byte-accurate history of what left this instance. A row marked revealsShed sent everything in its payload except the reveals. A row with tier ai is an AI call, naming the feature, the model asked for and the fields that left, never their contents; one naming fields but no model was written before the model was recorded. Retained for 90 days.",
+      logHelp: "Every exchange attempt, with the verbatim payload the run assembled — byte-accurate history of what left this instance. An attempt whose payload is null uploaded nothing: its outcome and error say what stopped it. A row marked revealsShed sent everything in its payload except the reveals. A row with tier ai is an AI call, naming the feature, the model asked for and the fields that left, never their contents; one naming fields but no model was written before the model was recorded. Retained for 90 days.",
       downloadLog: "Download (NDJSON)",
       loadFailed: "Could not load data-sharing settings.",
       saveFailed: "Could not save. Check your permissions and try again."

@@ -1155,7 +1155,40 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    unless `SHARING_ENDPOINT` is set, in `.env` or a hosted pod's template — and ends with
    how many times the run tried. **Send now**, in the same page's *Exactly what would be
    sent* box, runs an exchange on demand and shows the row it wrote, so each check below
-   can be proved fixed in a click instead of a day. To see who answers at that address
+   can be proved fixed in a click instead of a day. Where it says *No answer that could be
+   read came back, so whether the exchange was sent is not known* instead, the app answered
+   with an error of its own (HTTP 5xx), with a body that was cut short, or not at all. The
+   exchange may have run all the same, or still be running. **Download (NDJSON)** under
+   *Share log* lists each attempt at an exchange once it has got as far as an upload, or has
+   stopped before one. A row whose `trigger` is `manual` and whose `occurredAt` is after the
+   press is a manual attempt since then: this one, or one another administrator made. The row
+   does not say whose it is. A row alone does not mean an upload was tried. Read its `outcome`,
+   `payload` and `error`:
+   - `sent`: the collector accepted the upload.
+   - `failed` with a `payload`: the upload was tried, and `error` says how it ended.
+   - `failed` with `payload` `null`: no upload was tried. An earlier withdrawal of a
+     contribution receipt still waits and holds the upload back, and `error` begins
+     *Upload held* (§ *Contribution receipts*).
+   - `skipped_env`: no upload was tried, because `COMMUNITY_SHARING=false` is set. Only the
+     scheduled exchange writes this row; **Send now** is refused instead.
+
+   If **Send now** says the tier or exclusions changed, no inventory was sent. Let the
+   settings reload, check the participation tier and the saved list of exclusions, and
+   save any outstanding edits. Then preview the exchange before pressing **Send now**
+   again. A refusal adds no exchange row.
+
+   A row for an upload is also written before the rest of the exchange is done (the
+   vulnerability data it brings, the receipt, the patch-policy file), so an exchange can still
+   be at work after its row appears, and
+   **Send now** pressed again then is refused as already running. The app's log may hold a
+   matching entry for the request, which names the account and gives a time to compare:
+   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'`. That
+   entry is written only once the whole request has finished, so finding none does not mean
+   the request never arrived: it may still be running, or lie outside the window asked for.
+   *Last exchange* on the page shows the newest exchange of either kind, a scheduled one
+   included, so one that has not changed proves nothing either. Without a row and an entry
+   that match, whether this press sent an exchange stays unknown. To see who answers at
+   that address
    from inside the container — it sends `{}`, nothing of the fleet:
 
    ```bash
@@ -3489,6 +3522,35 @@ inventory sharing.
   log (`docker compose logs app`), with `operation` (`activate`, `rotate` or
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies
   or bearer/capability values.
+- **"This page could not read what this instance holds after the last change or
+  exchange…":** the page takes a new sharing status only when the instance is known to hold
+  it: from a read, or from the answer to one change that was out alone. It does not take the
+  answers to two changes that were out together (leaving the *Excluded bundle IDs* box for a
+  tier makes two: the box saves as it is left, and the tier saves on the click), or go by a
+  change or a **Send now** that failed, which may have been carried out before its answer
+  was lost. After either it reads the status again, and this sentence means that read
+  failed. While it shows, no tier is marked as chosen and **Send now** waits. What the
+  instance holds may differ from the cards: sharing may be on. **Read again** repeats the
+  read, and choosing a tier, Off included, saves that tier and shows the answer. Still
+  failing: `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'`.
+- **"These exclusions are not saved, so they do not apply yet…":** the *Excluded bundle IDs*
+  box holds a list the instance does not. That is so while a list is being typed, after a save
+  that failed (*Could not save…* is shown too), and after two saves of the box that the
+  instance handled in the other order, which leaves the older list in force. An exchange is
+  built from the list the instance holds, so **Send now** waits (*Send now waits until the
+  exclusions in the box are saved…*) until **Save the exclusions**, or leaving the box,
+  saves this one. The counts under the box are for the list in the box, saved or not.
+- **"This page has no answer to a change made here, so this instance may still carry it out, over
+  what is shown…":** a save of the tier or the exclusions ended without an answer (the connection
+  was lost, or something answered with HTTP 5xx, a proxy's 504 for one), and it asked for something
+  other than what the page has read since. The instance can still be at work on it, and no read can
+  tell that it will not finish. So **Send now** stays off in this browser tab, also after a visit to
+  another page. It comes back on when the tier and the exclusions in force are the ones that save
+  asked for, or with a reload. Wait a few minutes before you reload: the page then shows the list in
+  force at that moment, and no longer knows about the save.
+  `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'` lists the requests that
+  have finished, with the method, the time and the `status_code`. The scheduled exchange does not
+  wait for any of this: it uses the list that is stored when it runs.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in its
   place. The sidebar entry needs the same read, so it hides too once a reload fails, and
