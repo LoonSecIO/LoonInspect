@@ -18,6 +18,7 @@ from app.core.database import session_for_tenant
 from app.core.runs import LOCK_CATALOG, AcquisitionBusy
 from app.core.scheduling import ScheduleError, next_due
 from app.core.tenancy import OPERATIONAL_TENANT_ID
+from app.main import Jobs
 from app.mdm import collections
 from app.mdm.collections import apply_schedule, schedule_of
 from app.mdm.service import ConnectionSyncResult
@@ -498,8 +499,10 @@ async def test_a_run_whose_start_fails_is_not_held(db, connection, monkeypatch):
     assert not runs._held
 
 
-async def test_a_tick_whose_commit_is_answered_after_the_whole_stop_ends_quietly(db, connection, monkeypatch, caplog):
-    """The commit landed and its run was closed. The scheduler's shutdown cancels the tick that still waits for the answer."""
+@pytest.mark.parametrize("another", [None, "ahead of the scheduler's", "behind it"])
+async def test_a_tick_whose_commit_is_answered_after_the_whole_stop_ends_quietly(db, connection, monkeypatch, caplog, another):
+    """The commit landed and its run was closed. The scheduler's shutdown cancels the tick that still waits for the answer.
+    Somebody else's cancellation still escapes, though it comes in the same step of the loop."""
     (row,) = await due_rows(db, connection)
     ticks, reached, answer = [], asyncio.Event(), asyncio.Event()
 
@@ -518,18 +521,25 @@ async def test_a_tick_whose_commit_is_answered_after_the_whole_stop_ends_quietly
             monkeypatch.setattr(session, "commit", unanswered)
             await collections.tick_tenant(session, NOW)
 
-    scheduler = AsyncIOScheduler()
+    scheduler = AsyncIOScheduler(executors={"default": Jobs()})
     scheduler.add_job(tick, next_run_time=datetime.now(UTC))
     scheduler.start()
     await asyncio.wait_for(reached.wait(), 10)
     monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.1)
     scheduler.pause()
     assert [await runs.stop_held_runs(), await runs.stop_held_runs()] == [1, 0]
-    await runs.cancel_for_stop(scheduler.shutdown)
-    assert ticks[0].cancelling() == 3
+    loop = asyncio.get_running_loop()
+    if another == "ahead of the scheduler's":
+        loop.call_soon_threadsafe(ticks[0].cancel)
+    scheduler.shutdown()  # which it does on the loop's next step
+    if another == "behind it":
+        loop.call_soon_threadsafe(ticks[0].cancel)
+    await asyncio.sleep(0.01)
+    assert ticks[0].cancelling() == (4 if another else 3)
     answer.set()
-    await asyncio.wait_for(ticks[0], 5)
-    assert not [record for record in caplog.records if record.name.startswith("apscheduler") and record.levelname == "ERROR"]
+    await asyncio.wait([ticks[0]], timeout=5)
+    said = [record for record in caplog.records if record.name.startswith("apscheduler") and record.levelname == "ERROR"]
+    assert ticks[0].done() and bool(said) is bool(another)
     assert (await db.scalars(select(Run.status).where(Run.collection_id == row.id))).all() == ["interrupted"]
 
 
@@ -542,7 +552,7 @@ async def test_the_applications_stop_spends_no_turn_of_a_tick_waiting_in_its_cla
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as session:
             await collections.tick_tenant(session, NOW)
 
-    scheduler = AsyncIOScheduler()
+    scheduler = AsyncIOScheduler(executors={"default": Jobs()})
     scheduler.add_job(runs.ends_at_stop(tick), next_run_time=datetime.now(UTC))
     async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
         await other.execute(select(Collection.id).where(Collection.id == row.id).with_for_update(key_share=True))
@@ -553,7 +563,7 @@ async def test_the_applications_stop_spends_no_turn_of_a_tick_waiting_in_its_cla
         if answered != "after":
             await other.commit()
             await asyncio.sleep(0.05)
-        await runs.cancel_for_stop(scheduler.shutdown)
+        scheduler.shutdown()
         await other.commit()
         await asyncio.sleep(0.05)
     runs.allow_runs()

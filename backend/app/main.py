@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate
 from pathlib import Path
 
+from apscheduler.executors.asyncio import AsyncIOExecutor
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
@@ -136,7 +137,15 @@ configure_logging()
 
 logger = logging.getLogger(__name__)
 
-scheduler = AsyncIOScheduler(timezone=settings.sync_timezone)
+
+class Jobs(AsyncIOExecutor):
+    """The scheduler's executor. Its shutdown cancels the jobs still running, as part of the stop (`cancel_for_stop`)."""
+
+    def shutdown(self, wait: bool = True) -> None:
+        cancel_for_stop(lambda: super(Jobs, self).shutdown(wait))
+
+
+scheduler = AsyncIOScheduler(timezone=settings.sync_timezone, executors={"default": Jobs()})
 
 
 async def sign_in_tick() -> None:
@@ -836,7 +845,7 @@ async def _application_lifespan(app: FastAPI):
         scheduler.pause()
     await stop_held_runs()
     if scheduler.running:
-        await cancel_for_stop(scheduler.shutdown)
+        scheduler.shutdown()
         logger.info("scheduler stopped")
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
