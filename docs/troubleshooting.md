@@ -1172,6 +1172,11 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `skipped_env`: no upload was tried, because `COMMUNITY_SHARING=false` is set. Only the
      scheduled exchange writes this row; **Send now** is refused instead.
 
+   If **Send now** says the tier or exclusions changed, no inventory was sent. Let the
+   settings reload, check the participation tier and the saved list of exclusions, and
+   save any outstanding edits. Then preview the exchange before pressing **Send now**
+   again. A refusal adds no exchange row.
+
    A row for an upload is also written before the rest of the exchange is done (the
    vulnerability data it brings, the receipt, the patch-policy file), so an exchange can still
    be at work after its row appears, and

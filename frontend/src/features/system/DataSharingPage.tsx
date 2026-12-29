@@ -372,11 +372,12 @@ export function DataSharingPage() {
   }
 
   async function handleSend() {
+    if (!settings) return;
     setSending(true);
     setSendRefusal(null);
     try {
       setError(null);
-      const result = await taking(sendExchangeNow, (answer) => answer.settings);
+      const result = await taking(() => sendExchangeNow(settings.tier, draftGlobs()), (answer) => answer.settings);
       setSent(result.exchange);
       if (result.exchange.outcome === "sent") setSends((count) => count + 1);
       setPreview(null);

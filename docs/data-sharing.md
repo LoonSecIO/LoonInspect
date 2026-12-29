@@ -584,8 +584,7 @@ Semantics the server may rely on:
 Added 2026-09-12 ([#408](https://github.com/LoonSecIO/LoonInspect/issues/408)) for the
 operator who needs to know *now* whether an exchange works — a new pod, a changed
 endpoint, a corpus that should have arrived — rather than at the tenant's slot, which can
-be a day away. The request body and the contract are unchanged; what the button adds is
-around them.
+be a day away. The collector receives the same exchange format for scheduled and manual sends.
 
 - **The same code path.** Send now runs the exchange the scheduler runs: the same
   builder, the same 413 handling, the same share-log row, and the corpus import after it.
@@ -605,6 +604,10 @@ around them.
   exclusions that got no answer, where carrying that save out late would change what the page
   has read since: until the two agree, or the page is reloaded. The scheduled exchange does
   not wait for a person: at its slot it uses the list that is stored then.
+- **The page confirms its choice.** The local Send now request includes the displayed
+  tier and exclusions. The server compares both with the saved settings used to build
+  the exchange. A mismatch returns HTTP 409 before any inventory upload. The page
+  reads the current settings again. Older clients can still omit the request body.
 - **One at a time.** The scheduler and the button share a lock per tenant and neither
   waits on it: the scheduler skips a tenant whose send is in flight, and the button
   answers busy. Both would otherwise post, and both could reach the corpus import, which

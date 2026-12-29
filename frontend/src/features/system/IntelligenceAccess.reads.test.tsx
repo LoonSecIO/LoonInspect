@@ -78,6 +78,17 @@ describe("the paid panel's one read", () => {
 });
 
 describe("an operation that fails", () => {
+  it("explains an invalid license in the selected language without sending the file", async () => {
+    render(panel());
+    const field = await screen.findByLabelText(en.intelligence.activation);
+    fireEvent.change(field, { target: { value: '{"activation_secret": "invalid"}' } });
+    await press(en.intelligence.activate);
+    expect(screen.getByRole("alert").textContent).toBe(en.intelligence.invalidFile);
+    await press("to German");
+    expect(screen.getByRole("alert").textContent).toBe(de.intelligence.invalidFile);
+    expect(asked("POST /system/intelligence/activate")).toBe(0);
+  });
+
   it("leaves the status as it was, and is worded in the language the page is in when the server sent no sentence", async () => {
     answers["POST /system/intelligence/refresh"] = () => { throw new Error("no answer"); };
     render(panel());

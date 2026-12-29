@@ -449,6 +449,20 @@ describe("an exchange is built from what the instance holds, so Send now waits u
     await loaded();
   }
 
+  it("passes the confirmed tier and exclusion list to Send now and rereads after a refusal", async () => {
+    await opened({ tier: "keys", excludeGlobs: ["private.*"] });
+    send();
+    expect(waiting.find((item) => item.key === SEND)?.json).toEqual({ tier: "keys", excludeGlobs: ["private.*"] });
+    const detail = "Check the saved tier and exclusions.";
+    await settle(SEND, 0, { fail: new ApiError(409, detail) });
+    expect(screen.getByText(detail)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+    instance.excludeGlobs = ["other.*"];
+    await handle(READ);
+    expect(box().value).toBe("other.*");
+    expect(received).toEqual([]);
+  });
+
   it("is not asked for while the exclusions it was pressed over are being saved, and what it then sends is built with them", async () => {
     await opened({ tier: "keys", excludeGlobs: [] });
     leaveBoxWith("com.acme.*");
