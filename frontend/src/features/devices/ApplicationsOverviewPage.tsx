@@ -41,7 +41,27 @@ export function ApplicationsOverviewPage() {
   const [params] = useSearchParams();
   const scope = params.get("deviceScope") ?? JSON.stringify(defaultScope);
   if (params.get("plan")) return <Navigate replace to={patchPlanHref(params)} />;
-  return <InstalledApplications key={scope} deviceScope={scope} />;
+  return (
+    <section className="space-y-4">
+      <EditDeviceFilter scope={scope} />
+      <InstalledApplications key={scope} deviceScope={scope} />
+    </section>
+  );
+}
+
+function EditDeviceFilter({ scope }: { scope: string }) {
+  const [params, setParams] = useSearchParams();
+  const { locale } = useLocale();
+  return <details className="space-y-2">
+    <summary className="cursor-pointer text-sm font-medium text-primary">{inventoryCopy[locale].edit}</summary>
+    <DeviceScopeBuilder value={scope} onChange={value => {
+      const next = new URLSearchParams(params);
+      next.set("deviceScope", value);
+      next.delete("plan");
+      next.delete("page");
+      setParams(next);
+    }} />
+  </details>;
 }
 
 function InstalledApplications({ deviceScope }: { deviceScope: string }) {
@@ -128,13 +148,7 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
   }
 
   return (
-    <section className="space-y-4">
-      <details className="space-y-2">
-        <summary className="cursor-pointer text-sm font-medium text-primary">{c.edit}</summary>
-        <DeviceScopeBuilder value={deviceScope} onChange={value => {
-          const next = new URLSearchParams(searchParams); next.set("deviceScope", value); next.delete("plan"); next.delete("page"); setSearchParams(next);
-        }} />
-      </details>
+    <>
       <InventoryPanel title={current ? t.applications.total(current.response.total) : c.appFilters}
         hint={current && corpusLine(t, locale, current.response.corpusAsOf, current.response.corpusRelease)}
         actions={<details className="text-sm"><summary className="cursor-pointer text-primary">{c.definition}</summary>
@@ -239,7 +253,7 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
             setSearchParams(next, { state: location.state });
           }} />
       </div>
-    </section>
+    </>
   );
 }
 

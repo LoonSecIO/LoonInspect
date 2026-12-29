@@ -12,7 +12,7 @@ type AIStatus = { available: boolean; reason: string | null; providers: { provid
 type Proposal = { outcome: "proposed" | "unsupported" | "unusable"; scope: DeviceScope | null; detail: string;
   matchedDevices?: number; warnings: string[]; provider: string; model: string; reportedModel?: string };
 
-export function ScopeProposal({ scope, onLoad }: { scope: DeviceScope; onLoad: (scope: DeviceScope) => void }) {
+export function ScopeProposal({ scope, onLoad }: { scope: DeviceScope; onLoad: (scope: DeviceScope, button: HTMLButtonElement) => void }) {
   const { locale } = useLocale();
   const c = scopeEditorCopy[locale].propose;
   const plan = planCopy[locale];
@@ -76,7 +76,7 @@ export function ScopeProposal({ scope, onLoad }: { scope: DeviceScope; onLoad: (
         {proposal.scope && <>
           {proposal.matchedDevices !== undefined && <p className="text-sm font-medium">{c.matched(proposal.matchedDevices)}</p>}
           <details><summary className="cursor-pointer text-sm">{c.json}</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-3 text-xs">{JSON.stringify(proposal.scope, null, 2)}</pre></details>
-          <Button variant="outline" onClick={() => { onLoad(proposal.scope!); setProposal(undefined); }}>{c.load}</Button>
+          <Button variant="outline" onClick={event => { onLoad(proposal.scope!, event.currentTarget); setProposal(undefined); }}>{c.load}</Button>
         </>}
         <p className="text-xs text-muted-foreground">{proposal.provider} · {proposal.reportedModel || proposal.model} · {c.review}</p>
       </div>}

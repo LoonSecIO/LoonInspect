@@ -75,7 +75,7 @@ export function DeviceFilter({ value, canEdit, onChange, locale, reported, retry
         {applied && <button type="button" className="text-sm underline underline-offset-4" onClick={() => { toggle.current?.focus(); onChange(undefined); }}>{copy.macsClear}</button>}
       </div>
       {open && canEdit && (
-        <DeviceScopeBuilder reported={reported} retry={retry} key={scope} value={scope} onChange={(next) => onChange(appliedScope(new URLSearchParams({ deviceScope: next })))} />
+        <DeviceScopeBuilder reported={reported} retry={retry} value={scope} onChange={(next) => onChange(appliedScope(new URLSearchParams({ deviceScope: next })))} />
       )}
     </>
   );
