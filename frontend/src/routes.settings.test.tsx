@@ -34,7 +34,7 @@ vi.mock("@/features/ai/AISettingsPage", () => ({ AISettingsPage: () => <p>page /
 vi.mock("@/features/ai/AIActivityPage", () => ({ AIActivityPage: () => <p>page /settings/ai/activity</p> }));
 vi.mock("@/features/mcp/McpSettingsPage", () => ({ McpSettingsPage: () => <p>page /settings/ai-connections</p> }));
 vi.mock("@/features/system/DataSharingPage", () => ({ DataSharingPage: () => <p>page /settings/data-sharing</p> }));
-vi.mock("@/features/system/IntelligenceAccessPage", () => ({ IntelligenceAccessPage: () => <p>page /settings/intelligence-access</p> }));
+vi.mock("@/features/system/IntelligenceAccessPage", () => ({ INTELLIGENCE_ACCESS_SECTION: "intelligence-access" }));
 vi.mock("@/features/accounts/AccountsPage", () => ({ AccountsPage: () => <p>page /settings/accounts</p> }));
 vi.mock("@/features/tokens/ApiTokensPage", () => ({ ApiTokensPage: () => <p>page /settings/api-tokens</p> }));
 vi.mock("@/features/accounts/MyAccountPage", () => ({ MyAccountPage: () => <p>page /settings/my-account</p> }));
@@ -55,8 +55,6 @@ type Role = keyof typeof ROLES;
 
 const settings = navigationItems.find(item => item.labelKey === "settings");
 const DECLARED = (settings?.children ?? []).map(child => child.to);
-/** Intelligence Access is listed only while its store says the page has something to show.
- *  These tests hold that answer at yes, so the list is decided by role and switch alone. */
 const ANSWERING = new Set(["intelligenceAccess"]);
 const flags = (ai: boolean) => new Set(ai ? ["ai_features"] : []);
 const listed = (role: Role, ai: boolean) =>
@@ -107,7 +105,21 @@ afterEach(() => {
 });
 
 describe("a saved Settings link", () => {
-  it("the route table holds the thirteen Settings addresses the list declares, and no other", () => {
+  it("opens Intelligence Access under Data Sharing, keeping the query and replacing the old history entry", () => {
+    open(["/settings/connections", "/settings/intelligence-access?from=bookmark"], "admin");
+    expect(screen.getByRole("status").textContent).toBe("/settings/data-sharing?from=bookmark#intelligence-access");
+    expect(page()).toBe("/settings/data-sharing");
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(page()).toBe("/settings/connections");
+  });
+
+  it("the old Intelligence Access address still requires SYSTEM_READ", () => {
+    open(["/settings/intelligence-access"], "viewer");
+    expect(screen.getByRole("status").textContent).toBe("/settings/data-sharing#intelligence-access");
+    expect(page()).toBeNull();
+  });
+
+  it("the route table holds the Settings list and the Intelligence Access redirect", () => {
     const paths: string[] = [];
     const walk = (node: ReactNode) => Children.forEach(node, child => {
       if (!isValidElement<{ path?: string; children?: ReactNode }>(child)) return;
@@ -116,7 +128,7 @@ describe("a saved Settings link", () => {
     });
     walk(AppRoutes());
     const routed = paths.filter(path => path.startsWith("settings/")).map(path => "/" + path).sort();
-    expect(routed).toEqual([...DECLARED].sort());
+    expect(routed).toEqual([...DECLARED, "/settings/intelligence-access"].sort());
     expect(routed).toHaveLength(13);
     // Six top-level entries, as in 1.8. Grouping happens inside Settings and adds none.
     expect(navigationItems.map(item => item.labelKey)).toEqual(["overview", "ask", "devices", "patchPlans", "posture", "settings"]);

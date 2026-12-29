@@ -387,9 +387,12 @@ describe("the device filter editor in German (#1163)", () => {
   ] as const)("says why AI is unavailable in the plan's own sentence (%s, %s)", async (locale, reason, line) => {
     answer({ ai: { available: false, reason, providers: [] } });
     setup(locale);
-    const link = await screen.findByRole("link", { name: locale === "de" ? "KI-Einstellungen" : "AI settings" });
-    expect(link.getAttribute("href")).toBe("/settings/ai");
-    expect(link.parentElement!.textContent).toBe(line);
+    // The settings link is already present while the availability request is pending.
+    await waitFor(() => {
+      const link = screen.getByRole("link", { name: locale === "de" ? "KI-Einstellungen" : "AI settings" });
+      expect(link.getAttribute("href")).toBe("/settings/ai");
+      expect(link.parentElement!.textContent).toBe(line);
+    });
   });
 
   it("says it is checking the AI services, and that they could not be reached, in each language", async () => {

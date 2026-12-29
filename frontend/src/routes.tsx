@@ -1,7 +1,7 @@
 import { GroupDetailPage } from "@/features/smartGroups/GroupDetailPage";
 import { AttributeDetail } from "@/features/attributes/AttributeDetail";
 import { AttributesPage } from "@/features/attributes/AttributesPage";
-import { Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { App } from "@/App";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { MyAccountPage } from "@/features/accounts/MyAccountPage";
@@ -27,7 +27,7 @@ import { ChangeTrackingPage } from "@/features/changes/ChangeTrackingPage";
 import { ConnectionsPage } from "@/features/mdm/ConnectionsPage";
 import { FeatureFlagsPage } from "@/features/settings/FeatureFlagsPage";
 import { DataSharingPage } from "@/features/system/DataSharingPage";
-import { IntelligenceAccessPage } from "@/features/system/IntelligenceAccessPage";
+import { INTELLIGENCE_ACCESS_SECTION } from "@/features/system/IntelligenceAccessPage";
 import { AIActivityPage } from "@/features/ai/AIActivityPage";
 import { AISettingsPage } from "@/features/ai/AISettingsPage";
 import { ApiTokensPage } from "@/features/tokens/ApiTokensPage";
@@ -45,6 +45,14 @@ import { LegacyFindingsLink, LegacyPolicyLink, VulnerabilitiesLanding, Vulnerabi
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
 import { SupportPage } from "@/features/support/SupportPage";
 import { NotFoundPage } from "@/features/errors/NotFoundPage";
+
+/** An address that was a page of its own before the page became a section of another (#1396). It opens
+ *  that page at the section, keeps what the address carried after its `?`, and leaves no entry of
+ *  its own in the history, so Back does not land on it and bounce forward again. */
+function MovedTo({ page, section }: { page: string; section: string }) {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: page, search, hash: `#${section}` }} replace />;
+}
 
 export function AppRoutes() {
   return (
@@ -137,8 +145,8 @@ export function AppRoutes() {
           {/* History remains readable with inference disabled; the live panel explains that state. */}
           <Route path="settings/ai/activity" element={<AIActivityPage />} />
           <Route path="settings/data-sharing" element={<DataSharingPage />} />
-          <Route path="settings/intelligence-access" element={<IntelligenceAccessPage />} />
         </Route>
+        <Route path="settings/intelligence-access" element={<MovedTo page="/settings/data-sharing" section={INTELLIGENCE_ACCESS_SECTION} />} />
         {/* SYSTEM_READ like data-sharing: the page reads the switches and the
             provider table for anyone with it, and hides Send without SYSTEM_WRITE,
             which is what the backend's POST gate requires.

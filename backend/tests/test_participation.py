@@ -173,7 +173,7 @@ def test_the_panels_words_ship_with_their_step_through():
     step = " ".join(section.split("\n## ", 1)[0].split())
 
     assert 'intelligenceAccess: "Intelligence Access"' in page and 'title: "Community contribution"' in page
-    assert "Settings › Intelligence Access › Community contribution says why" in participation.HELD
+    assert "Settings › Data Sharing › Intelligence Access › Community contribution says why" in participation.HELD
     assert "(participation.error on GET /api/system/data-sharing)" in participation.HELD
     assert participation.HELD.startswith("Upload held: sharing was switched off earlier")
     assert '"Upload held: sharing was switched off earlier…"' in step

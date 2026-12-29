@@ -138,21 +138,22 @@ describe("visibleNavigation", () => {
     });
   });
 
-  describe("Settings › Intelligence Access (#622, #706)", () => {
-    /** What `intelligenceStore` hands the tree when the page has something for this reader: the paid preview,
-     *  contribution receipts, or a case to withdraw (its own tests pin which answers those are). */
-    const OFFERED: ReadonlySet<string> = new Set(["intelligenceAccess"]);
-
-    it("is listed only where the store says the page answers, right after Data Sharing", () => {
-      expect(settingsChildren(visibleNavigation(EVERYTHING, NO_FLAGS))).not.toContain("intelligenceAccess");
-      const children = settingsChildren(visibleNavigation(EVERYTHING, NO_FLAGS, OFFERED)) ?? [];
-      expect(children[children.indexOf("dataSharing") + 1]).toBe("intelligenceAccess");
+  describe("Intelligence Access in Data Sharing (#1396)", () => {
+    it("has no separate entry: no permission, flag or answering data brings one back", () => {
+      const everyFlag: ReadonlySet<string> = new Set(["ai_features", "intelligenceAccess", "agent", "vulnerabilities"]);
+      const everyAnswer: ReadonlySet<string> = new Set(["corpus", "intelligenceAccess"]);
+      for (const permissions of [VIEWER, AUDITOR, [PERMISSIONS.SYSTEM_READ], [PERMISSIONS.TOKEN_CREATE], EVERYTHING]) {
+        const listed = settingsChildren(visibleNavigation(permissions, everyFlag, everyAnswer)) ?? [];
+        expect(listed).not.toContain("intelligenceAccess");
+      }
+      const addresses = settings(navigationItems)?.children?.map((child) => child.to) ?? [];
+      expect(addresses).not.toContain("/settings/intelligence-access");
     });
 
-    it("still needs SYSTEM_READ, and no feature flag can list it", () => {
-      expect(settingsChildren(visibleNavigation(VIEWER, NO_FLAGS, OFFERED))).not.toContain("intelligenceAccess");
-      const flagged: ReadonlySet<string> = new Set(["intelligenceAccess"]);
-      expect(settingsChildren(visibleNavigation(EVERYTHING, flagged, SILENT))).not.toContain("intelligenceAccess");
+    it("Data Sharing, which holds Intelligence Access, still needs SYSTEM_READ and follows no data", () => {
+      const OFFERED: ReadonlySet<string> = new Set(["intelligenceAccess"]);
+      expect(settingsChildren(visibleNavigation(VIEWER, NO_FLAGS, OFFERED))).not.toContain("dataSharing");
+      expect(settingsChildren(visibleNavigation([PERMISSIONS.SYSTEM_READ], NO_FLAGS, SILENT))).toContain("dataSharing");
     });
   });
 
@@ -225,8 +226,7 @@ describe("Settings, grouped (#1247)", () => {
   const declared = () => settings(navigationItems)?.children ?? [];
   const shape = (runs: ReturnType<typeof navRuns>) => runs.map((run) => [run.group, run.items.map((item) => item.labelKey)]);
 
-  // The 1.8 destinations, by address: thirteen entries, each with its gate. Grouping may
-  // reorder them. It never adds, drops, re-addresses or re-gates one.
+  // Each destination keeps its own gate when the list groups it.
   /** The six top-level entries of 1.8. Grouping happens inside Settings and adds none. */
   const TOP_LEVEL = ["overview", "ask", "devices", "patchPlans", "posture", "settings"];
   const DESTINATIONS = [
@@ -240,7 +240,6 @@ describe("Settings, grouped (#1247)", () => {
     ["/settings/data-sharing", P.SYSTEM_READ, null],
     ["/settings/destinations", P.DESTINATION_READ, null],
     ["/settings/feature-flags", P.FEATURE_FLAG_WRITE, null],
-    ["/settings/intelligence-access", P.SYSTEM_READ, "intelligenceAccess"],
     ["/settings/my-account", null, null],
     ["/settings/support", P.DEVICE_READ, null]
   ];
@@ -263,7 +262,7 @@ describe("Settings, grouped (#1247)", () => {
     expect(shape(navRuns(all))).toEqual([
       ["data", ["connections", "changeTracking", "destinations"]],
       ["ai", ["ai", "aiActivity", "aiConnections"]],
-      ["sharing", ["dataSharing", "intelligenceAccess"]],
+      ["sharing", ["dataSharing"]],
       ["access", ["accounts", "apiTokens", "myAccount"]],
       ["system", ["featureFlags", "support"]]
     ]);

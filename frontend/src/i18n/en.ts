@@ -81,9 +81,9 @@ export const en = {
     notEnabled: "Feed licenses are disabled here. Ask the instance administrator to check INTELLIGENCE_ACCESS, VULN_RELEASE_RETENTION and VULN_TENANT_SELECTION.",
     // Data sharing's link to this page names the routes on here (#706).
     pointer: {
-      paid: "Activate a vulnerability feed license without sharing inventory in",
-      receipts: "Contribution receipts, which a consenting exchange earns, have their own page:",
-      both: "Manage feed licenses and contribution receipts in"
+      paid: "Feed licenses have their own section, last on this page:",
+      receipts: "Contribution receipts, which a consenting exchange earns, have their own section, last on this page:",
+      both: "Feed licenses and contribution receipts have their own section, last on this page:"
     },
     state: "Last reported access", credential: "Stored credential", present: "Present (redacted)", none: "Not available",
     until: "Updates authorized until", attempt: "Last update attempt", refresh: "Last completed feed refresh",
@@ -95,6 +95,8 @@ export const en = {
     disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the license credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
     recovery: "Stopping locally keeps downloaded intelligence and does not cancel the license. A lost activation or rotation response may require a new activation from support.",
     loadFailed: "Intelligence access could not be loaded. Reload or contact support.", failed: "The access operation failed. Retry or contact support.",
+    // #1396: this page sent an exchange after the status above was read, or may have, and the panel does not read again for it.
+    sentSince: "Since the status above was read, Send now on this page sent an exchange, or got no readable answer to one, and an exchange can select another corpus. The selected corpus and its source date shown here may be the ones before it. Reload the page to read them again.",
     states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", complimentary: "Complimentary", cancelled: "Cancelled, current term remains",
       grace: "Renewal grace", extended: "Staff extension", expired: "Expired", revoked: "Revoked",
       credential_invalid: "Credential invalid or retired", disconnected: "Licensed updates stopped locally", unknown: "Unknown" },
@@ -127,7 +129,7 @@ export const en = {
     }
   },
   submissionCases: {
-    // #623: Settings › Intelligence Access, the organization's cases; the dialog's words are `submissions`.
+    // #623: Settings › Data Sharing › Intelligence Access, the organization's cases; the dialog's words are `submissions`.
     // #687: the list's scope is this organization; "this instance" only where the instance itself acts (what it clears, the answer it gave).
     title: "Coverage requests and match reports",
     description: "Cases this organization sent with Request coverage or Report an incorrect match, newest first. Private to this organization: only its administrators see them, and the key each case travels under is never shown.",
@@ -163,7 +165,7 @@ export const en = {
     sharing: {
       // Sharing describes uploads; paid intelligence is a separate opt-in surface (#622).
       pageDescription:
-        "These controls govern community inventory contributions. A consenting exchange may return vulnerability intelligence. Paid intelligence access, where enabled, is separate, has its own page, and does not require sharing.",
+        "These controls govern community inventory contributions. A consenting exchange may return vulnerability intelligence. Paid intelligence access, where enabled, is separate, has its own section at the end of this page, and does not require sharing.",
       envLocked:
         "COMMUNITY_SHARING=false is set in the environment — the .env file beside docker-compose.yml. Nothing is shared while it is set, whatever is chosen below. A choice made here is recorded and takes effect once that line is removed and the container restarted (docker compose up -d).",
       readOnlyRole:
@@ -178,7 +180,7 @@ export const en = {
         "Daily pseudonymous inventory keys with install counts. Never answers requests for app names — contributes prevalence signal only.",
       tierOff: "Off",
       tierOffHelp:
-        "Stops community inventory uploads. Paid access, when enabled, is managed separately above.",
+        "Stops community inventory uploads. Paid access, when enabled, is managed separately, in the last section of this page.",
       disclosureHeading: "What is shared",
       disclosureShared:
         "Shared daily, per tenant: content-hash keys of installed applications with install counts, OS version-and-build tuples, hardware model-and-architecture tuples, the pseudonymous submission ID below, and this container's build version. Counts are summed across devices before anything leaves — never per-device rows.",
@@ -205,10 +207,27 @@ export const en = {
       sendBlockedOff: "Sharing is off, so there is nothing to send. Choose a tier under Participation first.",
       sendRequestFailed:
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
+      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be at work.
+      sendOutcomeUnknown:
+        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists each attempt with its time, trigger, outcome and error. A row alone does not mean an upload was tried: an attempt whose payload is null stopped before one. An exchange can still be at work after its row appears. Check docker compose logs app for a matching entry, if there is one.",
+      // #1396: an exchange is built from what the instance holds, so Send now waits until the page knows what that is.
+      sendWaitsExclusions: "Send now waits until the exclusions in the box are saved, so that nothing they cover is sent.",
+      sendWaitsStatus: "Send now waits until this page has confirmed what this instance holds.",
+      // #1396: a save with no answer can still be carried out, after the page has read the status again.
+      sendWaitsUnanswered:
+        "This page has no answer to a change made here, so this instance may still carry it out, over what is shown. Send now stays off until the page is reloaded. Wait a few minutes before you reload, then check the tier and the exclusions before you send.",
+      exclusionsUnsaved: "These exclusions are not saved, so they do not apply yet. They are saved when you leave the box.",
+      exclusionsSave: "Save the exclusions",
+      statusUnconfirmed:
+        "This page could not read what this instance holds after the last change or exchange. The choices shown here may be out of date, and sharing may be on. Read the status again, or choose a tier to set it.",
+      statusReadAgain: "Read again",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>
         `Failed at ${when} — ${host} accepted nothing. This is the row the exchange wrote to the share log; the payload below is what it tried to send.`,
+      // A withdrawal that still waits holds the upload back (#622): the row has a reason and no payload.
+      resultHeld: (when: string) =>
+        `Not uploaded: the attempt at ${when} stopped before it tried an upload, for the reason below. It wrote a row to the share log, with no payload.`,
       identityHeading: "Submission identity",
       identityHelp:
         "The random ID that lets LoonSec replace this tenant's previous snapshot instead of counting it twice. Resetting it severs the link to everything sent before.",
@@ -315,7 +334,7 @@ export const en = {
         loadFailed: "Could not load promoted applications."
       },
       logHeading: "Share log",
-      logHelp: "Every exchange attempt, with the verbatim payload the run assembled — byte-accurate history of what left this instance. A row marked revealsShed sent everything in its payload except the reveals. A row with tier ai is an AI call, naming the feature, the model asked for and the fields that left, never their contents; one naming fields but no model was written before the model was recorded. Retained for 90 days.",
+      logHelp: "Every exchange attempt, with the verbatim payload the run assembled — byte-accurate history of what left this instance. An attempt whose payload is null uploaded nothing: its outcome and error say what stopped it. A row marked revealsShed sent everything in its payload except the reveals. A row with tier ai is an AI call, naming the feature, the model asked for and the fields that left, never their contents; one naming fields but no model was written before the model was recorded. Retained for 90 days.",
       downloadLog: "Download (NDJSON)",
       loadFailed: "Could not load data-sharing settings.",
       saveFailed: "Could not save. Check your permissions and try again."
@@ -1953,7 +1972,7 @@ export const en = {
     excluded: (bundleId: string, pattern: string) => `${bundleId} matches “${pattern}” on this organization's data-sharing exclusion list.`,
     override: "Send this one case anyway: a one-time override. The exclusion list stays as it is.",
     permission: "I give permission to send this one case only, for internal investigation and improving the intelligence. Publishing a private app's identity needs separate permission. This changes no ongoing consent and earns no updates.",
-    send: "Send", close: "Close", state: (word: string) => `Case state: ${word}`, follow: "Follow this case under Settings › Intelligence Access.",
+    send: "Send", close: "Close", state: (word: string) => `Case state: ${word}`, follow: "Follow this case under Settings › Data Sharing › Intelligence Access.",
     failed: "The request failed, and this instance gave no reason. Try again: a repeated Send reaches the same open case, never a second one. If it keeps failing, read docker compose logs app.",
     // Report an incorrect match (#623): one finding of a `covered` build, sent with the release that produced it.
     reportMatch: "Report an incorrect match", findingLabel: "The finding that does not apply to this build",
