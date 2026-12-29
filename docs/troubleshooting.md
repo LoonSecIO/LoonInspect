@@ -2972,7 +2972,9 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 ## 18. "Posture is not in my sidebar, or Vulnerabilities lists nothing"
 
 **Current findings refused a device filter.** Read the reason on the page before
-trying again. Even on a new bookmark, **Clear device filter** removes just that
+trying again. If a saved department or building asks for a Jamf connection,
+choose a current one in this organization and reselect the department or building.
+Even on a new bookmark, **Clear device filter** removes just that
 restriction. It can bring in Macs from other connections. To preserve the intended
 population, [check the message and correct the filter](findings-recovery.md)
 before exporting. Reloading sends the same filter again.

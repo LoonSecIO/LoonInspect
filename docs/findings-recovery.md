@@ -26,6 +26,7 @@ leaves the filter in the address. No unfiltered result replaces it.
 | --- | --- |
 | The device filter is invalid. | Look for missing conditions or a link cut short in transit. Rebuild the filter or clear it. |
 | The device filter could not be applied. | A long filter may exceed the limit. Clear it and rebuild with fewer conditions. |
+| Select a Jamf connection in this organization for the department or building. | The saved connection is unavailable here. Choose a current Jamf connection and reselect the department or building. If the editor is unavailable, choose **Clear device filter** and rebuild the filter before exporting. |
 | Inventory attribute unavailable. | Check the attribute's registry key, connection and collection quarantine. |
 | Contains requires a string inventory attribute. | Use an exact comparison or **Unknown** for non-text values. |
 | The EA regular expression is invalid. | Check brackets and escapes, or use a literal substring. |

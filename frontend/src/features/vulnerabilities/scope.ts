@@ -15,6 +15,10 @@ export function readFailure(error: unknown, scope: string | undefined): ReadFail
       return detail.some(item => Array.isArray(item?.loc) && item.loc.includes("deviceScope"))
         ? { refused: null } : "failed";
     }
+    // A saved department or building can outlive its Jamf connection.
+    if (message === "Select a Jamf connection in this organization for the department or building.") {
+      return { refused: message };
+    }
     if (!message || /device filter|inventory attribute|regular expression/i.test(message)) return { refused: message };
   }
   if ((error.status === 408 || error.status === 503) && message && /regex|regular expression/i.test(message)) {

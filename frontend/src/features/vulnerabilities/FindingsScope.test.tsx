@@ -158,6 +158,7 @@ it("offers no builder without device:read, and still shows and clears a filter t
 });
 
 const invalid = "The device filter is invalid. Check each condition or clear the filter and try again.";
+const unavailableJamf = "Select a Jamf connection in this organization for the department or building.";
 const refused = (query: CatalogQuery) => {
   if (query.deviceScope !== undefined) throw new ApiError(422, invalid);
   return answer(query);
@@ -202,6 +203,28 @@ it.each(["en", "de"] as const)("shows one refusal for five reads and keeps the s
   expect(screen.queryByText(invalid)).toBeNull();
 });
 
+it("treats only the scoped Jamf unit refusal as a filter error", () => {
+  const error = new ApiError(422, unavailableJamf);
+  expect(readFailure(error, SCOPE)).toEqual({ refused: unavailableJamf });
+  expect(readFailure(error, undefined)).toBe("failed");
+  expect(readFailure(new ApiError(422, "The Jamf connection name is too long."), SCOPE)).toBe("failed");
+});
+
+it.each(["department", "building"])("keeps a bookmarked %s filter until the reader clears its unavailable Jamf connection", async field => {
+  const scope = JSON.stringify({ match: "all", rules: [{ field, operator: "is", value: "7", unitConnectionId: 42 }] });
+  open(["device:read"], `${PAGE}?vuln=kev&deviceScope=${encodeURIComponent(scope)}`, query => {
+    if (query.deviceScope) throw new ApiError(422, unavailableJamf);
+    return answer(query);
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(unavailableJamf);
+  expect(asked().every(query => query.deviceScope === scope)).toBe(true);
+  expect(address().get("deviceScope")).toBe(scope);
+  fireEvent.click(screen.getByRole("button", { name: short.macsClear }));
+  expect(await screen.findByText(short.coverage("30", "301", false))).toBeTruthy();
+  expect(Object.fromEntries(address())).toEqual({ vuln: "kev" });
+  expect(screen.queryByText(unavailableJamf)).toBeNull();
+});
+
 it("names a refused deviceScope field even where the server sends no sentence", async () => {
   const validation = (field: string) => new ApiError(422, "String should have at most 12000 characters", { detail: [{ loc: ["query", field] }] });
   expect(readFailure(validation("q"), SCOPE)).toBe("failed");
@@ -214,6 +237,7 @@ it("names a refused deviceScope field even where the server sends no sentence", 
 });
 
 it.each([
+  [422, unavailableJamf],
   [408, "The regex device filter exceeded the database time limit. Simplify the expression or select a narrower Jamf connection and retry."],
   [503, "The database is still preparing other regex filters. Try again in a few seconds."],
 ] as const)("shows a %s refused only on By app without hiding another band's error", async (status, reason) => {
