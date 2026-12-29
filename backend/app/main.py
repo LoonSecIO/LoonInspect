@@ -846,6 +846,7 @@ async def _application_lifespan(app: FastAPI):
     await stop_held_runs()
     if scheduler.running:
         scheduler.shutdown()
+        await asyncio.sleep(0)  # it does so on the loop's next step, and `allow_runs` below must come after it
         logger.info("scheduler stopped")
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
