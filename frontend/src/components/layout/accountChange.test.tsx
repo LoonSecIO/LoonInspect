@@ -171,7 +171,8 @@ it("the last person's answers that arrive after they left are drawn for nobody",
   gate = new Promise((resolve) => { release = resolve; });
   openTheTab();
   await signIn("admin");
-  expect(reads()).toEqual(READS);
+  // The sign-out button can render before the sidebar starts its reads. Keep their replies held.
+  await waitFor(() => expect(reads()).toEqual(READS));
   await signOut();
   await signIn("held-admin");
   await waitFor(() => expect(address()).toBe("/settings/my-account"));
