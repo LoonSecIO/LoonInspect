@@ -39,6 +39,7 @@ export interface HostDetection {
 }
 
 export interface TestRequest {
+  savedKeyUpdatedAt?: string;
   expectedModel?: string;
   ollamaPolicy?: OllamaPolicy | null;
   provider: Provider;
@@ -72,6 +73,7 @@ export interface TestResponse {
 }
 
 export interface ModelsRequest {
+  savedKeyUpdatedAt?: string;
   provider: Provider;
   hostReach?: HostReach;
   baseUrl: string;

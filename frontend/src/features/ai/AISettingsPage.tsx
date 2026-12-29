@@ -682,6 +682,15 @@ export function AISettingsPage() {
     }
   }
 
+  const stored = saved[provider];
+  // A background read can update the Saved pill without replacing the draft.
+  const savedKey = stored?.hasKey && stored.baseUrl === baseUrl && !apiKey.trim() && provider !== "apple_fm"
+    && (!ollamaPolicy || stored.ollamaPolicy)
+    ? draftRevision : null;
+  const testCredentials = savedKey
+    ? { savedKeyUpdatedAt: savedKey, hostReach: stored?.hostReach ?? undefined }
+    : { apiKey: apiKey.trim() || undefined };
+
   async function handleLoadModels() {
     if (!providers || loadingModels) return;
     const entry = providers.entries.find((e) => e.provider === provider);
@@ -693,7 +702,7 @@ export function AISettingsPage() {
         provider,
         hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
         baseUrl,
-        apiKey: apiKey.trim() || undefined
+        ...testCredentials
       });
       if (read !== modelReads.current) return;
       setLoaded(result);
@@ -737,7 +746,11 @@ export function AISettingsPage() {
     setPreviewing(identity);
     setPreview(undefined);
     try {
-      const found = await previewSelection({ provider, baseUrl, model, ollamaPolicy, apiKey: apiKey.trim() || undefined });
+      const found = await previewSelection({
+        provider, baseUrl, model, ollamaPolicy,
+        hostReach: endpointReach(providers?.entries.find(e => e.provider === provider), detection, stored, baseUrl),
+        ...testCredentials
+      });
       const text = `${found.model ? `${found.model} · ` : ""}${previewReason(found.reason, de)}.`;
       land({ result: found, line: (found.reason === "discovery_failed" ? failed : came)(text) });
     } catch (e) {
@@ -764,7 +777,7 @@ export function AISettingsPage() {
         hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
         baseUrl,
         model,
-        apiKey: apiKey.trim() ? apiKey.trim() : undefined,
+        ...testCredentials,
         prompt,
         reasoningEffort: effortToSend(provider, reasoningEffort)
       });
@@ -838,7 +851,6 @@ export function AISettingsPage() {
   // server judges the URL and the key rule exactly as Send does. What it saves is the card
   // the page is on, and `followOffer` keeps that one of the cards the row shows — so a Save
   // pressed after a Remove cannot quietly write back the settings the Remove took off.
-  const stored = saved[provider];
   const validWindow = !windowTokens || (
     /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
   );
@@ -1257,7 +1269,7 @@ export function AISettingsPage() {
         </label>
         <div ref={buttons} tabIndex={-1} className="flex flex-wrap items-center gap-3 outline-none md:col-span-2">
           <Button className={BUSY} disabled={!canSend} aria-describedby={sendBlock && !sending ? "ai-send-block" : undefined} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
-            {sending ? t.ai.sending : t.ai.send}
+            {sending ? t.ai.sending : savedKey ? de ? "Mit gespeichertem Schlüssel testen" : "Test with saved key" : t.ai.send}
           </Button>
           <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-describedby={!canSave ? "ai-save-block" : undefined} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
             {savingConfig && !confirmRemove ? t.ai.saving : t.ai.save}

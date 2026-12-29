@@ -31,6 +31,7 @@ class AITestIn(BaseModel):
     provider: Provider
     # Omitted means the card's default: docker_desktop for a host-local entry,
     # custom otherwise. Reserved values are refused by name (400).
+    saved_key_updated_at: AwareDatetime | None = None
     expected_model: ModelName | None = None
     ollama_policy: OllamaPolicy | None = None
     host_reach: HostReach | None = None
@@ -69,6 +70,7 @@ class AITestOut(BaseModel):
 
 
 class AIModelsIn(BaseModel):
+    saved_key_updated_at: AwareDatetime | None = None
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     provider: Provider

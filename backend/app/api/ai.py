@@ -13,7 +13,7 @@ both is the whole security story and is not to be reshuffled:
 3. the adapter dials through its one bounded door, and whatever it says is bounded
    in turn.
 
-The key travels browser → this process → the endpoint and nowhere else: it is not
+A key comes from the request or the matching saved card and goes only to that endpoint. It is never
 logged, not audited, not echoed. Every model call in this product is made here in
 Python, never by the browser (Kyle, 2026-09-05).
 
@@ -68,6 +68,7 @@ from app.core.ai_configs import (
     list_configs,
     save_config,
     saved_config,
+    saved_test_key,
 )
 from app.core.ai_usage import RETENTION_DAYS, accepted, recorder, usage_report
 from app.core.audit import AuditAction, audit
@@ -343,6 +344,28 @@ async def host(db: AsyncSession = Depends(get_db)) -> HostDetectionOut:
     )
 
 
+async def _test_key(db: AsyncSession, payload: AITestIn | AIModelsIn) -> str | None:
+    """A draft may borrow a saved key only for the exact card the operator saw."""
+    _bounded_key(payload.api_key)
+    if payload.saved_key_updated_at is None:
+        return payload.api_key
+    if payload.api_key is not None or payload.provider is Provider.apple_fm:
+        raise HTTPException(422, "Choose either a new API key or the saved key for this provider.")
+    key = await saved_test_key(
+        db,
+        payload.provider,
+        payload.base_url.strip().rstrip("/"),
+        payload.host_reach,
+        payload.saved_key_updated_at,
+        discovery=isinstance(payload, (AITestIn, OllamaPreviewIn)) and payload.ollama_policy is not None,
+    )
+    if not key:
+        raise HTTPException(
+            409, "The saved key does not match this endpoint or the card changed. Reload Settings › AI or enter a new key."
+        )
+    return key
+
+
 @router.post(
     "/models",
     response_model=AIModelsOut,
@@ -351,9 +374,9 @@ async def host(db: AsyncSession = Depends(get_db)) -> HostDetectionOut:
 async def list_endpoint_models(payload: AIModelsIn, db: AsyncSession = Depends(get_db)) -> AIModelsOut:
     """What the endpoint says it serves, to fill the model field's suggestions. A POST
     because the body carries the key; nothing is stored."""
-    _bounded_key(payload.api_key)
+    api_key = await _test_key(db, payload)
     wire, base_url, destination, host_header = await judged_endpoint(
-        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
+        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(api_key)
     )
 
     # The gate, declared honestly: nothing of the fleet leaves, and the row says so.
@@ -364,7 +387,15 @@ async def list_endpoint_models(payload: AIModelsIn, db: AsyncSession = Depends(g
 
     started = time.monotonic()
     try:
-        models = await list_models(wire, base_url, payload.api_key, host_header=host_header, transport=transport_override)
+        models = await list_models(wire, base_url, api_key, host_header=host_header, transport=transport_override)
+        if (
+            payload.saved_key_updated_at
+            and api_key
+            and any(api_key in item.id or api_key in (item.label or "") for item in models)
+        ):
+            raise AdapterError(
+                "malformed", "The endpoint returned a credential in its model list. Check the service and rotate the key."
+            )
     except AdapterError as exc:
         latency_ms = int((time.monotonic() - started) * 1000)
         audit(
@@ -412,11 +443,11 @@ async def list_endpoint_models(payload: AIModelsIn, db: AsyncSession = Depends(g
     dependencies=[Depends(require(Permission.SYSTEM_WRITE))],
 )
 async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -> AITestOut:
-    _bounded_key(payload.api_key)
+    api_key = await _test_key(db, payload)
     _effort_accepted(payload.provider, payload.reasoning_effort)
     _model_accepted(payload.provider, payload.model)
     wire, base_url, destination, host_header = await judged_endpoint(
-        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
+        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(api_key)
     )
     if payload.provider is Provider.apple_fm:
         # Apple's three requirements, judged for the endpoint this test names against the measurement
@@ -434,9 +465,11 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
         base=base_url,
         destination=destination,
         host=host_header,
-        key=payload.api_key,
+        key=api_key,
         transport=transport_override,
     )
+    if payload.saved_key_updated_at and payload.ollama_policy and api_key and api_key in str(selection):
+        raise HTTPException(502, "The endpoint returned a credential during discovery. Check the service and rotate the key.")
     model = selected(selection)
     if payload.ollama_policy and payload.expected_model and payload.expected_model != model:
         raise HTTPException(409, "The loaded model changed. Preview the selection again before sending the test.")
@@ -461,7 +494,8 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
         base_url=base_url,
         model=model,
         prompt=payload.prompt,
-        api_key=payload.api_key,
+        api_key=api_key,
+        guard_key_echo=payload.saved_key_updated_at is not None,
         reasoning_effort=payload.reasoning_effort,
         max_tokens=payload.max_tokens,
         host_header=host_header,
@@ -843,11 +877,11 @@ async def ai_activity_live(db: AsyncSession = Depends(get_db)):
 @router.post("/ollama/preview", dependencies=[Depends(require(Permission.SYSTEM_WRITE))])
 async def preview_ollama(payload: OllamaPreviewIn, db: AsyncSession = Depends(get_db)):
     await _flag_or_409(db, "ollama_model_selection")
-    _bounded_key(payload.api_key)
+    api_key = await _test_key(db, payload)
     _, base, destination, host = await judged_endpoint(
-        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
+        payload.provider, payload.host_reach, payload.base_url, carries_key=bool(api_key)
     )
-    return await select_model(
+    selection = await select_model(
         db,
         provider=payload.provider,
         pinned=payload.model,
@@ -855,7 +889,10 @@ async def preview_ollama(payload: OllamaPreviewIn, db: AsyncSession = Depends(ge
         base=base,
         destination=destination,
         host=host,
-        key=payload.api_key,
+        key=api_key,
         transport=transport_override,
         preview=True,
     )
+    if payload.saved_key_updated_at and payload.ollama_policy and api_key and api_key in str(selection):
+        raise HTTPException(502, "The endpoint returned a credential during discovery. Check the service and rotate the key.")
+    return selection

@@ -359,6 +359,18 @@
           },
           "provider": {
             "$ref": "#/components/schemas/Provider"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -503,6 +515,18 @@
               }
             ],
             "title": "Reasoningeffort"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -10287,6 +10311,18 @@
           },
           "provider": {
             "$ref": "#/components/schemas/Provider"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [

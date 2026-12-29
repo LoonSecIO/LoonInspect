@@ -3152,7 +3152,7 @@ export const en = {
     saveFailed: "Could not update the consent.",
     // Saved cards — what the Changes Prompt bar dials. The key is never read back, so
     // the field says one is there instead of showing it.
-    keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
+    keySaved: "Leave blank to keep the saved key. Tests and model requests use it only at the saved address.",
     unsavedPill: "Unsaved changes",
     testedDraft: "This test used settings that were unsaved when you sent it.",
     savedPill: "Saved",

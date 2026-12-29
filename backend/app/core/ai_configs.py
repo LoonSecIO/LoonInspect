@@ -25,7 +25,7 @@ from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.providers import Provider, effective_reach
+from app.ai.providers import HostReach, Provider, effective_reach
 from app.models.schema import AIProviderConfig
 
 # The order the cards are shown in, and the order a feature falls back through when it
@@ -89,6 +89,24 @@ async def saved_config(db: AsyncSession, provider: Provider, *, lock: bool = Fal
         query = query.with_for_update()
     row = (await db.execute(query)).one_or_none()
     return SavedConfig(*row) if row is not None else None
+
+
+async def saved_test_key(
+    db: AsyncSession, provider: Provider, base_url: str, reach: HostReach | None, revision: datetime, *, discovery: bool
+) -> str | None:
+    """Decrypt only the key for the exact saved destination, within the current tenant."""
+    if provider is Provider.apple_fm:
+        return None
+    query = select(AIProviderConfig.api_key_encrypted).where(
+        AIProviderConfig.provider == provider.value,
+        AIProviderConfig.base_url == base_url,
+        AIProviderConfig.updated_at == revision,
+        func.coalesce(AIProviderConfig.host_reach, effective_reach(provider, None)) == effective_reach(provider, reach),
+    )
+    # Ollama discovery uses sibling paths outside /v1. Only loaded-model cards authorized those.
+    if discovery:
+        query = query.where(func.jsonb_typeof(AIProviderConfig.ollama_policy) == "object")
+    return await db.scalar(query)
 
 
 async def get_config(db: AsyncSession, provider: Provider) -> AIProviderConfig | None:

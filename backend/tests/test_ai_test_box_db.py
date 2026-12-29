@@ -485,3 +485,46 @@ async def test_a_listing_failure_is_reported_not_raised(client, db, clean, endpo
         assert private not in response.text
         assert private not in caplog.text
         assert private not in repr(rows[0].payload)
+
+
+async def test_saved_key_only_works_at_the_same_revision_url_and_reach(clean, db, client, endpoint):
+    from app.ai.providers import Provider
+    from app.core.ai_configs import delete_config
+    from app.models.schema import AIUsageAttempt
+
+    await _switches(db, flag=True, consent=True)
+    path = "/api/system/ai/configs/openai_compatible"
+    card = {"baseUrl": "https://router.example.com/v1", "hostReach": "custom", "model": "tool-model", "apiKey": KEY}
+    try:
+        saved = await client.put(path, json=card)
+        assert saved.status_code == 200 and KEY not in saved.text
+        body = _body(baseUrl=card["baseUrl"], hostReach="custom", model="tool-model", savedKeyUpdatedAt=saved.json()["updatedAt"])
+        response = await client.post("/api/system/ai/test", json=body)
+        assert response.json()["outcome"] == "answered" and KEY not in response.text
+        assert endpoint.requests[0].headers["Authorization"] == f"Bearer {KEY}"
+        endpoint.body = {"data": [{"id": "tool-model"}]}
+        listed = await client.post("/api/system/ai/models", json=body)
+        assert listed.json()["models"][0]["id"] == "tool-model" and KEY not in listed.text
+        assert endpoint.requests[1].headers["Authorization"] == f"Bearer {KEY}"
+        for override in ({"baseUrl": card["baseUrl"] + "/other"}, {"hostReach": "docker_desktop"}, {"provider": "anthropic"}):
+            refused = await client.post("/api/system/ai/test", json=body | override)
+            assert refused.status_code == 409 and KEY not in refused.text
+        conflict = await client.post("/api/system/ai/test", json=body | {"apiKey": "another"})
+        assert conflict.status_code == 422
+        discovery = await client.post("/api/system/ai/test", json=body | {"ollamaPolicy": {}})
+        assert discovery.status_code == 409 and len(endpoint.requests) == 2
+        endpoint.body = {"data": [{"id": KEY}]}
+        reflected = await client.post("/api/system/ai/models", json=body)
+        assert reflected.json()["error"]["kind"] == "malformed" and KEY not in reflected.text
+        echo_time = datetime.now(UTC)
+        endpoint.body = REPLY | {"model": KEY}
+        reflected = await client.post("/api/system/ai/test", json=body)
+        assert reflected.json()["outcome"] == "error" and KEY not in reflected.text
+        attempts = await db.scalars(select(AIUsageAttempt.reported).where(AIUsageAttempt.finished_at >= echo_time))
+        assert KEY not in attempts.all()
+        updated = await client.put(path, json=card | {"model": "other-model"})
+        assert updated.status_code == 200
+        assert (await client.post("/api/system/ai/test", json=body)).status_code == 409
+        assert len(endpoint.requests) == 4
+    finally:
+        await delete_config(db, Provider.openai_compatible)

@@ -3043,7 +3043,7 @@ export const de: Translations = {
     loadFailed: "Die KI-Seite konnte nicht geladen werden.",
     saveFailed: "Die Einwilligung konnte nicht geändert werden.",
     keySaved:
-      "Ein Schlüssel ist gespeichert – leer lassen, um ihn zu behalten. Senden und Modelle laden verwenden nur einen hier eingegebenen Schlüssel.",
+      "Leer lassen, um den gespeicherten Schlüssel zu behalten. Tests und Modellabfragen verwenden ihn nur an der gespeicherten Adresse.",
     unsavedPill: "Ungespeicherte Änderungen",
     testedDraft: "Beim Senden dieses Tests waren die verwendeten Einstellungen noch nicht gespeichert.",
     savedPill: "Gespeichert",

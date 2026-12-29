@@ -2520,6 +2520,14 @@ and a page reload. Report the connection's `id`, the row from
 
 
 ## 13. "Settings › AI is missing, or says AI features are off"
+**Testing a saved endpoint in 1.11.0.** Open its card under **Settings › AI**. Leave
+the API key blank, enter a short prompt and select **Test with saved key**. **Load
+models** can also use that key. The server checks the saved address and revision.
+If another administrator changed the card, reload the page. If you changed the
+address, enter the key for that address. Typing a new key tests it without replacing
+the saved one until you choose **Save**. AI features and AI-inference consent are
+required for the test.
+
 
 One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
 **AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address

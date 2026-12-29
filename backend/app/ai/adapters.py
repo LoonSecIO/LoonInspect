@@ -217,6 +217,8 @@ class CompletionRequest:
         default=None, repr=False, compare=False
     )
     request_deadline: asyncio.Timeout | None = field(default=None, repr=False, compare=False)
+    # A test using the stored key returns provider text verbatim to a browser.
+    guard_key_echo: bool = False
 
 
 @dataclass(frozen=True)
@@ -1093,6 +1095,16 @@ async def _complete_unmetered(
         req.request_deadline.reschedule(None)
     logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
     result = parse_response(wire, _json_or_raise(reply, wire))
+    # Refuse before Activity can record the provider's model field or the log can name its refusal category.
+    if (
+        req.guard_key_echo
+        and req.api_key
+        and any(
+            req.api_key in (value or "")
+            for value in (result.model, result.content, result.reasoning, result.finish_reason, result.refusal_category)
+        )
+    ):
+        raise AdapterError("malformed", "The endpoint returned a credential in its reply. Check the service and rotate the key.")
     if result.outcome == OUTCOME_REFUSED:
         # A 200 that answers nothing, so the line names the next check. The category is a
         # bare token; nothing the model wrote reaches the log.
