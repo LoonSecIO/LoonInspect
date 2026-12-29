@@ -1157,12 +1157,22 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    read came back, so whether the exchange was sent is not known* instead, the app answered
    with an error of its own (HTTP 5xx), with a body that was cut short, or not at all. The
    exchange may have run all the same, or still be running. **Download (NDJSON)** under
-   *Share log* lists each exchange once its upload has been tried, with the time, the
-   `trigger` and how the upload went. A row whose `trigger` is `manual` and whose
-   `occurredAt` is after the press is a manual exchange since then: this one, or one another
-   administrator sent. The row does not say whose it is. The row is also written before the
-   rest of the exchange is done (the vulnerability data it brings, the receipt, the
-   patch-policy file), so an exchange can still be at work after its row appears, and
+   *Share log* lists each attempt at an exchange once it has got as far as an upload, or has
+   stopped before one. A row whose `trigger` is `manual` and whose `occurredAt` is after the
+   press is a manual attempt since then: this one, or one another administrator made. The row
+   does not say whose it is. A row alone does not mean an upload was tried. Read its `outcome`,
+   `payload` and `error`:
+   - `sent`: the collector accepted the upload.
+   - `failed` with a `payload`: the upload was tried, and `error` says how it ended.
+   - `failed` with `payload` `null`: no upload was tried. An earlier withdrawal of a
+     contribution receipt still waits and holds the upload back, and `error` begins
+     *Upload held* (§ *Contribution receipts*).
+   - `skipped_env`: no upload was tried, because `COMMUNITY_SHARING=false` is set. Only the
+     scheduled exchange writes this row; **Send now** is refused instead.
+
+   A row for an upload is also written before the rest of the exchange is done (the
+   vulnerability data it brings, the receipt, the patch-policy file), so an exchange can still
+   be at work after its row appears, and
    **Send now** pressed again then is refused as already running. The app's log may hold a
    matching entry for the request, which names the account and gives a time to compare:
    `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'`. That
@@ -3489,7 +3499,18 @@ inventory sharing.
   instance handled in the other order, which leaves the older list in force. An exchange is
   built from the list the instance holds, so **Send now** waits (*Send now waits until the
   exclusions in the box are saved…*) until **Save the exclusions**, or leaving the box,
-  saves this one.
+  saves this one. The counts under the box are for the list in the box, saved or not.
+- **"This page has no answer to a change made here, so this instance may still carry it out, over
+  what is shown…":** a save of the tier or the exclusions ended without an answer (the connection
+  was lost, or something answered with HTTP 5xx, a proxy's 504 for one), and it asked for something
+  other than what the page has read since. The instance can still be at work on it, and no read can
+  tell that it will not finish. So **Send now** stays off in this browser tab, also after a visit to
+  another page. It comes back on when the tier and the exclusions in force are the ones that save
+  asked for, or with a reload. Wait a few minutes before you reload: the page then shows the list in
+  force at that moment, and no longer knows about the save.
+  `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'` lists the requests that
+  have finished, with the method, the time and the `status_code`. The scheduled exchange does not
+  wait for any of this: it uses the list that is stored when it runs.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
   panel's place. The panel reads its status once, when the page opens. A read that failed is not
@@ -3606,8 +3627,9 @@ This build earns, stores, redeems and withdraws receipts.
   receipt had already expired or was unknown to the service, so nothing was left to
   withdraw.
 - **"Upload held: sharing was switched off earlier…"** appears as a failed share-log row
-  with no payload; nothing left the box. Sharing was turned back on before the service
-  acknowledged the earlier withdrawal. The withdrawal must land first, or it could cancel
+  with no payload; no upload was tried, and nothing of the inventory left the box. **Send now**
+  shows the same row as *Not uploaded: the attempt at … stopped before it tried an upload*.
+  Sharing was turned back on before the service acknowledged the earlier withdrawal. The withdrawal must land first, or it could cancel
   the receipt the new upload earns. The *Community contribution* panel it names shows the
   reason as its last error sentence (`participation.error`), and so does the container
   log's `contribution withdrawal not acknowledged` line:

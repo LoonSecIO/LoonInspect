@@ -195,9 +195,11 @@ export const de: Translations = {
       sendRequestFailed:
         "Der Austausch konnte nicht gestartet werden. Laden Sie die Seite neu und versuchen Sie es erneut; schlägt es weiter fehl, nennt docker compose logs app den Grund.",
       sendOutcomeUnknown:
-        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“ listet den Upload jedes Austauschs mit Zeit, Auslöser (trigger) und Ergebnis auf; ein Austausch kann noch arbeiten, nachdem seine Zeile erschienen ist. Prüfen Sie docker compose logs app auf einen passenden Eintrag, falls es einen gibt.",
+        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“ listet jeden Versuch mit Zeit, Auslöser (trigger), Ergebnis (outcome) und Fehler (error) auf. Eine Zeile allein bedeutet nicht, dass ein Upload versucht wurde: Ein Versuch, dessen payload null ist, endete vorher. Ein Austausch kann noch arbeiten, nachdem seine Zeile erschienen ist. Prüfen Sie docker compose logs app auf einen passenden Eintrag, falls es einen gibt.",
       sendWaitsExclusions: "„Jetzt senden“ wartet, bis die Ausschlüsse im Feld gespeichert sind, damit nichts gesendet wird, was sie abdecken.",
       sendWaitsStatus: "„Jetzt senden“ wartet, bis diese Seite bestätigt hat, was diese Instanz gespeichert hat.",
+      sendWaitsUnanswered:
+        "Diese Seite hat auf eine hier vorgenommene Änderung keine Antwort, daher kann diese Instanz sie noch ausführen und das hier Gezeigte überschreiben. „Jetzt senden“ bleibt aus, bis die Seite neu geladen wird. Warten Sie vor dem Neuladen einige Minuten, und prüfen Sie dann Stufe und Ausschlüsse, bevor Sie senden.",
       exclusionsUnsaved: "Diese Ausschlüsse sind nicht gespeichert und gelten daher noch nicht. Sie werden gespeichert, wenn Sie das Feld verlassen.",
       exclusionsSave: "Ausschlüsse speichern",
       statusUnconfirmed:
@@ -207,6 +209,8 @@ export const de: Translations = {
         `Um ${when} an ${host} gesendet. Das ist die Zeile, die der Austausch ins Freigabeprotokoll geschrieben hat: Die Payload unten hat diese Instanz verlassen — keine Vorschau.`,
       resultFailed: (when: string, host: string) =>
         `Um ${when} fehlgeschlagen — ${host} hat nichts angenommen. Das ist die Zeile, die der Austausch ins Freigabeprotokoll geschrieben hat; die Payload unten ist das, was er zu senden versuchte.`,
+      resultHeld: (when: string) =>
+        `Nicht hochgeladen: Der Versuch um ${when} endete, bevor er einen Upload versuchte; der Grund steht unten. Er hat eine Zeile ohne Payload ins Freigabeprotokoll geschrieben.`,
       identityHeading: "Übermittlungsidentität",
       identityHelp:
         "Die Zufalls-ID, mit der LoonSec den vorherigen Snapshot dieses Tenants ersetzt, statt ihn doppelt zu zählen. Ein Zurücksetzen trennt die Verbindung zu allem zuvor Gesendeten.",
@@ -307,7 +311,7 @@ export const de: Translations = {
         loadFailed: "Hochgestufte Anwendungen konnten nicht geladen werden."
       },
       logHeading: "Freigabeprotokoll",
-      logHelp: "Jeder Austauschversuch mit der wörtlichen Payload, die der Lauf zusammengestellt hat — byte-genaue Historie dessen, was diese Instanz verlassen hat. Eine mit revealsShed markierte Zeile hat alles aus ihrer Payload gesendet außer den Reveals. Eine Zeile mit tier ai ist ein KI-Aufruf und nennt die Funktion, das angefragte Modell und die Felder, die die Instanz verlassen haben, nie deren Inhalt; nennt sie Felder, aber kein Modell, wurde sie geschrieben, bevor das Modell erfasst wurde. 90 Tage aufbewahrt.",
+      logHelp: "Jeder Austauschversuch mit der wörtlichen Payload, die der Lauf zusammengestellt hat — byte-genaue Historie dessen, was diese Instanz verlassen hat. Ein Versuch, dessen payload null ist, hat nichts hochgeladen: outcome und error sagen, was ihn aufgehalten hat. Eine mit revealsShed markierte Zeile hat alles aus ihrer Payload gesendet außer den Reveals. Eine Zeile mit tier ai ist ein KI-Aufruf und nennt die Funktion, das angefragte Modell und die Felder, die die Instanz verlassen haben, nie deren Inhalt; nennt sie Felder, aber kein Modell, wurde sie geschrieben, bevor das Modell erfasst wurde. 90 Tage aufbewahrt.",
       downloadLog: "Herunterladen (NDJSON)",
       loadFailed: "Datenfreigabe-Einstellungen konnten nicht geladen werden.",
       saveFailed: "Speichern fehlgeschlagen. Berechtigungen prüfen und erneut versuchen."

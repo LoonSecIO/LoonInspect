@@ -595,11 +595,16 @@ around them.
 - **It refuses in words and writes nothing** when nothing can be attempted:
   `COMMUNITY_SHARING=false` (the day's `skipped_env` row stays the only record of the
   override), an `off` tier, or an exchange already running for the tenant.
+- **A withdrawal that still waits is not a refusal.** It is tried first. Where the service does
+  not acknowledge it, the attempt ends there: it writes a failed row with no payload, no upload
+  is tried, and the page says *Not uploaded* with the reason.
 - **It waits for the exclusions.** The exchange is built from the stored list, never from
   what the page shows, so the button is off while a change of tier, exclusions or submission
   UUID is still being saved, while the box holds a list that is not stored, and while the
-  page could not confirm what is stored. The scheduled exchange does not wait for a person:
-  at its slot it uses the list that is stored then.
+  page could not confirm what is stored. It is off as well after a save of the tier or the
+  exclusions that got no answer, where carrying that save out late would change what the page
+  has read since: until the two agree, or the page is reloaded. The scheduled exchange does
+  not wait for a person: at its slot it uses the list that is stored then.
 - **One at a time.** The scheduler and the button share a lock per tenant and neither
   waits on it: the scheduler skips a tenant whose send is in flight, and the button
   answers busy. Both would otherwise post, and both could reach the corpus import, which
@@ -614,14 +619,17 @@ around them.
 
 ## The share log
 
-Every exchange writes one tenant-scoped row recording **exactly what left the box**:
+Every attempt at an exchange writes one tenant-scoped row recording **exactly what left the box**:
 timestamp, tier, what started it (`scheduled`, or `manual` for a [Send now](#send-now)),
 endpoint, outcome (sent / failed / skipped-by-env), the request payload
-the run assembled (verbatim JSON — this is the point; reveals especially; a failed row
-with no payload is an upload held back until a receipt withdrawal is acknowledged), the
+the run assembled (verbatim JSON — this is the point; reveals especially), the
 `revealsShed` and `promotionsShed` markers below, the response's request list, and on a failure the reason,
 as a sentence naming the host and what it answered. Rows older than 90 days are
 pruned on write.
+
+A row with no payload is an attempt that stopped before an upload was tried. A failed one is
+an upload held back until a receipt withdrawal is acknowledged; a skipped-by-env one is the
+override at work. Neither is evidence that inventory was sent, or that anyone tried to.
 
 - Read + download: `AUDIT_READ` (the auditor role exists precisely for "prove to me
   what this thing does").
