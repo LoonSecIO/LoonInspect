@@ -374,7 +374,6 @@ async def run_one_collection(
             await db.refresh(connection)
             await db.commit()
             paused = _paused_reason(connection.id, connection.provider, connection.is_active, connection.retired_at)
-            attempted = not paused
             if paused:
                 result = ConnectionSyncResult(connection_id=connection.id, ok=False, error=paused, collection_id=collection.id)
             elif collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT):
@@ -389,6 +388,7 @@ async def run_one_collection(
                     fence_write(db)
                     await db.commit()
                 await set_sync_status(db, connection, SyncStatus.syncing)
+                attempted = True
                 if connection.provider == MdmProvider.addigy.value:
                     result = await sweep_addigy_connection(db, connection, trigger=trigger, collection_id=collection.id, run=run)
                 else:
@@ -405,6 +405,7 @@ async def run_one_collection(
                         run=run,
                     )
             else:
+                attempted = True
                 result = await run_jamf_catalog(db, connection, trigger=trigger, collection_id=collection.id, run=run)
             # Refused, as the sweep's observations are, when the run has been reclaimed: the one
             # that replaced it can have recorded a newer outcome.
@@ -437,19 +438,14 @@ async def run_one_collection(
                 }
             await db.commit()
         except RunReclaimed as exc:
-            # The reclaim closed this run and freed the lock mid-flight; a fresh
-            # acquisition may already be sweeping this connection. The collection's
-            # cached outcome is still this frame's to record — the run row is not: no
-            # finish, because a late write would trade the reclaim's accounting for
-            # this process's. When the run was handed in, re-raise so its owner stops
-            # the sweeps that would have followed under the same dead jobID.
+            # Only a collection we actually started has an outcome to record. A
+            # connection-level job can expire before this sweep or between sweeps.
+            # Its failed run stays in history without replacing a prior success.
             await db.rollback()
-            held = await _hold_collection(db, collection_id)
-            # Not over a newer outcome: the run that replaced this one can be over before its
-            # worker wakes. The reclaim's own mark is the run's start.
+            held = await _hold_collection(db, collection_id) if attempted else None
+            # A replacement may already have completed while this worker waited.
             if held is not None and (held.last_run_at is None or held.last_run_at <= run_started):
-                if attempted:  # else the rate floor would hold the next sweep to one that never was
-                    held.last_run_at = started
+                held.last_run_at = started
                 held.last_run_status = "failed"
                 held.last_run_summary = {
                     "jobId": job_id,
@@ -504,6 +500,10 @@ async def run_enabled_collections(
 
     Reports a connection-level failure rather than raising — an expired credential on
     one Jamf tenant must not abort a sweep across several."""
+    # Sync now can wait in the queue past reclaim. Hold the run through the defaults
+    # commit so a delayed worker cannot put back a sweep an administrator deleted.
+    if run is not None:
+        await hold_run(db, run_id=run.id)
     await ensure_default_collections(db, connection)
     await db.commit()
     sweeps = [row for row in await list_collections(db, connection.id) if row.kind == KIND_DEVICE_SWEEP and row.enabled]

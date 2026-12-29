@@ -720,15 +720,11 @@ async def _run_connection_sync(connection_id: int, actor: Actor, tenant_id: uuid
                 try:
                     result = await run_enabled_collections(db, connection, trigger=TRIGGER_MANUAL, run=run)
                 except RunReclaimed:
-                    # Already handled where it was detected: the reclaim closed the
-                    # run, run_one_collection recorded the abort on the collection row,
-                    # and any remaining sweeps were abandoned with it. Nothing to
-                    # finish — the row's verdict is the reclaim's — and nothing to
-                    # re-raise: a reclaimed run is an understood outcome, not a crash
-                    # for the task machinery to report.
+                    # The run already has its final verdict. A worker can discover
+                    # that before creating defaults or during any of its sweeps.
                     await db.rollback()
                     logger.warning(
-                        "manual sync aborted: its run was reclaimed mid-flight",
+                        "manual sync stopped: the run had already been reclaimed",
                         extra={"connection_id": connection_id, "job_id": str(job_id)},
                     )
                     return

@@ -990,11 +990,11 @@ def _fence_run_commit(session: Session) -> None:
         raise RunReclaimed(f"run {run_id} was reclaimed before its observations could be saved")
 
 
-async def hold_run(db: AsyncSession) -> None:
+async def hold_run(db: AsyncSession, *, run_id: uuid.UUID | None = None) -> None:
     """`fence_write`, its lock taken now rather than at the commit. For a transaction that also
     locks a collection: a reclaim takes the run and then the collection, as a delete does, and in
     the other order each could hold what the other waits for."""
-    fence_write(db)
+    fence_write(db, run_id)
     await db.run_sync(_fence_run_commit)
 
 
