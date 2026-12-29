@@ -344,12 +344,6 @@ async def measure(db, card: Card, config, *, wire: Wire, destination: str, host:
     of the fleet and names the model. Each request is metered in AI Activity."""
     await require_ai(db, feature=FEATURE, destination=destination, carries_no_fleet_data=True, model=card.model)
 
-    if card.base_url == BUILTIN_APPLE:
-        try:
-            return Measurement("at_least" if await framework_window() else "smaller")
-        except AdapterError as exc:
-            return _unmeasurable(exc.message)
-
     async def prompt_tokens(words: int) -> int | None:
         request = CompletionRequest(
             base_url=card.base_url,
@@ -369,6 +363,20 @@ async def measure(db, card: Card, config, *, wire: Wire, destination: str, host:
         result = await complete(wire, request, transport=transport, prepare_body=one_token_back)
         await accepted(result)
         return result.input_tokens
+
+    if card.base_url == BUILTIN_APPLE:
+        try:
+            sufficient = await framework_window()
+            if sufficient is not None:
+                return Measurement("at_least" if sufficient else "smaller")
+            # The macOS 27.3 session uses a 56-token template. Require the real
+            # input count, so a change in the template cannot yield a false pass.
+            tokens = await prompt_tokens(MIN_WINDOW_TOKENS - 1 - 56)
+            if tokens != MIN_WINDOW_TOKENS - 1:
+                return _unmeasurable("Apple could not confirm the 8,192-token window. Update the Mac app or choose fm serve.")
+            return Measurement("at_least")
+        except AdapterError as exc:
+            return _unmeasurable(exc.message)
 
     few, more = _CALIBRATION_WORDS
     try:

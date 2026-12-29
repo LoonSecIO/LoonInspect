@@ -83,7 +83,10 @@ async def status(db: AsyncSession = Depends(get_db)) -> RankingStatus:
         if Provider(config.provider) not in LOCAL_PROVIDERS:
             continue
         try:
-            if config.base_url != BUILTIN_APPLE or not is_native_mac_app():
+            if config.base_url == BUILTIN_APPLE:
+                if not is_native_mac_app() or config.provider != Provider.apple_fm.value:
+                    continue
+            else:
                 await pinned_address(config.base_url)
         except BlockedBaseUrl:
             continue

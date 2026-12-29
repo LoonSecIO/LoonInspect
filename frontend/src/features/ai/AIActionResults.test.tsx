@@ -411,3 +411,36 @@ it("lets a container replace a restored Mac-only connection with fm serve", asyn
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/apple_fm",
     expect.objectContaining({ json: expect.objectContaining({ baseUrl, model: "system" }) })));
 });
+
+it("keeps the saved key and lets an admin withdraw Ask approval after saving a trailing slash", async () => {
+  const router = { ...ollama, baseUrl: "https://router.example.com/v1" };
+  let saved = { ...router, ...kept, allowAsk: false };
+  await open([router], {
+    "/system/ai/configs": () => ({ configs: [saved] }),
+    "/system/ai/configs/openai_compatible": () => {
+      saved = { ...saved, allowAsk: true, hasKey: true, updatedAt: "2026-12-28T12:00:00Z" };
+      return saved;
+    },
+    "/system/ai/test": () => ({ outcome: "answered", content: "Part", finishReason: "length", latencyMs: 5 }),
+    "/system/ai/models": () => ({ models: [], latencyMs: 5 })
+  });
+  fireEvent.change(screen.getByDisplayValue(router.baseUrl), { target: { value: router.baseUrl + "/" } });
+  fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: "new-key" } });
+  const approval = screen.getByRole("checkbox", { name: "Allow Ask to use this HTTPS router" }) as HTMLInputElement;
+  fireEvent.click(approval);
+  fireEvent.click(button("Save"));
+  const test = await screen.findByRole("button", { name: "Test with saved key" });
+  await waitFor(() => expect(approval.disabled).toBe(false));
+  expect(approval.checked).toBe(true);
+  fireEvent.click(test);
+  await screen.findByText("Reply limit reached");
+  fireEvent.click(button("Load models"));
+  for (const path of ["/system/ai/test", "/system/ai/models"]) {
+    expect(apiRequest).toHaveBeenCalledWith(path, expect.objectContaining({
+      json: expect.objectContaining({ savedKeyUpdatedAt: saved.updatedAt })
+    }));
+  }
+  fireEvent.click(approval);
+  expect(approval.checked).toBe(false);
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+});

@@ -55,6 +55,8 @@ def _unresolved(exc: ValueError) -> bool:
 
 
 async def name_is_down(url: str) -> bool:
+    if url == BUILTIN_APPLE:
+        return False
     try:
         await pinned_address(url)
     except ValueError as exc:

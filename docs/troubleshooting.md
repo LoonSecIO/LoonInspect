@@ -2528,6 +2528,10 @@ address, enter the key for that address. Typing a new key tests it without repla
 the saved one until you choose **Save**. AI features and AI-inference consent are
 required for the test.
 
+**Reply limit reached** means the test reply used its token budget and may be
+incomplete. Ask for a shorter answer. This label also applies to the built-in Apple
+model. Explain discards a capped reply and reports `budget_exhausted`.
+
 
 One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
 **AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address
@@ -2624,6 +2628,13 @@ its own requirements check. Return to **Inventory summaries**,
 select Apple, enable summaries, and click **Save inventory settings**. The inventory
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
+
+**Built-in checks.** When available, the helper reads the model's context size
+directly. With the older build SDK, a synthetic prompt runs through the same queue
+as other Apple requests and appears in AI Activity. Neither check uses inventory.
+If the app cannot verify the count or reports missing token usage, update the Mac app
+and check again, or switch to **fm serve** and save. After a macOS minor update, check
+the requirements again before retrying a summary.
 
 **Check requirements.** The button keeps the keyboard's place while the context window
 is measured, and a second press while it measures sends nothing. *Measuring the context

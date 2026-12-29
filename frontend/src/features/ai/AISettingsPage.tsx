@@ -65,10 +65,12 @@ import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
 import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
+const BUILTIN_APPLE = "apple-fm://system";
+// Match the backend's saved and tested base URL, without changing its origin or path.
+const cardUrl = (url: string) => url.trim().replace(/\/+$/, "");
 
 /** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
  *  margin is the pinned header's height as measured. */
-const BUILTIN_APPLE = "apple-fm://system";
 const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
 /** How long a link's part is held in place while the page fills in. */
 const SETTLE_MS = 5000;
@@ -296,7 +298,7 @@ export function AISettingsPage() {
   const previewBusy = previewing === previewIdentity;
   const [apiKey, setApiKey] = useState("");
   const [askApproval, setAskApproval] = useState<string | null>(null);
-  const askPair = JSON.stringify([baseUrl, model]);
+  const askPair = JSON.stringify([cardUrl(baseUrl), model]);
   const isRouter = provider === "openai_compatible" && baseUrl.trim().startsWith("https://") && !ollamaPolicy;
   const [reasoningEffort, setReasoningEffort] = useState<string>("");
   const [prompt, setPrompt] = useState(t.ai.promptDefault);
@@ -511,7 +513,7 @@ export function AISettingsPage() {
     setWindowTokens(window && (kept.hostReach ?? reach) === reach && (window.hostReach ?? reach) === reach ? String(window.tokens) : "");
     setServiceLabel(kept?.serviceLabel ?? "");
     setServiceKind(kept?.serviceKind ?? "auto");
-    setAskApproval(kept?.allowAsk ? JSON.stringify([kept.baseUrl, kept.model]) : null);
+    setAskApproval(kept?.allowAsk ? JSON.stringify([cardUrl(kept.baseUrl), kept.model]) : null);
     setPreferLoaded(Boolean(kept?.ollamaPolicy));
     setPreferences((kept?.ollamaPolicy?.preferences??[]).join(", "));
     setFallback(kept?.ollamaPolicy?.fallback??"");
@@ -689,7 +691,7 @@ export function AISettingsPage() {
 
   const stored = saved[provider];
   // A background read can update the Saved pill without replacing the draft.
-  const savedKey = stored?.hasKey && stored.baseUrl === baseUrl && !apiKey.trim() && provider !== "apple_fm"
+  const savedKey = stored?.hasKey && cardUrl(stored.baseUrl) === cardUrl(baseUrl) && !apiKey.trim() && provider !== "apple_fm"
     && (!ollamaPolicy || stored.ollamaPolicy)
     ? draftRevision : null;
   const testCredentials = savedKey
@@ -765,6 +767,11 @@ export function AISettingsPage() {
     }
   }
 
+  function capped(reply: TestResponse) {
+    return reply.finishReason === "length" && reply.outcome !== "budget_exhausted_thinking";
+  }
+  const cappedLabel = de ? "Antwortlimit erreicht" : "Reply limit reached";
+
   async function handleSend() {
     if (!providers || sending) return;
     const entry = providers.entries.find((e) => e.provider === provider);
@@ -788,7 +795,8 @@ export function AISettingsPage() {
       });
       if (send !== sends.current) return;
       setResult(response);
-      setSendResult((response.outcome === "answered" ? came : failed)(t.ai.resultBelow(t.ai.outcome[response.outcome])));
+      const describe = response.outcome === "answered" && !capped(response) ? came : failed;
+      setSendResult(describe(t.ai.resultBelow(capped(response) ? cappedLabel : t.ai.outcome[response.outcome])));
     } catch (error) {
       if (send === sends.current) setSendResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.sendFailed));
     } finally {
@@ -863,7 +871,7 @@ export function AISettingsPage() {
   // The test prompt and Apple's measured window are not editable card settings.
   const policy = stored?.ollamaPolicy;
   const testSettingsChanged = !!stored && (
-    baseUrl.trim().replace(/\/+$/, "") !== stored.baseUrl.trim().replace(/\/+$/, "") ||
+    cardUrl(baseUrl) !== cardUrl(stored.baseUrl) ||
     model.trim() !== stored.model.trim() || !!apiKey.trim() ||
     reasoningEffort !== cardEffort(provider, stored, null) ||
     !!ollamaPolicy !== !!policy ||
@@ -1244,7 +1252,7 @@ export function AISettingsPage() {
         {isRouter && (
           <div className="min-w-0 space-y-2 rounded-md border p-3 text-sm md:col-span-2">
             <label className="flex items-center gap-2 font-medium">
-              <input type="checkbox" checked={askApproval === askPair} disabled={!canWrite || cardsLocked || !model.trim() || !(savedKey || apiKey.trim())}
+              <input type="checkbox" checked={askApproval === askPair} disabled={!canWrite || cardsLocked || (askApproval !== askPair && (!model.trim() || !(savedKey || apiKey.trim())))}
                 onChange={event => setAskApproval(event.target.checked ? askPair : null)} />
               {de ? "Diesen HTTPS-Router für Fragen zulassen" : "Allow Ask to use this HTTPS router"}
             </label>
@@ -1354,12 +1362,17 @@ export function AISettingsPage() {
             <h2 className="font-semibold">{t.ai.resultHeading}</h2>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                result.outcome === "answered" ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"
+                result.outcome === "answered" && !capped(result) ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"
               }`}
             >
-              {t.ai.outcome[result.outcome]}
+              {capped(result) ? cappedLabel : t.ai.outcome[result.outcome]}
             </span>
           </div>
+          {capped(result) && (
+            <p className="text-sm text-muted-foreground">{de
+              ? "Die Antwort hat das Tokenlimit erreicht und kann unvollständig sein. Bitten Sie um eine kürzere Antwort."
+              : "The reply reached its token limit and may be incomplete. Ask for a shorter answer."}</p>
+          )}
           {result.outcome === "budget_exhausted_thinking" && (
             <p className="text-sm text-muted-foreground">
               {result.wire === "anthropic_messages" ? t.ai.anthropicBudgetHelp : t.ai.budgetExhaustedHelp}

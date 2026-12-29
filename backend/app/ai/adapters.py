@@ -817,6 +817,8 @@ async def _framework(operation: str, body: dict | None) -> _Reply:
         raise AdapterError(
             "unreachable", "The on-device model is unavailable. Check macOS and Apple Intelligence in System Settings."
         )
+    if process.returncode == 5:
+        raise AdapterError("malformed", "The built-in model did not report token usage. Update the Mac app or choose fm serve.")
     if process.returncode:
         raise AdapterError(
             "unreachable", "Apple Foundation Models could not finish. Check Apple Intelligence and try a shorter prompt."
@@ -826,9 +828,12 @@ async def _framework(operation: str, body: dict | None) -> _Reply:
     return _Reply(200, "application/json", answer)
 
 
-async def framework_window() -> bool:
+async def framework_window() -> bool | None:
+    """Read capacity without generation. An older SDK needs a separate measured request."""
     reply = await _request("GET", BUILTIN_APPLE + "/context", headers={}, transport=None, timeout_seconds=DEFAULT_TIMEOUT_SECONDS)
     result = _json_or_raise(reply)
+    if isinstance(result, dict) and result.get("requiresProbe") is True:
+        return None
     if not isinstance(result, dict) or type(result.get("sufficient")) is not bool:
         raise AdapterError("malformed", "The Mac app could not verify the model window. Check requirements again.")
     return result["sufficient"]
