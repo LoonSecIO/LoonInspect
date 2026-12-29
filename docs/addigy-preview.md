@@ -6,6 +6,9 @@ test organization on 2026-12-24, so nothing here claims parity with Jamf
 An Addigy connection reads the Macs of one Addigy organization into the same inventory, change log and
 events as a Jamf Mac. This page says how to turn it on, what is read, what is not, and what is still open.
 
+[Rehearse an investigation in ten minutes](addigy-rehearsal.md) using synthetic inventory, a simulated AI reply
+and a real filtered CSV export. The replay works without an Addigy account.
+
 ## 1. Turn it on, and off
 
 1. Set `ADDIGY_PREVIEW=true` in the server's environment and restart it.
@@ -101,8 +104,9 @@ A Jamf Mac's events are unchanged. A policy is not an agent, so an event about a
 | Site, purchasing | yes | Addigy has no fact for them |
 | Update one Mac on demand | yes | no. Addigy can filter its device list to one agent ID, so it can be built |
 | Webhooks | yes | no. Addigy documents no event for a Mac's inventory changing |
-| Device filter, chosen sections, attribute quarantine, recent-activity runs | yes | no |
+| Sweep device filter, chosen sections, attribute quarantine, recent-activity runs | yes | no |
 | Patch plans, smart-group scopes | yes | no. Their steps are carried out in Jamf Pro |
+| Filtered device CSV | yes | yes. The connection and UDID identify the source and Mac. Jamf ID is blank. |
 | Evidence report | yes | no. See below |
 
 **The evidence report** covers Jamf connections only. Its rules and its method describe how Jamf reports each
