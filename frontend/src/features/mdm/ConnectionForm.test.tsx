@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createConnection, getProviders, updateConnection } from "@/features/mdm/api";
+import { createConnection, getProviders, testConnection, updateConnection } from "@/features/mdm/api";
 import type { MdmConnection, ProviderInfo } from "@/features/mdm/types";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
@@ -9,7 +9,7 @@ import { LocaleProvider, useLocale } from "@/i18n/LocaleContext";
 import { ConnectionForm } from "./ConnectionForm";
 
 const lastSuccessfulAuthAt = "2026-10-12T16:30:00Z", credentialsRotatedAt = "2026-09-01T09:15:00Z";
-vi.mock("@/features/mdm/api", () => ({ getProviders: vi.fn(async () => []), createConnection: vi.fn(), updateConnection: vi.fn() }));
+vi.mock("@/features/mdm/api", () => ({ getProviders: vi.fn(async () => []), testConnection: vi.fn(), createConnection: vi.fn(), updateConnection: vi.fn() }));
 afterEach(() => {
   cleanup();
   localStorage.removeItem("locale");
@@ -170,4 +170,20 @@ it("still says when pasted JSON has none of the fields it read", async () => {
   fireEvent.click(screen.getByRole("button", { name: en.connectionForm.pasteJson }));
   fireEvent.change(screen.getByPlaceholderText(en.connectionForm.jsonPlaceholder), { target: { value: '{"other": "a"}' } });
   expect(screen.getByText(en.connectionForm.jsonNoMatch("clientId"))).toBeTruthy();
+});
+
+it("tests a cleared override as an explicit reset before saving (#1357)", async () => {
+  localStorage.setItem("locale", "en");
+  vi.mocked(getProviders).mockResolvedValueOnce([jamf]);
+  vi.mocked(testConnection).mockResolvedValueOnce({ success: true, message: "OK" });
+  const connection = { id: 1, name: "Jamf", provider: "jamf", baseUrl: "https://jamf.example",
+    credentialFieldsSet: ["clientSecret"], userAgentOverride: "Saved/1" } as MdmConnection;
+  render(<LocaleProvider><ConnectionForm connection={connection} onSaved={vi.fn()} onCancel={vi.fn()} /></LocaleProvider>);
+  fireEvent.change(await screen.findByLabelText(/Client ID/), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.advancedSettings }));
+  fireEvent.change(screen.getByDisplayValue("Saved/1"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.testConnection }));
+  await screen.findByText("OK");
+  expect(testConnection).toHaveBeenCalledWith(expect.objectContaining({ connectionId: 1, userAgentOverride: null }));
+  expect(updateConnection).not.toHaveBeenCalled();
 });
