@@ -1,7 +1,10 @@
 # AI Activity
 
-Open **AI Activity** from the Overview, Settings navigation, or Settings → AI.
-The page needs system read access. Provider setup is a separate link; its write
+**AI Activity** is a section of **Settings → AI** (since v1.11.0, #1396; it was a page of
+its own before, and `/settings/ai/activity` still opens it). Open it from the Overview, from the
+links at the top of Settings → AI, or by its address, `/settings/ai#ai-activity`.
+The section needs system read access. Its **Provider setup** link goes to the endpoint settings
+on the same page, which are there while AI features are on; their write
 controls still require system write access. History remains readable when AI
 inference is disabled. Reading or refreshing Activity never asks an AI provider.
 

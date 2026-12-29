@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { Heading } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/config/api";
@@ -8,20 +9,26 @@ import { useAuthStore } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { createToken, listTokens, revokeToken } from "@/features/tokens/api";
 import type { ApiToken, ApiTokenCreated } from "@/features/tokens/types";
+import { HASH_HEADING } from "@/hooks/useHashSection";
 import { useLocale } from "@/i18n/LocaleContext";
 import { getMcpSettings, testMcpConnection, updateMcpSettings, type McpSettings } from "./api";
 import { clientConfiguration, grantedMcpScopes, pairingCommand, scopeGroups, type McpClient, type McpConnectionMode } from "./configuration";
 
-/** Switching accounts or organizations clears tokens and pending UI state immediately. */
-export function McpSettingsPage() {
+/** Switching accounts or organizations clears tokens and pending UI state immediately.
+ *
+ *  On Settings › AI (#1396) its title carries the id `section`, which an address can name and the page
+ *  can put the keyboard on. With `embedded` it is one section among others there: the title is drawn
+ *  as a section's, and the eyebrow that says "Settings" is left to the page. Without `embedded` it is
+ *  the whole page, as for an account that may see no other section. */
+export function McpSettingsPage({ section, embedded = false }: { section?: string; embedded?: boolean } = {}) {
   const user = useAuthStore(state => state.user);
   if (!user?.tenant) return null;
   return <OrganizationMcpSettings key={`${user.id}:${user.tenant.id}:${user.permissions.join(",")}`}
-    userId={user.id} organizationId={user.tenant.id} permissions={user.permissions} />;
+    userId={user.id} organizationId={user.tenant.id} permissions={user.permissions} section={section} embedded={embedded} />;
 }
 
-function OrganizationMcpSettings({ userId, organizationId, permissions }: {
-  userId: string; organizationId: string; permissions: string[];
+function OrganizationMcpSettings({ userId, organizationId, permissions, section, embedded }: {
+  userId: string; organizationId: string; permissions: string[]; section?: string; embedded: boolean;
 }) {
   const { t, locale } = useLocale();
   const copy = t.mcp;
@@ -173,8 +180,9 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
 
   return <section className="space-y-6">
     <header>
-      <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>
-      <h1 className="text-3xl font-bold tracking-tight">{copy.title}</h1>
+      {!embedded && <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>}
+      <Heading level={1} id={section} tabIndex={section ? -1 : undefined}
+        className={`${embedded ? "text-2xl" : "text-3xl"} font-bold tracking-tight ${section ? HASH_HEADING : ""}`}>{copy.title}</Heading>
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{copy.description}</p>
     </header>
     {error && <div role="alert" className="space-y-2 rounded-lg border border-destructive/30 p-4 text-sm text-destructive">
@@ -184,7 +192,7 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
     {loading && <p role="status" className="text-sm text-muted-foreground">{copy.loading}</p>}
     {!loading && settings && !stale && <>
       <section className="space-y-3 rounded-lg border bg-card p-4" aria-labelledby="mcpDisclosure">
-        <h2 id="mcpDisclosure" className="font-semibold">{copy.disclosureTitle}</h2>
+        <Heading level={2} id="mcpDisclosure" className="font-semibold">{copy.disclosureTitle}</Heading>
         <p className="max-w-4xl text-sm text-muted-foreground">{copy.disclosure}</p>
         <p className="text-sm">{settings.enabled ? copy.enabled : copy.disabled}</p>
         {!settings.aiFeaturesEnabled && <div className="space-y-2 rounded-md bg-muted p-3 text-sm">
@@ -197,7 +205,7 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
       </section>
 
       {created && <section className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-4" aria-labelledby="mcpCreated">
-        <h2 id="mcpCreated" className="font-semibold">{copy.createdTitle}</h2>
+        <Heading level={2} id="mcpCreated" className="font-semibold">{copy.createdTitle}</Heading>
         <p className="text-sm text-muted-foreground">{copy.createdHelp}</p>
         <div className="flex flex-wrap gap-2">
           <Input className="min-w-48 flex-1 font-mono" aria-label={copy.secret} type={showToken ? "text" : "password"} readOnly value={created.token} autoComplete="off" />
@@ -208,7 +216,7 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
       </section>}
 
       <form onSubmit={create} className="space-y-4 rounded-lg border bg-card p-4" aria-labelledby="mcpCreate">
-        <h2 id="mcpCreate" className="font-semibold">{copy.createTitle}</h2>
+        <Heading level={2} id="mcpCreate" className="font-semibold">{copy.createTitle}</Heading>
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="space-y-2 text-sm font-medium">
             <label htmlFor="mcpClient">{copy.client}</label>
@@ -249,7 +257,7 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
       </form>
 
       <section className="space-y-4 rounded-lg border bg-card p-4" aria-labelledby="mcpSetup">
-        <h2 id="mcpSetup" className="font-semibold">{copy.setupTitle}</h2>
+        <Heading level={2} id="mcpSetup" className="font-semibold">{copy.setupTitle}</Heading>
         <div className="max-w-sm space-y-2 text-sm font-medium">
           <label htmlFor="mcpDeployment">{copy.mode}</label>
           <select id="mcpDeployment" className="block h-10 w-full rounded-md border bg-background px-3" value={mode} onChange={event => { setMode(event.target.value as McpConnectionMode); setCopied(null); }}>
@@ -257,13 +265,13 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
           </select>
         </div>
         {mode === "mac" && <div className="space-y-2">
-          <h3 className="text-sm font-medium">{copy.pair}</h3>
+          <Heading level={3} className="text-sm font-medium">{copy.pair}</Heading>
           <p className="text-sm text-muted-foreground">{copy.pairHelp}</p>
           <pre aria-label={copy.pairingLabel} className="overflow-x-auto rounded-md border bg-muted/30 p-3 text-xs"><code>{pairingCommand(client)}</code></pre>
           <Button size="sm" variant="outline" onClick={() => copyValue(pairingCommand(client), "pair")}>{copied === "pair" ? copy.copied : copy.copyCommand}</Button>
         </div>}
         <div className="space-y-2">
-          <h3 className="text-sm font-medium">{mode === "mac" ? copy.config : client === "claude-desktop" ? copy.endpoint : copy.httpConfig}</h3>
+          <Heading level={3} className="text-sm font-medium">{mode === "mac" ? copy.config : client === "claude-desktop" ? copy.endpoint : copy.httpConfig}</Heading>
           <p className="text-sm text-muted-foreground">{mode === "http" && client === "claude-desktop" ? copy.remoteDesktopHelp : configHelp}</p>
           {mode === "http" && client !== "claude-desktop" && <p className="text-sm text-muted-foreground">{copy.environmentHelp}</p>}
           <pre aria-label={copy.configurationLabel} className="overflow-x-auto rounded-md border bg-muted/30 p-3 text-xs"><code>{configuration}</code></pre>
@@ -272,7 +280,7 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
       </section>
 
       <form onSubmit={test} className="space-y-3 rounded-lg border bg-card p-4" aria-labelledby="mcpTest">
-        <h2 id="mcpTest" className="font-semibold">{copy.testTitle}</h2>
+        <Heading level={2} id="mcpTest" className="font-semibold">{copy.testTitle}</Heading>
         <p className="text-sm text-muted-foreground">{copy.testHelp}</p>
         <label className="block space-y-2 text-sm font-medium">{copy.testToken}
           <Input type="password" autoComplete="off" value={testToken} onChange={event => { setTestToken(event.target.value); setTestResult(null); }} />
@@ -283,7 +291,7 @@ function OrganizationMcpSettings({ userId, organizationId, permissions }: {
 
       <section className="space-y-3" aria-labelledby="mcpTokens">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="mcpTokens" className="font-semibold">{copy.connectionsTitle}</h2>
+          <Heading level={2} id="mcpTokens" className="font-semibold">{copy.connectionsTitle}</Heading>
           <Button size="sm" variant="outline" disabled={creating || saving || testing || revoking !== null} onClick={() => setReload(value => value + 1)}>{copy.refreshList}</Button>
         </div>
         {!tokens.length ? <p className="text-sm text-muted-foreground">{copy.empty}</p> : <div className="overflow-x-auto rounded-lg border bg-card">

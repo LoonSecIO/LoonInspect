@@ -33,6 +33,7 @@ from app.schemas.system import (
     DataSharingOut,
     DataSharingUpdate,
     ExclusionCandidatesOut,
+    SendExchangeIn,
     SendExchangeOut,
     ShareLogEntryOut,
     StorageOut,
@@ -236,7 +237,7 @@ async def exclusion_candidates(
     response_model=SendExchangeOut,
     dependencies=[Depends(require(Permission.SYSTEM_WRITE))],
 )
-async def send_exchange(db: AsyncSession = Depends(get_db)) -> SendExchangeOut:
+async def send_exchange(db: AsyncSession = Depends(get_db), expected: SendExchangeIn | None = None) -> SendExchangeOut:
     """Send now (#408): this organization's exchange, immediately, through the code path
     the daily one uses, answered with the share-log row it wrote — the preview shows the
     future, this shows what just left.
@@ -245,10 +246,12 @@ async def send_exchange(db: AsyncSession = Depends(get_db)) -> SendExchangeOut:
     administrator's decision, while seeing what would go stays SYSTEM_READ. A failed
     exchange is still a 200 — the row is the answer and its `error` says what went wrong.
     A 409 is a refusal before anything was attempted (the environment override, an off
-    tier, an exchange already running), with the sentence as its `detail`.
+    tier, an exchange already running or a change to the supplied tier or exclusions).
+    The optional request body checks the saved settings without changing them.
     """
     try:
-        row = await send_exchange_now(db, transport=transport_override)
+        check = (expected.tier.value, expected.exclude_globs) if expected is not None else None
+        row = await send_exchange_now(db, expected=check, transport=transport_override)
     except ExchangeRefused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

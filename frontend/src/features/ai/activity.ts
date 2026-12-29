@@ -46,7 +46,8 @@ export interface LiveActivity {
   coverage: { detailedSince: string | null; recordingDegradedSince: string | null; missing: string[] };
 }
 
-export const activityPath = "/settings/ai/activity";
+/** AI Activity, a section of Settings › AI since #1396. */
+export const activityPath = "/settings/ai#ai-activity";
 export const filterKeys = ["service", "provider", "purpose", "model", "outcome"] as const;
 export function utcDay(offset = 0, now = new Date()) {
   const date = new Date(now); date.setUTCDate(date.getUTCDate() + offset);

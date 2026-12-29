@@ -1155,7 +1155,40 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    unless `SHARING_ENDPOINT` is set, in `.env` or a hosted pod's template — and ends with
    how many times the run tried. **Send now**, in the same page's *Exactly what would be
    sent* box, runs an exchange on demand and shows the row it wrote, so each check below
-   can be proved fixed in a click instead of a day. To see who answers at that address
+   can be proved fixed in a click instead of a day. Where it says *No answer that could be
+   read came back, so whether the exchange was sent is not known* instead, the app answered
+   with an error of its own (HTTP 5xx), with a body that was cut short, or not at all. The
+   exchange may have run all the same, or still be running. **Download (NDJSON)** under
+   *Share log* lists each attempt at an exchange once it has got as far as an upload, or has
+   stopped before one. A row whose `trigger` is `manual` and whose `occurredAt` is after the
+   press is a manual attempt since then: this one, or one another administrator made. The row
+   does not say whose it is. A row alone does not mean an upload was tried. Read its `outcome`,
+   `payload` and `error`:
+   - `sent`: the collector accepted the upload.
+   - `failed` with a `payload`: the upload was tried, and `error` says how it ended.
+   - `failed` with `payload` `null`: no upload was tried. An earlier withdrawal of a
+     contribution receipt still waits and holds the upload back, and `error` begins
+     *Upload held* (§ *Contribution receipts*).
+   - `skipped_env`: no upload was tried, because `COMMUNITY_SHARING=false` is set. Only the
+     scheduled exchange writes this row; **Send now** is refused instead.
+
+   If **Send now** says the tier or exclusions changed, no inventory was sent. Let the
+   settings reload, check the participation tier and the saved list of exclusions, and
+   save any outstanding edits. Then preview the exchange before pressing **Send now**
+   again. A refusal adds no exchange row.
+
+   A row for an upload is also written before the rest of the exchange is done (the
+   vulnerability data it brings, the receipt, the patch-policy file), so an exchange can still
+   be at work after its row appears, and
+   **Send now** pressed again then is refused as already running. The app's log may hold a
+   matching entry for the request, which names the account and gives a time to compare:
+   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'`. That
+   entry is written only once the whole request has finished, so finding none does not mean
+   the request never arrived: it may still be running, or lie outside the window asked for.
+   *Last exchange* on the page shows the newest exchange of either kind, a scheduled one
+   included, so one that has not changed proves nothing either. Without a row and an entry
+   that match, whether this press sent an exchange stays unknown. To see who answers at
+   that address
    from inside the container — it sends `{}`, nothing of the fleet:
 
    ```bash
@@ -2533,23 +2566,34 @@ incomplete. Ask for a shorter answer. This label also applies to the built-in Ap
 model. Explain discards a capped reply and reports `budget_exhausted`.
 
 
-One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
-**AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address
-refuses in words, and the page's own two reads answer `409`. It takes effect at once in the
-session that flipped it; other open sessions see it at their next reload or sign-in.
+One switch owns the AI settings: **AI features**, on **Settings › Feature Flags**. It no longer
+decides whether **AI** is listed under Settings. Since v1.11.0 (#1396) that page holds three
+sections, and the entry is listed for an account that may see any of them: the settings and
+**AI Activity** need system read access, and **AI connections** needs the permission to create
+tokens. With the switch off the page still opens: where the settings would be it says *AI
+features are off*, the settings' own two reads answer `409`, and AI Activity and AI connections
+are under that sentence as before. The switch takes effect at once in the session that flipped
+it; other open sessions see it at their next reload or sign-in.
 
-1. **The AI entry is not under Settings.** Check whether **Data Sharing** is listed there.
-   Both need the same permission, so if neither is listed it is the role, not the switch — ask
-   an administrator for an account that can read system settings. If Data Sharing is listed and
-   AI is not, the switch is off: turn on **AI features** on Settings › Feature Flags, which
-   needs an administrator, and the entry appears without a reload.
-2. **The address `/settings/ai` says *AI features are off*.** Same switch, same fix — the link
-   under the sentence goes straight to Feature Flags for an account that may toggle it.
+1. **The AI entry is not under Settings.** That is the role, not the switch. Check whether
+   **Data Sharing** or **API Tokens** is listed there: the first needs system read access and the
+   second the permission to create tokens, and AI is listed with either. If neither is listed,
+   ask an administrator for an account with one of those. Turning **AI features** on or off
+   does not add or remove the entry.
+2. **`/settings/ai` says *AI features are off* at the top.** That is the switch: the link under
+   the sentence goes straight to Feature Flags for an account that may toggle it, and the settings
+   appear in its place without a reload. **AI Activity** and **AI connections**, further down the
+   same page, do not wait for it. The links at the top of the page go to them.
 3. **It says *This area could not be checked*, and *the feature flags could not be read*.**
    That is not the switch being off: the answer is missing. This instance did not answer
    `GET /api/feature-flags`, which needs only a session, so the rest of the app is failing too.
    Reload; then read `docker compose logs app --since 15m` and § 4 above, which is the path for
    an instance that cannot serve its own settings. Nothing here is evidence about the switch.
+   While it lasts, an **AI Activity** further down that is empty and has no AI service configured
+   says *Whether AI features are on has not been read, so the provider setup is not shown here*
+   in place of its link to the setup; it is the same missing answer, and the same steps. With a
+   service configured, an empty history says to check the range or use a configured AI feature, as
+   it always did.
 4. **An administrator turned it on, and your session still hides it.** Each session reads the
    flags once, when it signs in. A toggle made in another browser, another tab or by another
    person reaches yours at the next reload — ⌘R. This is deliberate and not a fault.
@@ -3499,10 +3543,41 @@ inventory sharing.
 - **"Intelligence service returned an invalid reply":** the answer did not match the
   v2 contract. Retry, and report it to support if it repeats. None of these failures
   means expiry, revocation or zero vulnerabilities.
+- Switching languages translates local error messages without reading the paid status again.
+  A message returned by the service stays in its original language.
 - Each failure above also writes `paid intelligence request failed` to the container
   log (`docker compose logs app`), with `operation` (`activate`, `rotate` or
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies
   or bearer/capability values.
+- **"This page could not read what this instance holds after the last change or
+  exchange…":** the page takes a new sharing status only when the instance is known to hold
+  it: from a read, or from the answer to one change that was out alone. It does not take the
+  answers to two changes that were out together (leaving the *Excluded bundle IDs* box for a
+  tier makes two: the box saves as it is left, and the tier saves on the click), or go by a
+  change or a **Send now** that failed, which may have been carried out before its answer
+  was lost. After either it reads the status again, and this sentence means that read
+  failed. While it shows, no tier is marked as chosen and **Send now** waits. What the
+  instance holds may differ from the cards: sharing may be on. **Read again** repeats the
+  read, and choosing a tier, Off included, saves that tier and shows the answer. Still
+  failing: `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'`.
+- **"These exclusions are not saved, so they do not apply yet…":** the *Excluded bundle IDs*
+  box holds a list the instance does not. That is so while a list is being typed, after a save
+  that failed (*Could not save…* is shown too), and after two saves of the box that the
+  instance handled in the other order, which leaves the older list in force. An exchange is
+  built from the list the instance holds, so **Send now** waits (*Send now waits until the
+  exclusions in the box are saved…*) until **Save the exclusions**, or leaving the box,
+  saves this one. The counts under the box are for the list in the box, saved or not.
+- **"This page has no answer to a change made here, so this instance may still carry it out, over
+  what is shown…":** a save of the tier or the exclusions ended without an answer (the connection
+  was lost, or something answered with HTTP 5xx, a proxy's 504 for one), and it asked for something
+  other than what the page has read since. The instance can still be at work on it, and no read can
+  tell that it will not finish. So **Send now** stays off in this browser tab, also after a visit to
+  another page. It comes back on when the tier and the exclusions in force are the ones that save
+  asked for, or with a reload. Wait a few minutes before you reload: the page then shows the list in
+  force at that moment, and no longer knows about the save.
+  `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'` lists the requests that
+  have finished, with the method, the time and the `status_code`. The scheduled exchange does not
+  wait for any of this: it uses the list that is stored when it runs.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
   panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
   panel's place. The panel reads its status once, when the page opens. A read that failed is not
@@ -5068,7 +5143,7 @@ Open **Daily coverage** beside the daily crawl. A covered miss means the crawl f
 
 ### AI Activity: missing usage or work falling behind
 
-Open **Overview → AI Activity**, or **Settings → AI Activity**. Its historical range is
+Open **Overview → AI Activity**, or **Settings → AI → AI Activity**. Its historical range is
 UTC, inclusive, and limited to 90 days. **Live workload** always describes the current
 15-minute interval; changing the historical range does not change the live interval.
 The view requires `system:read`; it remains readable with AI disabled so retained
@@ -5155,7 +5230,7 @@ If no compatible model is loaded, load a chat-capable model or explicitly set a 
 
 ## 29. "Codex or Claude cannot use LoonInspect"
 
-Start in **Settings → AI connections**, with the intended organization selected. The
+Start in **Settings → AI → AI connections**, with the intended organization selected. The
 [MCP runbook](mcp.md) has the Mac and hosted setup. Choose the step matching the refusal:
 
 1. **The page is absent, or AI features/MCP access is off.** Viewers cannot create
@@ -5253,7 +5328,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
       privileges to check.
     - *The patch plan was not found in this organization.* The ID is not one of this
       organization's saved plans. Check it with `list_patch_plans`, and check the
-      organization selected in **Settings → AI connections**.
+      organization selected in **Settings → AI → AI connections**.
     - *No current Mac has this hostname or serial number.* `get_device` was given a `name`, and
       no Mac in the fleet today has it as its whole hostname or serial number. Only the case of
       A to Z is ignored, so `café` is not `CAFÉ` and `STRASSE` is not `Straße`. `list_devices`
@@ -5262,7 +5337,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
     - *More than one current Mac has this hostname or serial number.* Two Macs in the fleet
       share the name. `list_devices` with `q` set to the name lists them: read the one meant by
       its `device_id`. The refusal names neither Mac, because an error is not recorded as a
-      disclosure in **Settings → AI connections**.
+      disclosure in **Settings → AI → AI connections**.
     - *Too many Macs have this name inside their hostname or serial number to look it up whole.*
       `get_device` reads at most 1,000 Macs whose hostname or serial number holds the name.
       Find the Mac with `list_devices`, narrowed by its other filters, and read it by its

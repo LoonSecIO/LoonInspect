@@ -3039,6 +3039,9 @@ export const en = {
     description:
       "Connect the model services that LoonInspect's AI features use, and set up inventory summaries and Explain this. This server makes every call, never your browser. An API key is stored encrypted and never shown again.",
     onThisPage: "On this page",
+    // Settings › AI holds three sections since #1396. These are the page's own words around them.
+    sections: "Sections of this page",
+    sectionNoAccess: (section: string) => `You don't have access to ${section}.`,
     parts: {
       "inventory-summaries":
         "Device summaries: a short note on what changed on a Mac, shown in its device history and sent to your SIEM. Turn them on and choose the service here.",
