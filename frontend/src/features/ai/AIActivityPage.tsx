@@ -32,9 +32,8 @@ export type ProviderSetup = { state: "here"; id: string } | { state: "off" } | {
  *  Three things hold for it as a section that a page of its own got for free:
  *  - a filter makes the address name the section, so a filtered report that is bookmarked opens at it,
  *    and the page does not take the keyboard to the heading for it. A filter control above the report
- *    stays on the page and keeps the keyboard. A drilldown inside the report (a service, a purpose, a
- *    day) is a button the new read takes away with the old report, here as on the page of its own:
- *    where the keyboard goes then is as it was before #1396;
+ *    stays on the page and keeps the keyboard. A report button that changes the query hands focus
+ *    to the filters before the new read removes the button (#1424).
  *  - coming to the section reads the history again, since the settings above it can have changed what
  *    it holds without this page being opened afresh;
  *  - with the settings not drawn, the empty history does not send a reader to a setup that is not there. */
@@ -56,6 +55,7 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   }
   const query = activityQuery(params);
   const queryString = query.toString();
+  const filtersSummary = useRef<HTMLElement>(null);
   // Every change of a filter goes through here. As a page of its own the search changes and nothing else
   // does. As a section the address also comes to name the section, whatever it named before, and the move
   // is marked as made in place: the page takes nobody to the heading for it.
@@ -67,8 +67,9 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   // entry is already this section's, so going back never lands on a copy of the entry just left. Made
   // from an entry that names another section or none, it adds one like any other edit, and going back
   // returns to that entry.
-  const setParams = (next: URLSearchParams) => {
+  const setParams = (next: URLSearchParams, reportButton?: HTMLButtonElement) => {
     const search = activityQuery(next).toString();
+    if (reportButton && search !== queryString) handFocus(reportButton, filtersSummary.current);
     const here = !section || location.hash === `#${section}`;
     void navigate({ search, hash: section ? `#${section}` : location.hash },
       { replace: here && search === queryString, ...(section ? { state: { ...IN_PLACE, visit } } : {}) });
@@ -89,11 +90,11 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
     });
     return () => controller.abort();
   }, [queryString, key, invalid]);
-  function select(name: string, value: string) {
+  function select(name: string, value: string, reportButton?: HTMLButtonElement) {
     const next = new URLSearchParams(query);
     if (name === "day") { next.set("start", value); next.set("end", value); }
     else if (value) next.set(name, value); else next.delete(name);
-    setParams(next);
+    setParams(next, reportButton);
   }
   function period(days: number) {
     const next = new URLSearchParams(query); next.set("start", utcDay(1 - days)); next.set("end", utcDay()); setParams(next);
@@ -104,7 +105,6 @@ export function AIActivityPage({ section, setup }: { section?: string; setup?: P
   // filters goes with the filters, and leaves the keyboard on the summary (#1195).
   const filtered = filterKeys.some(name => query.has(name));
   const filters = useStickyOpen(filtered), protocol = useStickyOpen(!!query.get("provider"));
-  const filtersSummary = useRef<HTMLElement>(null);
   return <div className="space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-3"><div>
       {section ? <Heading level={1} id={section} tabIndex={-1} className={`text-2xl font-bold tracking-tight ${HASH_HEADING}`}>{c.title}</Heading>

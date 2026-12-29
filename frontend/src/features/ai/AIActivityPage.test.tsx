@@ -286,6 +286,40 @@ describe("AI Activity as a section of Settings › AI (#1396)", () => {
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["service", "en", aiActivityEnglish, "Local Ollama"],
+    ["purpose", "de", aiActivityGerman, /Change Detection questions/],
+    ["day", "en", aiActivityEnglish, /^\d{4}-\d{2}-\d{2}: 3 attempts$/],
+  ] as const)("hands keyboard focus to the filters before replacing the report for a %s in %s", async (_kind, language, words, name) => {
+    locale.current = language;
+    section("/settings/ai#ai-activity");
+    const button = await screen.findByRole("button", { name });
+    const filters = screen.getByText(words.history.filters);
+
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByText(words.history.reading)).toBeTruthy();
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(filters);
+    await screen.findByRole("button", { name });
+    expect(document.activeElement).toBe(filters);
+  });
+
+  it("leaves the keyboard where the reader moved it while waiting for an empty report", async () => {
+    section("/settings/ai");
+    const button = await screen.findByRole("button", { name: /Change Detection questions/ });
+    let finish!: (value: ActivityReport) => void;
+    request.mockImplementation(path => path === "/system/ai/activity/live" ? Promise.resolve(live()) : new Promise(resolve => { finish = resolve; }));
+    button.focus();
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(screen.getByText(aiActivityEnglish.history.filters));
+    const service = screen.getByLabelText(aiActivityEnglish.history.service);
+    service.focus();
+    await act(async () => finish({ ...report(), state: "no_matches", services: [], groups: [], purposes: [] }));
+    expect(screen.getByText(aiActivityEnglish.summary.noMatches)).toBeTruthy();
+    expect(document.activeElement).toBe(service);
+  });
+
   it("as a page of its own, a filter leaves the address's `#` as it was", async () => {
     render(<MemoryRouter initialEntries={["/settings/ai/activity?start=2026-12-01&end=2026-12-07#somewhere"]}><Address /><AIActivityPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());

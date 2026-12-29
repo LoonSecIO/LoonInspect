@@ -11,7 +11,7 @@ function Measured({ value, reports, attempts, timing = false }: { value: number 
  *  beside the report. `off`, AI features are off, so the setup is not drawn and an empty history names the
  *  switch. `unknown`, the switch has not been read, so the history says only that, and blames nothing. */
 export function ActivitySummary({ report: r, select, setup = "here" }: {
-  report: ActivityReport; select: (key: string, value: string) => void; setup?: "here" | "off" | "unknown";
+  report: ActivityReport; select: (key: string, value: string, button: HTMLButtonElement) => void; setup?: "here" | "off" | "unknown";
 }) {
   const { t, locale } = useLocale();
   const c = t.aiActivity, s = c.summary;
@@ -45,7 +45,7 @@ export function ActivitySummary({ report: r, select, setup = "here" }: {
           <div className="overflow-x-auto rounded-lg border"><table className="w-full text-left text-sm"><thead className="bg-muted/50"><tr>
             {s.serviceColumns.map(label => <th className="p-3" key={label} scope="col">{label}</th>)}
           </tr></thead><tbody>{r.services.map(service => <tr className="border-t" key={service.serviceId}>
-            <th className="p-3 font-normal" scope="row"><button className="text-left font-medium underline underline-offset-4" onClick={() => select("service", service.serviceId)}>{service.serviceLabel}</button>
+            <th className="p-3 font-normal" scope="row"><button className="text-left font-medium underline underline-offset-4" onClick={event => select("service", service.serviceId, event.currentTarget)}>{service.serviceLabel}</button>
               <span className="block text-xs text-muted-foreground">{service.serviceKind.replaceAll("_", " ")}</span></th>
             <td className="p-3 tabular-nums">{count(service.attempts)} · {share(service.attempts, m.attempts)}</td>
             <td className="p-3"><Measured value={service.usefulResults} reports={service.usefulReports} attempts={service.attempts} /></td>
@@ -55,14 +55,14 @@ export function ActivitySummary({ report: r, select, setup = "here" }: {
         </section>
         <div className="grid gap-5 lg:grid-cols-2">
           <section className="rounded-lg border p-4"><Heading level={3} className="font-semibold">{s.purposesTitle}</Heading><ul className="mt-3 space-y-2">{r.purposes.map(purpose => <li key={purpose.feature}>
-            <button className="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-muted" onClick={() => select("purpose", purpose.feature)}>
+            <button className="flex w-full items-center justify-between gap-3 rounded px-2 py-2 text-left text-sm hover:bg-muted" onClick={event => select("purpose", purpose.feature, event.currentTarget)}>
               <span className="underline underline-offset-4">{purpose.label}</span><span className="font-semibold tabular-nums">{s.attemptCount(count(purpose.attempts))}</span>
             </button></li>)}</ul></section>
           <section className="rounded-lg border p-4"><Heading level={3} className="font-semibold">{s.trendTitle}</Heading><p className="mt-1 text-xs text-muted-foreground">{s.trendHelp}</p>
             <div className="mt-3 flex h-32 items-stretch gap-0.5" role="group" aria-label={s.trendGroup}>{r.trend.map(day => <button key={day.day}
               className="group flex min-w-0 flex-1 flex-col justify-end rounded-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
               aria-label={s.day(day.day, count(day.attempts))} title={s.day(day.day, count(day.attempts))}
-              onClick={() => select("day", day.day)}><span aria-hidden="true" className="w-full rounded-t-sm bg-primary/75 group-hover:bg-primary"
+              onClick={event => select("day", day.day, event.currentTarget)}><span aria-hidden="true" className="w-full rounded-t-sm bg-primary/75 group-hover:bg-primary"
                 style={{ height: `${day.attempts / maxDay * 100}%`, minHeight: day.attempts ? 3 : 0 }} /></button>)}</div>
             <div className="mt-2 flex justify-between text-xs text-muted-foreground"><span>{r.start}</span><span>{s.total(count(m.attempts))}</span><span>{r.end}</span></div>
           </section>

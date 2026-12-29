@@ -29,8 +29,13 @@ Never put a credential or URL in the label. Unsaved provider tests have a distin
 
 Service, purpose, requested-or-reported model, outcome and protocol filters compose.
 They are retained in the URL, including when navigating Back/Forward or refreshing.
-Select a service, purpose or day to drill down. The daily chart, summaries and groups
-use the same filters; each finalized attempt belongs to its UTC completion day.
+Select a service, purpose or day to drill down. If you use the keyboard and the
+selection changes the report, focus moves to **Filter by service, purpose, model
+or outcome** while the report loads. Selecting the same filter again keeps focus
+on the button.
+
+The daily chart, summaries and groups use the same filters. Each finalized attempt
+belongs to its UTC completion day.
 Logical-work arrivals use their arrival day, while useful, failed, cancelled and
 expired work use their completion day; work spanning midnight can appear in
 different arrival and completion windows.
