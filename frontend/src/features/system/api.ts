@@ -190,10 +190,9 @@ export function previewExchange(): Promise<unknown> {
 
 /** Send now (#408): runs the exchange immediately. A failed exchange is still a 200 —
  *  the row says why; a 409 is a refusal before anything was attempted. */
-export function sendExchangeNow(tier: SharingTier, excludeGlobs: string[]): Promise<SendExchangeResponse> {
+export function sendExchangeNow(): Promise<SendExchangeResponse> {
   return apiRequest<SendExchangeResponse>("/system/data-sharing/send", {
-    method: "POST",
-    json: { tier, excludeGlobs }
+    method: "POST"
   });
 }
 

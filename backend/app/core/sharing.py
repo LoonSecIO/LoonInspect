@@ -604,7 +604,6 @@ async def run_exchange(
     db: AsyncSession,
     *,
     trigger: str = TRIGGER_SCHEDULED,
-    expected: tuple[str, list[str]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> ShareLog | None:
     """One tenant's exchange, with a tenant-bound session: from the scheduler tick, which
@@ -613,11 +612,9 @@ async def run_exchange(
 
     Returns the share-log row it wrote — the button shows it — or None when the tier is
     off and nothing was attempted."""
-    settings_row = await get_or_create_settings(db, refresh=expected is not None)
+    settings_row = await get_or_create_settings(db)
     if settings_row.tier == "off":
         return None
-    if expected is not None:
-        _check_sharing_choice(settings_row, expected)
     # Reveals are paused (#624): the body below keeps the builder's `"reveals": []`, and a
     # request an older build queued is dropped first, so every row this run writes drops it.
     settings_row.pending_reveal_keys = []
@@ -654,10 +651,6 @@ async def run_exchange(
         await db.commit()
         return held
 
-    # A receipt withdrawal can refresh the consent row. Check the very same
-    # settings that the builder uses, including for promotions.
-    if expected is not None:
-        _check_sharing_choice(settings_row, expected)
     request_body = await build_exchange_request(db, settings_row)
     participation.opt_in(settings_row, request_body)
 
@@ -818,7 +811,8 @@ def exchange_lock(tenant_id: uuid.UUID | None) -> asyncio.Lock:
 
 class ExchangeRefused(Exception):
     """Send now said no, and why, in the operator's words. The API answers 409 with the
-    sentence. A refusal does not write an exchange row."""
+    sentence; the page shows its own copy of the first two under a disabled button, so a
+    click only ever meets the third."""
 
 
 REFUSED_ENV = (
@@ -832,17 +826,7 @@ REFUSED_BUSY = (
 )
 
 
-def _check_sharing_choice(row: DataSharingSettings, expected: tuple[str, list[str]]) -> None:
-    if (row.tier, list(row.exclude_globs or [])) != expected:
-        raise ExchangeRefused(
-            "No inventory was sent because the sharing tier or exclusions changed. "
-            "Check the saved tier and exclusions on Data Sharing before pressing Send now again."
-        )
-
-
-async def send_exchange_now(
-    db: AsyncSession, *, expected: tuple[str, list[str]] | None = None, transport: httpx.AsyncBaseTransport | None = None
-) -> ShareLog:
+async def send_exchange_now(db: AsyncSession, *, transport: httpx.AsyncBaseTransport | None = None) -> ShareLog:
     """Send now (#408): this tenant's exchange, immediately, through `run_exchange` — the
     body, the 413 handling, the share-log row and the corpus import that follows are the
     daily run's, because a second builder would break the preview's promise that it
@@ -862,7 +846,7 @@ async def send_exchange_now(
     if lock.locked():
         raise ExchangeRefused(REFUSED_BUSY)
     async with lock:
-        row = await run_exchange(db, trigger=TRIGGER_MANUAL, expected=expected, transport=transport)
+        row = await run_exchange(db, trigger=TRIGGER_MANUAL, transport=transport)
     if row is None:
         # The tier was turned off between the check above and the run's own read of it.
         raise ExchangeRefused(REFUSED_OFF)

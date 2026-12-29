@@ -32,7 +32,7 @@ const exchanged = (settings: object) => ({ settings,
 
 /** What the stubbed server answers at once, by method and path; anything else waits for `release`. */
 let answers: Record<string, (path: string) => unknown>;
-let waiting: Array<{ key: string; json: unknown; answer: (value: unknown) => void; fail: (reason: unknown) => void }>;
+let waiting: Array<{ key: string; answer: (value: unknown) => void; fail: (reason: unknown) => void }>;
 const keyOf = (path: string, options?: { method?: string }) => `${options?.method ?? "GET"} ${path.split("?")[0]}`;
 const asked = (key: string) => request.mock.calls.filter(call => keyOf(call[0], call[1]) === key).length;
 /** Answer every request for `key` that still waits. */
@@ -69,11 +69,11 @@ beforeEach(() => {
   waiting = [];
   answers = { "GET /submissions": () => ({ enabled: true, cases: [] }) };
   request.mockReset();
-  request.mockImplementation((path: string, options?: { method?: string; json?: unknown }) => {
+  request.mockImplementation((path: string, options?: { method?: string }) => {
     const key = keyOf(path, options);
     // An answer that throws is a request that fails with what was thrown.
     if (key in answers) { try { return Promise.resolve(answers[key](path)); } catch (failure) { return Promise.reject(failure); } }
-    return new Promise((resolve, reject) => { if (!NEVER.includes(key)) waiting.push({ key, json: options?.json, answer: resolve, fail: reject }); });
+    return new Promise((resolve, reject) => { if (!NEVER.includes(key)) waiting.push({ key, answer: resolve, fail: reject }); });
   });
   vi.setSystemTime(NOW);
 });

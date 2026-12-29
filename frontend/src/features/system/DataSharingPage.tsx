@@ -377,7 +377,7 @@ export function DataSharingPage() {
     setSendRefusal(null);
     try {
       setError(null);
-      const result = await taking(() => sendExchangeNow(settings.tier, draftGlobs()), (answer) => answer.settings);
+      const result = await taking(sendExchangeNow, (answer) => answer.settings);
       setSent(result.exchange);
       if (result.exchange.outcome === "sent") setSends((count) => count + 1);
       setPreview(null);

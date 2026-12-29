@@ -152,15 +152,6 @@ class ShareLogEntryOut(BaseModel):
     error: str | None
 
 
-class SendExchangeIn(BaseModel):
-    """The tier and exclusions the administrator confirmed on the page."""
-
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
-
-    tier: SharingTier
-    exclude_globs: list[str]
-
-
 class SendExchangeOut(BaseModel):
     """Send now's answer: the row it wrote, and the settings as they now read, so the
     page's *Last exchange* line and the row cannot disagree."""

@@ -6,8 +6,7 @@ import type { DataSharingSettings } from "@/features/system/api";
 
 /** `hidden`: the role cannot send, and the read-only notice already says what it can do.
  *  `blockedEnv` / `blockedOff`: shown, disabled, with the reason beneath. `ready`: a click
- *  can send if the server is free and the saved settings still match. The page also
- *  holds a `ready` button while it does not know what the server holds (`sendWaits`, #1396). */
+ *  sends, and only "an exchange is already running" is left for the server to say. */
 export type SendNowAvailability = "hidden" | "blockedEnv" | "blockedOff" | "ready";
 
 export function sendNowAvailability(
