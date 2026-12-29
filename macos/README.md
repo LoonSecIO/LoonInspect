@@ -51,7 +51,7 @@ instance's database and matching Keychain items. Quit before replacing the app w
 
 ### Connect Codex or Claude through MCP
 
-Open LoonInspect and create a connection in **Settings › AI connections**. Give each client its own
+Open LoonInspect and create a connection in **Settings › AI › AI connections**. Give each client its own
 explicitly scoped, expiring token. Pair the token from Terminal; paste it at the hidden
 prompt, never into the command itself:
 

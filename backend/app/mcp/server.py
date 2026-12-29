@@ -108,7 +108,7 @@ class MCPRuntime:
             if request.url.scheme != "https" and not local:
                 raise HTTPException(400, "Remote MCP connections require HTTPS. Configure TLS or a trusted reverse proxy.")
             if not bearer or len(bearer) > 1024:
-                raise HTTPException(401, "MCP needs a bearer credential from Settings > AI connections.")
+                raise HTTPException(401, "MCP needs a bearer credential from Settings > AI > AI connections.")
             async with session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as db:
                 principal = await resolve_grant(db, bearer)
             actor_token = set_actor(_actor(principal))

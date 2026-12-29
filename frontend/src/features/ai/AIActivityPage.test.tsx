@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HeadingsDown } from "@/components/Heading";
+import { useHashSection } from "@/hooks/useHashSection";
 import { apiRequest, ApiError } from "@/config/api";
-import { AIActivityPage } from "./AIActivityPage";
+import { AIActivityPage, type ProviderSetup } from "./AIActivityPage";
 import { AIActivityEntry } from "./AIActivityEntry";
 import { LiveActivityPanel } from "./LiveActivityPanel";
 import { ActivitySummary } from "./ActivitySummary";
@@ -66,7 +68,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearA
 describe("AI Activity", () => {
   it("has a permission-gated entry and no provider call just to discover it", () => {
     const view = render(<MemoryRouter><AIActivityEntry /></MemoryRouter>);
-    expect(screen.getByRole("link", { name: /AI Activity/ }).getAttribute("href")).toBe("/settings/ai/activity");
+    expect(screen.getByRole("link", { name: /AI Activity/ }).getAttribute("href")).toBe("/settings/ai#ai-activity");
     expect(request).not.toHaveBeenCalled();
     permission.mockReturnValue(false); view.rerender(<MemoryRouter><AIActivityEntry /></MemoryRouter>);
     expect(screen.queryByRole("link")).toBeNull();
@@ -211,5 +213,304 @@ describe("historical logical-work measurement coverage", () => {
     expect(screen.getByText(/Measured logical work:/)).toBeTruthy();
     expect(screen.getByText(/Work counts cover only recorded lifecycle events/)).toBeTruthy();
     expect(screen.getByText(/Arrivals use arrival time; terminal outcomes use completion time/)).toBeTruthy();
+  });
+});
+
+describe("AI Activity as a section of Settings › AI (#1396)", () => {
+  const levels = () => screen.getAllByRole("heading").map(heading => [heading.tagName, heading.textContent]);
+  function Address() {
+    const location = useLocation(), navigate = useNavigate();
+    return <><output aria-label="Address">{location.pathname + location.search + location.hash}</output>
+      <button onClick={() => navigate({ search: location.search, hash: "#ai-activity" })}>Come to the section</button>
+      <button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate(1)}>Forward</button></>;
+  }
+  const HERE: ProviderSetup = { state: "here", id: "ai-endpoint" };
+  /** The section as Settings › AI draws it, with that page's own way of taking a person to a section. */
+  function OnThePage({ setup }: { setup: ProviderSetup }) {
+    useHashSection(SECTION_IDS);
+    return <HeadingsDown><AIActivityPage section="ai-activity" setup={setup} /></HeadingsDown>;
+  }
+  const SECTION_IDS = ["ai-activity"] as const;
+  const section = (at: string, setup: ProviderSetup = HERE) =>
+    render(<MemoryRouter initialEntries={[at]}><Address /><OnThePage setup={setup} /></MemoryRouter>);
+  const address = () => screen.getByRole("status", { name: "Address" }).textContent;
+  const historyReads = () => request.mock.calls.filter(call => String(call[0]).split("?")[0] === "/system/ai/activity").length;
+
+  it("as a page of its own: its title is the page's heading and it links to the settings", async () => {
+    page();
+    await screen.findByText(aiActivityEnglish.live.title);
+    expect(screen.getByRole("heading", { level: 1, name: aiActivityEnglish.title }).id).toBe("");
+    expect(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }).getAttribute("href")).toBe("/settings/ai");
+    expect(levels().slice(0, 3)).toEqual([["H1", aiActivityEnglish.title], ["H2", aiActivityEnglish.live.title], ["H2", aiActivityEnglish.history.title]]);
+  });
+
+  it("as a section: every heading is one level down, and the title carries the id an address names", async () => {
+    section("/settings/ai");
+    await screen.findByText(aiActivityEnglish.live.title);
+    const title = screen.getByRole("heading", { level: 2, name: aiActivityEnglish.title });
+    expect([title.id, title.getAttribute("tabindex")]).toEqual(["ai-activity", "-1"]);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(levels().slice(0, 3)).toEqual([["H2", aiActivityEnglish.title], ["H3", aiActivityEnglish.live.title], ["H3", aiActivityEnglish.history.title]]);
+    // The report's own parts follow one level further down.
+    await waitFor(() => expect(screen.getAllByRole("heading", { level: 4 }).length).toBeGreaterThan(0));
+    // The section reads as the page did: the same two requests.
+    expect(request.mock.calls.map(call => String(call[0]).split("?")[0]).sort()).toEqual(["/system/ai/activity", "/system/ai/activity/live"]);
+  });
+
+  it.each([
+    ["the section", "/settings/ai?start=2026-12-01&end=2026-12-07#ai-activity"],
+    ["nothing, as when a person opened the page and scrolled down", "/settings/ai?start=2026-12-01&end=2026-12-07"],
+    ["another section", "/settings/ai?start=2026-12-01&end=2026-12-07#ai-connections"]
+  ])("a filter makes the address name the section, so a filtered report that is bookmarked opens at it: from an address that names %s", async (_name, at) => {
+    section(at);
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(aiActivityEnglish.history.purpose), { target: { value: "changes" } });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    fireEvent.click(screen.getByRole("button", { name: aiActivityEnglish.history.days(7) }));
+    expect(address()).toMatch(/^\/settings\/ai\?start=[\d-]+&end=[\d-]+&purpose=changes#ai-activity$/);
+  });
+
+  it("and does not take the keyboard to the heading for it: a filter control above the report keeps it", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    section("/settings/ai?start=2026-12-01&end=2026-12-07");
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    const filter = screen.getByLabelText(aiActivityEnglish.history.purpose);
+    filter.focus();
+    fireEvent.change(filter, { target: { value: "changes" } });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    expect(document.activeElement).toBe(screen.getByLabelText(aiActivityEnglish.history.purpose));
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    // Nor when the report for the new filter lands and the page changes under them.
+    await waitFor(() => expect(historyReads()).toBeGreaterThan(1));
+    expect(document.activeElement).toBe(screen.getByLabelText(aiActivityEnglish.history.purpose));
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("as a page of its own, a filter leaves the address's `#` as it was", async () => {
+    render(<MemoryRouter initialEntries={["/settings/ai/activity?start=2026-12-01&end=2026-12-07#somewhere"]}><Address /><AIActivityPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(aiActivityEnglish.history.purpose), { target: { value: "changes" } });
+    expect(address()).toBe("/settings/ai/activity?start=2026-12-01&end=2026-12-07&purpose=changes#somewhere");
+  });
+
+  it("coming to the section reads the history again, and keeps the filters", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes");
+    await waitFor(() => expect(historyReads()).toBe(1));
+    // The settings above it can have changed what the history holds. Following a link to the section asks again.
+    fireEvent.click(screen.getByRole("button", { name: "Come to the section" }));
+    await waitFor(() => expect(historyReads()).toBe(2));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    // The same link once more, with the address unchanged, asks once more.
+    fireEvent.click(screen.getByRole("button", { name: "Come to the section" }));
+    await waitFor(() => expect(historyReads()).toBe(3));
+    expect(String(request.mock.calls.filter(call => String(call[0]).startsWith("/system/ai/activity?")).at(-1)?.[0])).toContain("purpose=changes");
+  });
+
+  it.each([
+    ["a service that is already the filter", () => "/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity", () => "Apple Foundation Models"],
+    ["the day of a report that is already that one day", () => `/settings/ai?start=${utcDay()}&end=${utcDay()}#ai-activity`,
+      () => within(screen.getByRole("group", { name: aiActivityEnglish.summary.trendGroup })).getByRole("button").getAttribute("aria-label")!]
+  ])("pressing %s reads nothing again and leaves the button under the keyboard, as on the page of its own", async (_name, at, name) => {
+    section(at());
+    await waitFor(() => expect(historyReads()).toBe(1));
+    const button = await waitFor(() => screen.getByRole("button", { name: name() }));
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    // The report was not taken away and read again, so the button is the same one and still has the keyboard.
+    expect(historyReads()).toBe(1);
+    expect(screen.getByRole("button", { name: name() })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(address()).toBe(at());
+    // A second press is no different.
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    expect(historyReads()).toBe(1);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("an edit that changes nothing, where the address already names the section, makes no history entry: Back goes to where the reader was before", async () => {
+    const at = "/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity";
+    render(<MemoryRouter initialEntries={["/settings/connections", at]} initialIndex={1}><Address /><OnThePage setup={HERE} /></MemoryRouter>);
+    await waitFor(() => expect(historyReads()).toBe(1));
+    const button = await screen.findByRole("button", { name: "Apple Foundation Models" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe(at);
+    // No copy of this entry was made to come back to.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(address()).toBe("/settings/connections");
+  });
+
+  it("choosing the period that is already shown, where the address holds no dates, writes them into the address in place: no new entry, no new read, and a bookmark that opens the same days on another day", async () => {
+    render(<MemoryRouter initialEntries={["/settings/connections", "/settings/ai#ai-activity"]} initialIndex={1}><Address /><OnThePage setup={HERE} /></MemoryRouter>);
+    await waitFor(() => expect(historyReads()).toBe(1));
+    const bookmark = `/settings/ai?start=${utcDay(-29)}&end=${utcDay()}#ai-activity`;
+    const button = screen.getByRole("button", { name: aiActivityEnglish.history.days(30) });
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    // The dates the person chose are in the address now. Nothing was read again and the keyboard has not moved.
+    expect(address()).toBe(bookmark);
+    expect(historyReads()).toBe(1);
+    expect(document.activeElement).toBe(button);
+    // The address says all of it, so a second press moves nothing.
+    fireEvent.click(button);
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe(bookmark);
+    // And no entry was added by either press.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(address()).toBe("/settings/connections");
+
+    // The bookmark, opened three days later, asks for the days it names and not for the last thirty.
+    cleanup();
+    vi.setSystemTime(new Date(Date.now() + 3 * 86_400_000));
+    section(bookmark);
+    await waitFor(() => expect(historyReads()).toBeGreaterThan(1));
+    const asked = String(request.mock.calls.filter(call => String(call[0]).startsWith("/system/ai/activity?")).at(-1)?.[0]);
+    expect(asked).toContain(bookmark.slice(bookmark.indexOf("?") + 1, bookmark.indexOf("#")));
+  });
+
+  it.each([["From", () => aiActivityEnglish.history.from], ["Through", () => aiActivityEnglish.history.through]])(
+    "clearing the %s date the report falls back to anyway leaves the address whole and adds no entry", async (_name, label) => {
+      const at = `/settings/ai?start=${utcDay(-29)}&end=${utcDay()}#ai-activity`;
+      render(<MemoryRouter initialEntries={["/settings/connections", at]} initialIndex={1}><Address /><OnThePage setup={HERE} /></MemoryRouter>);
+      await waitFor(() => expect(historyReads()).toBe(1));
+      fireEvent.change(screen.getByLabelText(label()), { target: { value: "" } });
+      await act(async () => { await Promise.resolve(); });
+      // The report is the one it was, so nothing was read, and the address still names both of its days.
+      expect(address()).toBe(at);
+      expect(historyReads()).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect(address()).toBe("/settings/connections");
+    });
+
+  it("an edit that changes nothing, made where the address names another section, adds an entry: Back returns to that section", async () => {
+    const setup = "/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-endpoint";
+    section(setup);
+    await waitFor(() => expect(historyReads()).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Apple Foundation Models" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity");
+    expect(historyReads()).toBe(1);
+    // The entry that named the provider setup is still there to go back to.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(address()).toBe(setup);
+  });
+
+  it("an edit that changes nothing reads nothing either where the address did not yet name the section, and a real edit still reads", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original");
+    await waitFor(() => expect(historyReads()).toBe(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Apple Foundation Models" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=fm-original#ai-activity");
+    expect(historyReads()).toBe(1);
+    // Another service is a new search, and that is read.
+    fireEvent.click(screen.getByRole("button", { name: "Local Ollama" }));
+    await waitFor(() => expect(historyReads()).toBe(2));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&service=ollama-original#ai-activity");
+  });
+
+  it("leaving a bookmarked activity report keeps the report until returning to the section", async () => {
+    const report = "/settings/ai?start=2026-12-01&end=2026-12-07#ai-activity";
+    section(report);
+    const result = await screen.findByRole("button", { name: "Apple Foundation Models" });
+    expect(historyReads()).toBe(1);
+    fireEvent.click(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe(report.replace("#ai-activity", "#ai-endpoint"));
+    expect(historyReads()).toBe(1);
+    expect(screen.getByRole("button", { name: "Apple Foundation Models" })).toBe(result);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(historyReads()).toBe(2));
+    expect(address()).toBe(report);
+  });
+
+  it("a filter edited where the address named no section, then the provider setup, then back: coming back reads the history again", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07");
+    await waitFor(() => expect(historyReads()).toBe(1));
+    fireEvent.change(screen.getByLabelText(aiActivityEnglish.history.purpose), { target: { value: "changes" } });
+    await waitFor(() => expect(historyReads()).toBe(2));
+    // On to the provider setup, which keeps the filters. The section is not what the address names now.
+    fireEvent.click(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }));
+    await act(async () => { await Promise.resolve(); });
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-endpoint");
+    expect(historyReads()).toBe(2);
+    // Back to the filtered section. The settings can have changed since, so it is a visit and reads again.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(historyReads()).toBe(3));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+  });
+
+  it("back and forward between two filtered reports of the section are visits: each takes the keyboard to its heading and reads again", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    section("/settings/ai?start=2026-12-01&end=2026-12-07");
+    await waitFor(() => expect(screen.getByLabelText(aiActivityEnglish.history.purpose)).toBeTruthy());
+    const title = () => screen.getByRole("heading", { level: 2, name: aiActivityEnglish.title });
+    const filter = () => screen.getByLabelText(aiActivityEnglish.history.purpose);
+    // Two edits in a row: two entries, each ending in the section's hash, and the keyboard stays on the control.
+    const outcome = () => screen.getByLabelText(aiActivityEnglish.history.outcome);
+    filter().focus();
+    fireEvent.change(filter(), { target: { value: "changes" } });
+    await waitFor(() => expect(historyReads()).toBe(2));
+    outcome().focus();
+    fireEvent.change(outcome(), { target: { value: "completed" } });
+    await waitFor(() => expect(historyReads()).toBe(3));
+    expect(document.activeElement).toBe(outcome());
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(historyReads()).toBe(4));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes#ai-activity");
+    expect(document.activeElement).toBe(title());
+    filter().focus();
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    await waitFor(() => expect(historyReads()).toBe(5));
+    expect(address()).toBe("/settings/ai?start=2026-12-01&end=2026-12-07&purpose=changes&outcome=completed#ai-activity");
+    expect(document.activeElement).toBe(title());
+  });
+
+  it("links to the provider setup on the same page, where the settings are drawn, and keeps the filters", async () => {
+    section("/settings/ai?start=2026-12-01&end=2026-12-07#ai-activity");
+    await screen.findByText(aiActivityEnglish.live.title);
+    expect(screen.getByRole("link", { name: aiActivityEnglish.providerSetup }).getAttribute("href")).toBe("/settings/ai?start=2026-12-01&end=2026-12-07#ai-endpoint");
+  });
+
+  it.each([["en", aiActivityEnglish], ["de", aiActivityGerman]] as const)(
+    "an empty history is worded by where the provider setup is: here, off, or not known, in %s", async (language, words) => {
+      locale.current = language;
+      const empty = { ...report(), state: "no_calls" as const, configuredServices: [] };
+      request.mockImplementation(async path => path === "/system/ai/activity/live" ? live() : empty);
+      // AI features are off: no link, and the sentence names the switch.
+      section("/settings/ai", { state: "off" });
+      expect(await screen.findByText(`${words.summary.noCalls} ${words.summary.noCallsSetupOff}`)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: words.providerSetup })).toBeNull();
+      cleanup();
+      // The switch was not read: no link, and the sentence does not say it is off or tell anyone to turn it on.
+      section("/settings/ai", { state: "unknown" });
+      expect(await screen.findByText(`${words.summary.noCalls} ${words.summary.noCallsSetupUnknown}`)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: words.providerSetup })).toBeNull();
+      expect(screen.queryByText(words.summary.noCallsSetupOff, { exact: false })).toBeNull();
+      cleanup();
+      // The settings are drawn: the same empty history names the link that is there.
+      section("/settings/ai");
+      expect(await screen.findByText(`${words.summary.noCalls} ${words.summary.noCallsUnconfigured}`)).toBeTruthy();
+      expect(screen.getByRole("link", { name: words.providerSetup })).toBeTruthy();
+    });
+
+  it("the AI Activity card keeps the filters where it is followed on the page that holds the section, and opens it afresh from anywhere else", () => {
+    const card = (at: string) => {
+      const view = render(<MemoryRouter initialEntries={[at]}><AIActivityEntry /></MemoryRouter>);
+      const href = screen.getByRole("link", { name: /AI Activity/ }).getAttribute("href");
+      view.unmount();
+      return href;
+    };
+    expect(card("/settings/ai?start=2026-12-01&purpose=changes")).toBe("/settings/ai?start=2026-12-01&purpose=changes#ai-activity");
+    expect(card("/settings/ai")).toBe("/settings/ai#ai-activity");
+    // The same page as the router matches it, with a slash after it.
+    expect(card("/settings/ai/?start=2026-12-01")).toMatch(/^\/settings\/ai\/?\?start=2026-12-01#ai-activity$/);
+    expect(card("/?filter=1")).toBe("/settings/ai#ai-activity");
+    expect(card("/settings/ai-other?start=2026-12-01")).toBe("/settings/ai#ai-activity");
   });
 });
