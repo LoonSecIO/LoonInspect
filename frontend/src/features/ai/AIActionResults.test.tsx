@@ -356,3 +356,30 @@ describe("the keyboard keeps its place", () => {
     expect(document.activeElement).toBe(row);
   });
 });
+
+it("keeps saved fm serve addresses until an administrator switches to the built-in model", async () => {
+  await open([apple]);
+  fireEvent.click(screen.getByRole("radio", { name: "Built-in" }));
+  expect(screen.queryByDisplayValue(apple.baseUrl)).toBeNull();
+  expect(screen.getByText(/Save this connection to check/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "fm serve" }));
+  expect(screen.getByDisplayValue(apple.baseUrl)).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Built-in" }));
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/apple_fm",
+    expect.objectContaining({ json: expect.objectContaining({ baseUrl: "apple-fm://system", model: "system" }) })));
+});
+
+it("lets a container replace a restored Mac-only connection with fm serve", async () => {
+  const restored = { ...apple, baseUrl: "apple-fm://system" };
+  await open([restored], {
+    "/system/ai/host": () => ({ runtime: "docker_desktop", dockerDesktopOnMacos: true, aliasResolves: true, evidence: {} })
+  });
+  expect(screen.queryByRole("radio", { name: "Built-in" })).toBeNull();
+  expect(screen.getByText(/The built-in model requires the Mac app/)).toBeTruthy();
+  const baseUrl = "http://host.docker.internal:1976/v1";
+  fireEvent.change(screen.getByDisplayValue(restored.baseUrl), { target: { value: baseUrl } });
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/apple_fm",
+    expect.objectContaining({ json: expect.objectContaining({ baseUrl, model: "system" }) })));
+});

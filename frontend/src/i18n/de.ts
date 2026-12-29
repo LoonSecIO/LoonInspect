@@ -2947,7 +2947,7 @@ export const de: Translations = {
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
     detectionHeading: "Wo LoonInspect läuft",
     nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
-    nativeAppleHelp: "Starten Sie fm serve in diesem macOS-Benutzerkonto und verwenden Sie das Modell system. An ein fm serve, das ein anderes Konto gestartet hat, sendet LoonInspect nichts.",
+    nativeAppleHelp: "Wählen Sie das integrierte Modell auf diesem Mac oder eine Verbindung zu fm serve.",
     listedModels: "Modelle von diesem Endpunkt",
     chooseListedModel: "Ein aufgeführtes Modell auswählen",
     modelsLoadFailed: "Die Modellliste konnte nicht gelesen werden. Prüfen Sie die Basis-URL, geben Sie bei Bedarf den API-Schlüssel ein und versuchen Sie es erneut.",

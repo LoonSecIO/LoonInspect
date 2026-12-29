@@ -48,8 +48,8 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.ai import host_detect
-from app.ai.adapters import AdapterError, CompletionRequest, build_request, complete
-from app.ai.providers import HostReach, Provider, Wire, effective_reach, presented_host
+from app.ai.adapters import AdapterError, CompletionRequest, build_request, complete, framework_window
+from app.ai.providers import BUILTIN_APPLE, HostReach, Provider, Wire, effective_reach, presented_host
 from app.core.ai import require_ai
 from app.core.ai_usage import accepted, recorder
 from app.core.config import settings
@@ -228,7 +228,7 @@ def stored_window(stored: dict | None, bound: dict[str, str], others_pass: bool 
 async def host_facts(card: Card) -> tuple[bool, str, str]:
     """``(native, macos, chip)`` for the Mac that runs `fm serve` at ``card``: read from this Mac,
     or the operator's statement when it is about this endpoint, or two empty strings."""
-    if host_detect.on_this_mac(card.base_url):
+    if (card.base_url == BUILTIN_APPLE and host_detect.is_native_mac_app()) or host_detect.on_this_mac(card.base_url):
         return True, host_detect.mac_version(), await host_detect.mac_chip()
     if not _statement_covers(card):
         return False, "", ""
@@ -301,6 +301,10 @@ async def refuse_unless_met(card: Card, stored: dict | None) -> None:
     """Raise ``AppleRequirementsUnmet`` unless all three hold. For a route about to dial the card."""
     sentence = refusal(await judge(card, stored))
     if sentence:
+        if card.base_url == BUILTIN_APPLE:
+            sentence = sentence.replace("the Mac that runs fm serve", "this Mac").replace(
+                "fm serve refused a request of 8,192 tokens", "the built-in model supports fewer than 8,192 tokens"
+            )
         raise AppleRequirementsUnmet(sentence)
 
 
@@ -339,6 +343,12 @@ async def measure(db, card: Card, config, *, wire: Wire, destination: str, host:
     The gate is asked first: the flag, the consent, and one share-log row that declares nothing
     of the fleet and names the model. Each request is metered in AI Activity."""
     await require_ai(db, feature=FEATURE, destination=destination, carries_no_fleet_data=True, model=card.model)
+
+    if card.base_url == BUILTIN_APPLE:
+        try:
+            return Measurement("at_least" if await framework_window() else "smaller")
+        except AdapterError as exc:
+            return _unmeasurable(exc.message)
 
     async def prompt_tokens(words: int) -> int | None:
         request = CompletionRequest(

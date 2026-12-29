@@ -71,13 +71,14 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
 from app.ai import host_detect
-from app.ai.providers import Wire
+from app.ai.providers import BUILTIN_APPLE, Wire
 from app.ai.status_words import ai_listing_message, ai_status_message
 from app.core.ai_model_names import MAX_MODEL_ID_CHARS, valid_ollama_name
 from app.core.context import get_actor
@@ -777,6 +778,60 @@ async def _proven_listener(url: str, connect_ip: str | None) -> str | None:
     raise AdapterError(LISTENER_UNVERIFIED, words.format(where=where, port=port))
 
 
+_APPLE_HELPER = Path(__file__).resolve().parents[3] / "LoonInspect-AppleFM"
+_APPLE_OPERATIONS = {
+    ("GET", BUILTIN_APPLE + "/models"): "models",
+    ("GET", BUILTIN_APPLE + "/context"): "context",
+    ("POST", BUILTIN_APPLE + "/chat/completions"): "generate",
+}
+
+
+async def _framework(operation: str, body: dict | None) -> _Reply:
+    """Run the signed app helper under the same deadline and slots as a network call."""
+    if not host_detect.is_native_mac_app():
+        raise AdapterError("unreachable", "Built-in Apple Foundation Models requires the Mac app. Select fm serve instead.")
+    data = json.dumps(body, ensure_ascii=False).encode() if body else b""
+    if len(data) > 1_048_576:
+        raise AdapterError("too_large", "The on-device request exceeded 1 MiB. Ask about fewer records.")
+    try:
+        process = await asyncio.create_subprocess_exec(
+            str(_APPLE_HELPER),
+            operation,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env={},
+        )
+        try:
+            answer, _ = await process.communicate(data)
+        finally:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+    except OSError as exc:
+        raise AdapterError("unreachable", "The Apple helper could not start. Reinstall the Mac app or select fm serve.") from exc
+    if process.returncode == 2:
+        raise AdapterError(
+            "unreachable", "The on-device model is unavailable. Check macOS and Apple Intelligence in System Settings."
+        )
+    if process.returncode:
+        raise AdapterError(
+            "unreachable", "Apple Foundation Models could not finish. Check Apple Intelligence and try a shorter prompt."
+        )
+    if len(answer) > MAX_RESPONSE_BYTES:
+        raise AdapterError("too_large", "The on-device reply was too large. Ask for a shorter answer.")
+    return _Reply(200, "application/json", answer)
+
+
+async def framework_window() -> bool:
+    reply = await _request("GET", BUILTIN_APPLE + "/context", headers={}, transport=None, timeout_seconds=DEFAULT_TIMEOUT_SECONDS)
+    result = _json_or_raise(reply)
+    if not isinstance(result, dict) or type(result.get("sufficient")) is not bool:
+        raise AdapterError("malformed", "The Mac app could not verify the model window. Check requirements again.")
+    return result["sufficient"]
+
+
 async def _request(
     method: str,
     url: str,
@@ -810,6 +865,16 @@ async def _request(
                     deadline.reschedule(loop.time() + timeout_seconds)
                 # Asked holding the slot, so the answer is as fresh as it can be when the request
                 # leaves; before the body is built, so a refusal has built and sent nothing.
+                if operation := _APPLE_OPERATIONS.get((method, url)):
+                    if prepare_body is not None:
+                        json_body = await prepare_body()
+                    if before_send is not None:
+                        await before_send()
+                    if on_dispatch:
+                        on_dispatch()
+                    if admit_metadata is not None:
+                        await admit_metadata()
+                    return await _framework(operation, json_body)
                 connect_ip = await _proven_listener(url, connect_ip)
                 extensions = {}
                 if connect_ip is not None:

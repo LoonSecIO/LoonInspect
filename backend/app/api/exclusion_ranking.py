@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import LISTENER_UNVERIFIED, OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
 from app.ai.exclusion_ranking import CLASSES, DISCLOSED_FIELDS, FEATURE, SYSTEM, Classification, build_prompt, interpret
-from app.ai.providers import HostReach, Provider
+from app.ai.host_detect import is_native_mac_app
+from app.ai.providers import BUILTIN_APPLE, HostReach, Provider
 from app.api.ai import judged_endpoint
 from app.api.changes_prompt import chosen_config
 from app.core.ai import AIRefused, ai_features_enabled, require_ai
@@ -82,7 +83,8 @@ async def status(db: AsyncSession = Depends(get_db)) -> RankingStatus:
         if Provider(config.provider) not in LOCAL_PROVIDERS:
             continue
         try:
-            await pinned_address(config.base_url)
+            if config.base_url != BUILTIN_APPLE or not is_native_mac_app():
+                await pinned_address(config.base_url)
         except BlockedBaseUrl:
             continue
         # The URL's origin is the same disclosure the gate records; no path or credential.
@@ -107,7 +109,7 @@ async def rank(payload: RankingIn, db: AsyncSession = Depends(get_db)) -> Rankin
         carries_key=bool(config.api_key_encrypted),
     )
     try:
-        address = await pinned_address(base_url)
+        address = None if base_url == BUILTIN_APPLE else await pinned_address(base_url)
     except BlockedBaseUrl as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     candidates = await build_candidates(db, payload.globs)

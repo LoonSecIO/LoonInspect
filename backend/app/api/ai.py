@@ -40,6 +40,7 @@ from app.ai.host_detect import is_native_mac_app, read_host_detection
 from app.ai.providers import (
     ANTHROPIC_MODELS,
     APPLE_FM_MODELS,
+    BUILTIN_APPLE,
     DEFAULTS,
     IMPLEMENTED_REACH,
     WIRE_FOR,
@@ -211,6 +212,10 @@ async def judged_endpoint(
     ``carries_key`` is whether a key will travel with the request, sent or stored: the
     required-key rule and the plain-http rule are both about that, never its value."""
     defaults = DEFAULTS[provider]
+    if base_url == BUILTIN_APPLE:
+        if provider is not Provider.apple_fm or not is_native_mac_app() or carries_key:
+            raise HTTPException(422, "Built-in Apple Foundation Models needs the Mac app and no API key. Use fm serve in Docker.")
+        return defaults.wire, BUILTIN_APPLE, BUILTIN_APPLE, None
     if defaults.key == "required" and not carries_key:
         raise HTTPException(status_code=422, detail=f"{provider.value} needs an API key")
 
@@ -235,7 +240,7 @@ async def selected_window(db, config, selection, base, destination, host, transp
     if apple_model_refused(provider, model):
         return None
     window = selection.get("contextTokens")
-    if window is None and selection["reason"] == "pinned":
+    if window is None and selection["reason"] == "pinned" and base != BUILTIN_APPLE:
         admit = metadata_admission(db, AI_MODEL_LISTING_FEATURE, destination)
 
         async def admit_window():
@@ -289,7 +294,11 @@ async def list_providers(db: AsyncSession = Depends(get_db)) -> ProvidersOut:
             ProviderEntryOut(
                 provider=d.provider,
                 wire=d.wire,
-                base_url=d.base_url.format(host="127.0.0.1") if native else default_base_url(d.provider),
+                base_url=BUILTIN_APPLE
+                if native and d.provider is Provider.apple_fm
+                else d.base_url.format(host="127.0.0.1")
+                if native
+                else default_base_url(d.provider),
                 model=d.model,
                 key=d.key,
                 reasoning_effort=d.reasoning_effort,
@@ -729,7 +738,7 @@ async def _apple_reading(db: AsyncSession, measurement_error: str | None = None)
         card = apple_requirements.card_of(stored.base_url, stored.host_reach, stored.model)
     else:
         defaults = DEFAULTS[Provider.apple_fm]
-        base = defaults.base_url.format(host="127.0.0.1") if is_native_mac_app() else default_base_url(Provider.apple_fm)
+        base = BUILTIN_APPLE if is_native_mac_app() else default_base_url(Provider.apple_fm)
         card = apple_requirements.card_of(base, None, defaults.model)
     requirements = await apple_requirements.judge(card, stored.verified_window if stored else None)
     return _requirements_out(stored is not None, requirements, measurement_error)

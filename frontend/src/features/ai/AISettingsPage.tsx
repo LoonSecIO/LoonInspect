@@ -68,6 +68,7 @@ const AI_FLAG = "ai_features";
 
 /** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
  *  margin is the pinned header's height as measured. */
+const BUILTIN_APPLE = "apple-fm://system";
 const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
 /** How long a link's part is held in place while the page fills in. */
 const SETTLE_MS = 5000;
@@ -267,6 +268,7 @@ export function AISettingsPage() {
 
   const [provider, setProvider] = useState<Provider>("apple_fm");
   const [baseUrl, setBaseUrl] = useState("");
+  const [serveUrl, setServeUrl] = useState("");
   const [model, setModel] = useState("");
   const [windowTokens, setWindowTokens] = useState("");
   const [serviceLabel, setServiceLabel] = useState("");
@@ -499,6 +501,7 @@ export function AISettingsPage() {
     providerLatest.current = next;
     setProvider(next);
     setBaseUrl(kept?.baseUrl ?? defaults.baseUrl);
+    setServeUrl("");
     setModel(kept?.model ?? defaults.model);
     const reach = endpointReach(entry, seen, kept, kept?.baseUrl ?? defaults.baseUrl);
     const window = kept?.verifiedWindow;
@@ -796,7 +799,10 @@ export function AISettingsPage() {
   const cardHelp = (candidate: Provider) =>
     candidate === "openai_compatible" && openaiAway === true ? t.ai.openaiHelpNoLocalDefault : t.ai.providerHelp[candidate];
   const switchesOn = canWrite && flagOn && consent === true;
-  const appleUnmet = provider === "apple_fm" && !apple.met;
+  // A database restored into a container must still have an editable fm serve address.
+  const builtIn = provider === "apple_fm" && detection?.runtime === "mac_app" && baseUrl === BUILTIN_APPLE;
+  const modeChanged = provider === "apple_fm" && builtIn !== ((appleSaved?.baseUrl ?? entry?.baseUrl) === BUILTIN_APPLE);
+  const appleUnmet = provider === "apple_fm" && (!apple.met || modeChanged);
   // Everything Send needs except Apple's requirements, which have their own sentence beside it.
   const loadBlock = !canWrite ? t.ai.needsWrite
     : !flagOn ? t.ai.needsFlag
@@ -810,8 +816,8 @@ export function AISettingsPage() {
   // Beside Save and Send, what the Requirements block further up is doing or has just found
   // (#1326): a Save can start a measurement that takes a minute, and the person who pressed it
   // is looking here. Plain text, because the block's own status region and alerts announce it.
-  const appleCopy = appleRequirementsCopy(locale);
-  const appleNear = !appleShown
+  const appleCopy = appleRequirementsCopy(locale, builtIn);
+  const appleNear = !appleShown || modeChanged
     ? null
     : apple.checking
       ? appleCopy.nearMeasuring
@@ -1026,8 +1032,43 @@ export function AISettingsPage() {
         )}
       </div>
 
-      {appleShown && (
+      {appleShown && detection?.runtime === "mac_app" && (
+        <fieldset className="space-y-2 rounded-lg border bg-card p-4 text-sm" disabled={!canWrite || cardsLocked || appleMeasuring}>
+          <legend className="px-1 font-medium">{de ? "Verbindung zu Apple Foundation Models" : "Apple Foundation Models connection"}</legend>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <label className="flex items-center gap-2">
+              <input type="radio" name="apple-mode" checked={builtIn} onChange={() => {
+                setServeUrl(baseUrl);
+                clearModelListing();
+                editEndpoint(setBaseUrl, BUILTIN_APPLE);
+                setModel("system");
+              }} />
+              {de ? "Integriert" : "Built-in"}
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="radio" name="apple-mode" checked={!builtIn} onChange={() => {
+                clearModelListing();
+                editEndpoint(setBaseUrl, serveUrl || "http://127.0.0.1:1976/v1");
+              }} />
+              fm serve
+            </label>
+          </div>
+          <p className="text-muted-foreground">{builtIn
+            ? de ? "Das Modell system läuft direkt auf diesem Mac. Kein Server erforderlich." : "Use the system model directly on this Mac. No server required."
+            : de ? "Starten Sie fm serve in diesem Benutzerkonto. Prüfen Sie die Basis-URL unten." : "Start fm serve in this macOS account and check the base URL below."}</p>
+        </fieldset>
+      )}
+      {appleShown && !builtIn && baseUrl === BUILTIN_APPLE && (
+        <p role="status" className="text-sm">{de
+          ? "Für das integrierte Modell ist die Mac-App erforderlich. Tragen Sie die Basis-URL von fm serve ein und speichern Sie die Verbindung."
+          : "The built-in model requires the Mac app. Enter the fm serve base URL below and save the connection."}</p>
+      )}
+      {appleShown && modeChanged && (builtIn || baseUrl !== BUILTIN_APPLE) && (
+        <p role="status" className="text-sm">{de ? "Speichern Sie die Verbindung, um ihre Voraussetzungen zu prüfen." : "Save this connection to check its requirements."}</p>
+      )}
+      {appleShown && !modeChanged && (
         <AppleRequirementsBlock
+          builtIn={builtIn}
           reading={apple.reading}
           checking={apple.checking}
           canCheck={switchesOn && !cardsLocked}
@@ -1051,7 +1092,12 @@ export function AISettingsPage() {
       </div>
 
       <div className="grid min-w-0 grid-cols-1 gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
-        <label className="space-y-1 text-sm">
+        {builtIn ? (
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">{de ? "Verbindung" : "Connection"}</p>
+            <p className="text-muted-foreground">{de ? "Apple Foundation Models auf diesem Mac" : "Apple Foundation Models on this Mac"}</p>
+          </div>
+        ) : <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
           <Input value={baseUrl} disabled={reloadingCard} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
@@ -1059,7 +1105,7 @@ export function AISettingsPage() {
           {noLocalDefault && baseUrl.trim() === "" && (
             <span className="block text-xs text-muted-foreground">{t.ai.baseUrlNoLocalDefault}</span>
           )}
-        </label>
+        </label>}
         <div className="space-y-1 text-sm">
           <div className="flex items-center justify-between gap-2">
             <label className="font-medium" htmlFor="ai-model">
@@ -1126,6 +1172,7 @@ export function AISettingsPage() {
           )}
           <Input
             id="ai-model"
+            readOnly={builtIn}
             disabled={reloadingCard} value={model}
             onChange={(e) => editEndpoint(setModel, e.target.value)}
             list={loaded ? undefined : "ai-models"}

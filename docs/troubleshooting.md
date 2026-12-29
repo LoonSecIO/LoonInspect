@@ -2607,8 +2607,12 @@ If the card cannot load Explain settings, reload Settings › AI. During an upgr
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
 In the **Apple silicon Mac app**, open **Settings › AI › Endpoint** and select **Apple
-Foundation Models**. Start `fm serve` on the Mac, use `http://127.0.0.1:1976/v1` with
-model `system`, then click **Save** under Endpoint. Return to **Inventory summaries**,
+Foundation Models**. In 1.11.0, select **Built-in** to use the system model directly.
+Enable Apple Intelligence on the Mac. To use the server instead, select **fm serve**,
+start `fm serve` in the same macOS account and use `http://127.0.0.1:1976/v1` with
+model `system`. Existing server cards keep their setting. Containers use the server
+through the configured host address. Click **Save** and let the new connection finish
+its own requirements check. Return to **Inventory summaries**,
 select Apple, enable summaries, and click **Save inventory settings**. The inventory
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.

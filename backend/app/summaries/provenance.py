@@ -4,6 +4,7 @@ from ipaddress import ip_address
 
 import httpx
 
+from app.ai.providers import BUILTIN_APPLE
 from app.summaries.evidence import digest
 
 
@@ -21,4 +22,4 @@ def destination_id(base: str, connect_ip: str | None) -> str:
 
 def matches_destination(stored: str | None, base: str, connect_ip: str | None) -> bool:
     """Automatic reuse needs a known original destination and a current, validated pin."""
-    return bool(stored and connect_ip and stored == destination_id(base, connect_ip))
+    return bool(stored and (connect_ip or base == BUILTIN_APPLE) and stored == destination_id(base, connect_ip))

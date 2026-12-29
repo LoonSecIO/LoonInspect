@@ -3041,7 +3041,7 @@ export const en = {
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
     detectionHeading: "Where LoonInspect runs",
     nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
-    nativeAppleHelp: "Start fm serve in this macOS user account and use the system model. LoonInspect sends nothing to an fm serve another account started.",
+    nativeAppleHelp: "Choose the built-in model on this Mac or connect to fm serve.",
     listedModels: "Models from this endpoint",
     chooseListedModel: "Choose a listed model",
     modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",
