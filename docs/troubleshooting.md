@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§60, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -111,6 +111,7 @@ they were written — §9 ends by saying the paths continue at §10.
   still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
 - **§59** ["The sign-in page says *The server did not confirm the
   sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
+- **§60** ["Needs Attention says *Nothing started it*, or that collections came due and nothing started them"](#60-needs-attention-says-nothing-started-it-or-that-collections-came-due-and-nothing-started-them)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -213,6 +214,7 @@ words nobody sees.
 | An application record's *Judged* column reading *Not judged yet* | §5 step 3 |
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
+| Needs Attention saying *Nothing started it*, or *… collections came due and nothing started them* | §60 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *Needs attention:* and a sentence under a connection's name | §12 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
@@ -373,7 +375,7 @@ sweeps nothing ([README §3](../README.md)).
       ```sh
       docker logs <container> 2>&1 | rg 'The scheduled collection will retry on the next tick' | rg 'collection_id|connection_id'
       ```
-      The tick restores only its own claim and retries next minute. Check active runs if
+      The collection was not claimed: it stays due, and the next minute tries it again. Check active runs if
       it repeats. Raising the stale timeout is a temporary workaround; repeated reclaim
       with a live worker is reportable state **A**.
 8. **The panel reads *Interrupted*, and under *More details* the run's error is
@@ -1771,8 +1773,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `Retry-After: 1`. Admission allows eight reactive events per worker, counted after
    authentication and event filtering; a computer write waits at most five seconds for its
    lock. Check active runs and Jamf response times, then retry. No inventory success is acknowledged for refused work.
-   A tick that exhausts run acquisition restores its own claim for retry on the next
-   tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
+   A collection whose tick exhausts run acquisition was not claimed, and stays due for the
+   next tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
 
 **L.** Callbacks that Jamf Pro sends never produce a request line while the address, the
 network and the webhook's event are right; or a refusal's `reason` names a state the
@@ -6331,10 +6333,11 @@ skipped with the reason instead of running, and its next due time moves on as us
    as stale, which is true, because nothing new has been read. Both clear when the
    connection is active again and the collection succeeds. A connection nobody means to keep
    is better deleted than left inactive.
-5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted
-   while the connection was active, and the connection was made inactive before the run
-   started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
-   record.
+5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted, or a
+   scheduled run had just started, while the connection was active, and the connection was made
+   inactive before the run read anything. The run did nothing and asked Jamf Pro for nothing; the
+   sentence is its whole record. A scheduled one has used its turn, sends no `run.failed`, and
+   leaves its collection's row as it was.
 6. **A red line above the collections.** It is about this browser asking LoonInspect, not
    about Jamf Pro: it neither stops a collection nor says that one has stopped.
    - ***This connection's collections could not be read, which is not the same as having none.
@@ -7610,3 +7613,33 @@ LoonInspect tab that was already open stays signed in until it is reloaded, so c
    takes when its last one is busy), or the browser could not remember, most often because its storage for
    this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
    for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.
+
+## 60. "Needs Attention says *Nothing started it*, or that collections came due and nothing started them"
+
+A collection is more than an hour past its due time, and its scheduled run has not started. It is still due:
+it runs once when its turn comes, for the latest time it was due. Changing when it runs, or switching
+it off, gives up that turn. A run by hand counts only if it began after the due time, and once it has succeeded,
+so this can show while one is running, or after one that failed.
+
+1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
+   those ahead of it. A device sweep or recent activity also waits for either of the two running on its own
+   connection, and group definitions for a run of group definitions there. If a connection in **Settings ›
+   Connections** reads *Syncing...*, this message goes away as the queue reaches each collection. A server with
+   more than one organization runs them in turn too, and another organization's sync does not show here.
+2. **Did its last run just fail?** Then its *Last run* reads failed. The schedule tries it again at the
+   earliest an hour after that run began, 15 minutes after for group definitions, and at the next minute for
+   recent activity, once those ahead of it are done.
+3. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
+   `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
+4. **Can it read the schedule?** `docker compose logs app --since 2h | grep "cannot read its schedule"` has a
+   line each minute, with the collection's id, for one whose time zone, frequency or interval this version
+   cannot use, as after going back to an older version. Edit that collection under **Settings › Connections**
+   and save it with a time zone such as `America/Chicago`, or a shorter interval. That page cannot list a connection's collections while
+   one has a frequency it does not know: set it with `PATCH /api/mdm/collections/<id>` and
+   `{"frequency": "daily", "atHour": 1}`, `"hourly"` for group definitions or `"quarter_hourly"` for recent
+   activity.
+5. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
+   line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
+   (**LoonInspect › Show Logs in Finder**).
+6. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
+   `GET /api/mdm/connections/<id>/collections`.

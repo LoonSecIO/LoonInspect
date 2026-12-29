@@ -67,7 +67,7 @@ async def connection(db):
 @pytest_asyncio.fixture(loop_scope="session")
 async def holding(monkeypatch):
     """A Jamf that holds every request under `path` until released; the stop is lifted afterwards."""
-    from app.core.runs import stop_held_runs
+    from app.core.runs import allow_runs, stop_held_runs
     from app.mdm.jamf.client import JamfClient
 
     fake = FakeJamf()
@@ -89,7 +89,8 @@ async def holding(monkeypatch):
         yield hold
     finally:
         hold.release.set()
-        await stop_held_runs(last=True)
+        await stop_held_runs()
+        allow_runs()
 
 
 @pytest.fixture
@@ -111,7 +112,7 @@ async def ask(token: str | None) -> httpx.Response:
 
 
 async def test_the_shell_is_told_the_run_and_its_connection_and_nobody_else_is(db, connection, holding, mac_app) -> None:
-    from app.core.runs import TRIGGER_SWEEP, ends_at_stop, stop_held_runs
+    from app.core.runs import TRIGGER_SWEEP, allow_runs, ends_at_stop, stop_held_runs
     from app.core.scheduling import KIND_DEVICE_SWEEP
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.core.tenant_jobs import tenant_job
@@ -154,14 +155,15 @@ async def test_the_shell_is_told_the_run_and_its_connection_and_nobody_else_is(d
         assert refused.status_code == 403
         assert refused.json() == {"detail": REFUSED}  # no name, no run, no count
 
-    assert await stop_held_runs(last=True) == 1
+    assert await stop_held_runs() == 1
+    allow_runs()
     await asyncio.wait_for(ticking, 5)
     assert (await ask(TOKEN)).json() == {"runs": []}, "an interrupted run is not in progress"
 
 
 async def test_one_computers_update_is_not_a_collection_run(db, connection, holding, mac_app) -> None:
     from app.core.database import session_for_tenant
-    from app.core.runs import stop_held_runs
+    from app.core.runs import allow_runs, stop_held_runs
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.mdm.device_refresh import refresh_device
     from app.models.schema import MdmConnection
@@ -175,7 +177,8 @@ async def test_one_computers_update_is_not_a_collection_run(db, connection, hold
     updating = asyncio.create_task(update())
     await asyncio.wait_for(holding.held.wait(), 30)
     assert (await ask(TOKEN)).json() == {"runs": []}
-    await stop_held_runs(last=True)
+    await stop_held_runs()
+    allow_runs()
     with pytest.raises(asyncio.CancelledError):
         await updating
 
