@@ -792,13 +792,15 @@ export function AISettingsPage() {
   const switchesOn = canWrite && flagOn && consent === true;
   const appleUnmet = provider === "apple_fm" && !apple.met;
   // Everything Send needs except Apple's requirements, which have their own sentence beside it.
-  const sendReady =
-    (!ollamaPolicy || !!previewed?.result?.model) &&
-    switchesOn &&
-    baseUrl.trim() !== "" &&
-    model.trim() !== "" &&
-    prompt.trim() !== "";
-  const canSend = sendReady && !appleUnmet;
+  const loadBlock = !canWrite ? t.ai.needsWrite
+    : !flagOn ? t.ai.needsFlag
+    : consent === null ? t.ai.consentUnknown
+    : !consent ? t.ai.needsConsent
+    : !baseUrl.trim() ? t.ai.needsUrl : null;
+  const previewBlock = loadBlock ?? (!model.trim() ? t.ai.needsModel : null);
+  const sendBlock = previewBlock ?? (ollamaPolicy && !previewed?.result?.model ? t.ai.needsPreview
+    : !prompt.trim() ? t.ai.sendBlocked : null);
+  const canSend = !sendBlock && !appleUnmet;
   // Beside Save and Send, what the Requirements block further up is doing or has just found
   // (#1326): a Save can start a measurement that takes a minute, and the person who pressed it
   // is looking here. Plain text, because the block's own status region and alerts announce it.
@@ -814,7 +816,6 @@ export function AISettingsPage() {
           : apple.reading.requirements.met
             ? appleCopy.nearMet
             : appleCopy.nearUnmet;
-  const canLoadModels = switchesOn && baseUrl.trim() !== "";
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);
   // On the Apple card a model it does not list is refused, not maybe accepted, and says so (#738).
@@ -1043,13 +1044,15 @@ export function AISettingsPage() {
               variant="outline"
               size="sm"
               className={BUSY}
-              disabled={!canLoadModels}
+              disabled={!!loadBlock}
+              aria-describedby={loadBlock ? "ai-load-block" : undefined}
               aria-disabled={loadingModels || undefined}
               onClick={() => void handleLoadModels()}
             >
               {loadingModels ? t.ai.loadingModels : t.ai.loadModels}
             </Button>
           </div>
+          {loadBlock && <p id="ai-load-block" className="text-xs text-muted-foreground">{loadBlock}</p>}
           {provider === "openai_compatible" && (
             <div className="space-y-2">
               <label>
@@ -1074,10 +1077,12 @@ export function AISettingsPage() {
                     {de ? "Ersatzmodell (optional)" : "Fallback model (optional)"}{" "}
                     <Input disabled={reloadingCard} value={fallback} onChange={(e) => setFallback(e.target.value)} />
                   </label>
-                  <Button type="button" className={BUSY} disabled={!switchesOn || !model || !baseUrl} aria-disabled={previewBusy || undefined}
+                  <Button type="button" className={BUSY} disabled={!!previewBlock}
+                    aria-describedby={previewBlock ? "ai-preview-block" : undefined} aria-disabled={previewBusy || undefined}
                     onClick={() => void handlePreview()}>
                     {previewBusy ? t.ai.loadingModels : de ? "Auswahl prüfen" : "Preview model selection"}
                   </Button>
+                  {previewBlock && <p id="ai-preview-block" className="text-xs text-muted-foreground">{previewBlock}</p>}
                   <ActionResult result={previewed?.line ?? null} />
                   {previewed?.result && (
                     <div>
@@ -1123,7 +1128,7 @@ export function AISettingsPage() {
         {provider !== "apple_fm" && (
           <label className="space-y-1 text-sm">
             <span className="font-medium">{t.ai.verifiedContext}</span>
-            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow}
+            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow} aria-describedby={!validWindow ? "ai-save-block" : undefined}
               disabled={!canWrite || cardsLocked} onChange={(e) => setWindowTokens(e.target.value)} />
             <span className="block text-xs text-muted-foreground">{t.ai.verifiedContextHelp}</span>
           </label>
@@ -1178,10 +1183,10 @@ export function AISettingsPage() {
           />
         </label>
         <div ref={buttons} tabIndex={-1} className="flex flex-wrap items-center gap-3 outline-none md:col-span-2">
-          <Button className={BUSY} disabled={!canSend} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
+          <Button className={BUSY} disabled={!canSend} aria-describedby={sendBlock && !sending ? "ai-send-block" : undefined} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
             {sending ? t.ai.sending : t.ai.send}
           </Button>
-          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
+          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-describedby={!canSave ? "ai-save-block" : undefined} aria-disabled={savingConfig || appleMeasuring || undefined} onClick={() => void handleSave()}>
             {savingConfig && !confirmRemove ? t.ai.saving : t.ai.save}
           </Button>
           {stored &&
@@ -1226,11 +1231,13 @@ export function AISettingsPage() {
           <ActionResult result={sendResult} />
         </div>
         {appleNear && <p className="text-sm text-muted-foreground md:col-span-2">{appleNear}</p>}
-        {!sendReady && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
+        {sendBlock && !sending && <p id="ai-send-block" className="text-xs text-muted-foreground md:col-span-2">{sendBlock}</p>}
         {appleUnmet && !sending && !apple.checking && (
           <p className="text-xs text-muted-foreground md:col-span-2">{appleCopy.sendBlocked}</p>
         )}
-        {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}</p>}
+        {!canSave && <p id="ai-save-block" className="text-xs text-muted-foreground md:col-span-2">
+          {!validWindow ? t.ai.invalidLimit : cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}
+        </p>}
       </div>
 
       {result && (

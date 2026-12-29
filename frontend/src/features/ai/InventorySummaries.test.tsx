@@ -190,6 +190,7 @@ describe("inventory summary presentation and API", () => {
         copy={de.ai.inventorySummary}
       />,
     );
+    expect(html).toContain(de.ai.inventorySummary.readOnly);
     expect(html).toContain("Inventar-Zusammenfassungen aktivieren");
     expect(html).toContain('disabled=""');
     expect(html).toContain('maxLength="500"');

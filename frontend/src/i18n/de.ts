@@ -2849,6 +2849,7 @@ export const de: Translations = {
   },
   ai: {
     explainSettings: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       title: "Erklären",
       enable: "Erklären aktivieren",
       provider: "Gespeicherte Verbindung",
@@ -2875,6 +2876,7 @@ export const de: Translations = {
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       automatic: "Automatisch",
       privateOnly: "„Automatisch“ verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
       bothEligible: "Neue Zusammenfassungen können Apple Foundation Models oder den OpenAI-kompatiblen Dienst verwenden.",
@@ -2993,6 +2995,14 @@ export const de: Translations = {
     verifiedContext: "Bestätigtes Kontextlimit (Token)",
     requestTimedOut: "Der Dienst hat nicht rechtzeitig geantwortet. Versuchen Sie es erneut.",
     serviceUnreachable: "Der Dienst ist nicht erreichbar. Prüfen Sie die Basis-URL und die Netzwerkverbindung.",
+    needsWrite: "Für diese Aktion benötigen Sie die Berechtigung system:write.",
+    needsFlag: "Aktivieren Sie die Funktion ai_features auf dem Server.",
+    needsConsent: "Erteilen Sie oben die Einwilligung für KI-Anfragen.",
+    consentUnknown: "Die Einwilligung konnte nicht bestätigt werden. Laden Sie die Seite erneut.",
+    needsUrl: "Geben Sie zuerst eine Basis-URL ein.",
+    needsModel: "Geben Sie zuerst ein Modell ein.",
+    needsPreview: "Prüfen Sie vor dem Senden die Modellauswahl mit „Auswahl prüfen“.",
+    invalidLimit: "Geben Sie als Kontextlimit eine ganze Zahl von 1 bis 2147483647 ein oder lassen Sie das Feld leer.",
     verifiedContextHelp: "Geben Sie das aktive Limit an, das Sie für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft haben. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",

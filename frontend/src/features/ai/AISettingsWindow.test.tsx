@@ -130,3 +130,23 @@ it.each([
   await screen.findByText(sentence);
   expect(screen.queryByText(/^(timeout|unreachable):/)).toBeNull();
 });
+
+it("links blocked actions to the missing input, including preview and the verified limit", async () => {
+  const model = await openCompatible();
+  function reason(name: string) {
+    const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    return document.getElementById(button.getAttribute("aria-describedby")!)?.textContent;
+  }
+  fireEvent.change(screen.getByDisplayValue("Pinned model"), { target: { value: "loaded" } });
+  expect(reason("Send")).toContain("Preview model selection");
+  fireEvent.change(model, { target: { value: "  " } });
+  expect(reason("Preview model selection")).toContain("Enter a model");
+  fireEvent.change(screen.getByDisplayValue("http://localhost:11434/v1"), { target: { value: "" } });
+  expect(reason("Load models")).toContain("base URL");
+  expect(reason("Preview model selection")).toContain("base URL");
+  for (const value of ["0", "-1", "1.5", "2147483648"]) {
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value } });
+    expect(reason("Save")).toContain("whole number");
+  }
+});

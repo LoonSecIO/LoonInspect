@@ -2942,6 +2942,7 @@ export const en = {
   },
   ai: {
     explainSettings: {
+      readOnly: "You need the system:write permission to edit these settings.",
       title: "Explain this",
       enable: "Enable Explain this",
       provider: "Saved connection",
@@ -2968,6 +2969,7 @@ export const en = {
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      readOnly: "You need the system:write permission to edit these settings.",
       automatic: "Automatic",
       privateOnly: "Automatic uses only this machine or your private network.",
       bothEligible: "New summaries can use Apple Foundation Models or the OpenAI-compatible service.",
@@ -3098,6 +3100,14 @@ export const en = {
     verifiedContext: "Verified context limit (tokens)",
     requestTimedOut: "The service did not respond in time. Try again.",
     serviceUnreachable: "The service could not be reached. Check the base URL and network connection.",
+    needsWrite: "This action requires the system:write permission.",
+    needsFlag: "Enable the ai_features flag on the server.",
+    needsConsent: "Grant consent for AI requests above.",
+    consentUnknown: "Consent could not be confirmed. Reload the page to try again.",
+    needsUrl: "Enter a base URL first.",
+    needsModel: "Enter a model first.",
+    needsPreview: "Run Preview model selection before sending.",
+    invalidLimit: "Enter a whole number from 1 to 2147483647 for the verified context limit or leave it blank.",
     verifiedContextHelp: "Enter the active limit you verified for this base URL, host reach and model. The limit applies when the selected model omits its window.",
     reasoningEffort: "Reasoning effort",
     reasoningDefault: "Endpoint default",

@@ -49,6 +49,7 @@ it("keeps disclosure visible to read-only administrators", async () => {
   vi.mocked(apiRequest).mockResolvedValue(settings);
   render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite={false} openConnection={vi.fn()} /></LocaleProvider>);
   const field = await screen.findByText("os_build");
+  expect(screen.getByText(/system:write permission/)).toBeTruthy();
   expect(field.closest("details")?.open).toBe(false);
   fireEvent.click(screen.getByText("Fields eligible to be sent (1)"));
   expect(field.closest("details")?.open).toBe(true);
