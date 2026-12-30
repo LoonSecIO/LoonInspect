@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import _clear_second_step
-from app.core import mfa, passkeys
+from app.core import database, mfa, passkeys
 from app.core.audit import AuditAction, audit
 from app.core.auth import (
     Principal,
@@ -23,6 +23,7 @@ from app.core.bootstrap import create_account
 from app.core.database import get_db
 from app.core.permissions import Permission, Role
 from app.core.security import hash_password
+from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID
 from app.models.schema import Account, AccountRole, AuthIdentity, UserSession
 from app.schemas.accounts import (
     AccountCreateRequest,
@@ -259,6 +260,13 @@ async def update_account(
     return _to_out(account)
 
 
+async def _clear_sign_in_budget(email: str) -> None:
+    """Clear the second step where sign-in counts it, even when the administrator switched organizations."""
+    async with database.session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as counts:
+        await _clear_second_step(counts, email)
+        await counts.commit()
+
+
 @router.post(
     "/{account_id}/reset-password",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -334,8 +342,7 @@ async def reset_password(
     # After the commit rather than in it: a sign-in finishing its second step holds these rows
     # while it waits for the account row, which this reset held until then, and the two would
     # deadlock. The address lockout's rows stay: they count wrong passwords too.
-    await _clear_second_step(db, account.email)
-    await db.commit()
+    await _clear_sign_in_budget(account.email)
 
 
 @router.delete("/{account_id}/mfa", status_code=204, dependencies=_ACCOUNT_WRITE)
@@ -365,8 +372,7 @@ async def remove_second_factor(
     # would refuse the right code of the factor set up next, for what is left of its hour. Removing
     # the factor already lets the password alone sign in, so no count is being forgiven that still
     # stood between a password and a session. Once the removal has committed, as the reset does it.
-    await _clear_second_step(db, account.email)
-    await db.commit()
+    await _clear_sign_in_budget(account.email)
 
 
 @router.delete("/{account_id}/passkeys", status_code=204, dependencies=_ACCOUNT_WRITE)

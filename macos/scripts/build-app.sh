@@ -276,13 +276,16 @@ cat >"$res/build-manifest.json" <<JSON
 }
 JSON
 
+step "on-device Apple Foundation Models helper"
+swiftc -O -parse-as-library -target "arm64-apple-macosx$minimum" "$launcher_source/AppleFoundationModels.swift" -o "$res/LoonInspect-AppleFM"
+
 step "standalone clean-uninstall helper, for macOS $minimum"
 swiftc -O -target "arm64-apple-macosx$minimum" "$uninstall_source/Uninstall.swift" "$uninstall_source/main.swift" -o "$res/LoonInspect-Uninstall"
 cp "$uninstall_source/README.txt" "$res/Uninstall-README.txt"
 
 step "minimum macOS: every file runs on macOS $minimum, the LSMinimumSystemVersion in Info.plist (#1113)"
 # The shell and the helper are built for exactly that macOS: Package.swift's platform, and the helper's target above.
-for f in "$app/Contents/MacOS/LoonInspect" "$res/LoonInspect-Uninstall"; do
+for f in "$app/Contents/MacOS/LoonInspect" "$res/LoonInspect-Uninstall" "$res/LoonInspect-AppleFM"; do
   built_for=$(needs_macos "$f")
   [ "$built_for" = "$minimum" ] ||
     die "${f#"$app/"} is built for macOS ${built_for:-(none stated)}, and Info.plist's LSMinimumSystemVersion is $minimum. Launch Services opens the app on any macOS from $minimum on, so the two must agree: change the platform in macos/shell/Package.swift and LSMinimumSystemVersion in macos/shell/Info.plist together (#1113)."
@@ -340,7 +343,7 @@ while IFS= read -r -d '' f; do
   is_mach_o "$f" || continue
   codesign --verify --strict "$f" 2>/dev/null || { echo "build-app: signature does not verify: $f" >&2; unsigned=$((unsigned + 1)); }
   codesign -d --verbose=1 "$f" 2>&1 | grep 'flags=.*runtime' >/dev/null || { echo "build-app: no hardened runtime: $f" >&2; unsigned=$((unsigned + 1)); }
-done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/*' -o -name LoonInspect-Uninstall \) ! -name '*.py' -print0; printf '%s\0' "${sparkle_code[@]}")
+done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/*' -o -name LoonInspect-Uninstall -o -name LoonInspect-AppleFM \) ! -name '*.py' -print0; printf '%s\0' "${sparkle_code[@]}")
 [ "$unsigned" = 0 ] || die "$unsigned Mach-O file(s) in the bundle do not verify with the hardened runtime"
 echo "build-app: Sparkle's three executables verify with the hardened runtime: ${sparkle_code[*]##*/}"
 codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|Signature)=' | head -6

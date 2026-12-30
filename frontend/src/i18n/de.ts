@@ -76,26 +76,29 @@ export const de: Translations = {
   fleetPlanning: fleetPlanningGerman,
   fleetDetail: fleetDetailGerman,
   intelligence: {
-    title: "Zugang zu Sicherheitsinformationen", description: "Bezahlter Zugang funktioniert ohne Inventarfreigabe. Die Aktivierung ändert Ihre Freigabeentscheidung nicht.",
-    pageDescription: "Wie diese Instanz Sicherheitsinformationen aktuell hält. Bezahlter Zugang und Community-Freigabe sind getrennte Wege; keiner schaltet den anderen ein oder aus, und gespeicherte Informationen bleiben nach Updateende nutzbar.",
-    paidTitle: "Bezahlter Zugang",
-    notEnabled: "Der bezahlte Zugang ist in der Konfiguration dieser Instanz nicht aktiviert.",
+    title: "Zugang zu Sicherheitsinformationen", description: "Mit einer bezahlten oder kostenfreien Lizenz erhalten Sie den Schwachstellen-Feed auch ohne Inventarfreigabe. Die Aktivierung ändert Ihre Freigabeentscheidung nicht.",
+    pageDescription: "Halten Sie Schwachstellendaten mit einer Lizenz oder Community-Beiträgen aktuell. Gespeicherte Daten bleiben nach Updateende nutzbar.",
+    paidTitle: "Lizenz für den Schwachstellen-Feed",
+    notEnabled: "Feed-Lizenzen sind hier deaktiviert. Die Administration kann INTELLIGENCE_ACCESS, VULN_RELEASE_RETENTION und VULN_TENANT_SELECTION prüfen.",
     pointer: {
-      paid: "Der bezahlte Zugang hat eine eigene Seite:",
-      receipts: "Beitragsquittungen, die ein zustimmender Austausch erwirbt, haben eine eigene Seite:",
-      both: "Der bezahlte Zugang und die Beitragsquittungen haben eine eigene Seite:"
+      paid: "Feed-Lizenzen haben einen eigenen Abschnitt, den letzten auf dieser Seite:",
+      receipts: "Beitragsquittungen, die ein zustimmender Austausch erwirbt, haben einen eigenen Abschnitt, den letzten auf dieser Seite:",
+      both: "Feed-Lizenzen und Beitragsquittungen haben einen eigenen Abschnitt, den letzten auf dieser Seite:"
     },
     state: "Zuletzt gemeldeter Zugang", credential: "Gespeicherter Zugangsschlüssel", present: "Vorhanden (ausgeblendet)", none: "Nicht verfügbar",
-    until: "Updates autorisiert bis", attempt: "Letzter Updateversuch", refresh: "Letzte abgeschlossene bezahlte Aktualisierung",
+    until: "Updates autorisiert bis", attempt: "Letzter Updateversuch", refresh: "Letzte abgeschlossene Feed-Aktualisierung",
     source: "Stand der ausgewählten Quelle", selected: "Ausgewählter Korpus", activation: "Einmaliger Aktivierungsschlüssel",
-    activate: "Aktivieren und aktualisieren", refreshNow: "Jetzt aktualisieren", rotate: "Zugangsschlüssel erneuern", disconnect: "Bezahlte Updates lokal stoppen",
+    activationHelp: "Fügen Sie den einmaligen Schlüssel oder den Inhalt der JSON-Lizenzdatei vom Support ein. Nur der Schlüssel wird übermittelt. Innerhalb von sieben Tagen aktivieren.",
+    invalidFile: "Diese Datei enthält keinen gültigen Aktivierungsschlüssel. Fügen Sie die ursprüngliche JSON-Datei oder den einmaligen Schlüssel vom Support ein.",
+    activate: "Aktivieren und aktualisieren", refreshNow: "Jetzt aktualisieren", rotate: "Zugangsschlüssel erneuern", disconnect: "Lizenzierte Updates lokal stoppen",
     freshness: "Eine aktuelle Übertragung belegt nicht die Aktualität der Quelldaten. Unbekannte Anwendungen sind nicht sicher; gespeicherte Bewertungen bleiben nach Updateende nutzbar.",
-    disclosure: "Die Aktivierung sendet nur den Aktivierungsschlüssel und die Protokoll-/Clientversion. Updates senden den bezahlten Zugangsschlüssel (hier ausgeblendet), Versionen und den stabilen Kanal. Kein Inventar, keine Anzahlen, Freigabe-UUID oder MDM-Lizenz wird gesendet. Der Dienst sieht Netzwerk-Verbindungsmetadaten.",
-    recovery: "Lokales Stoppen behält heruntergeladene Informationen und kündigt den Kauf nicht. Bei verlorener Aktivierungs- oder Erneuerungsantwort kann eine neue Aktivierung durch den Support nötig sein.",
+    disclosure: "Die Aktivierung sendet nur den Aktivierungsschlüssel und die Protokoll-/Clientversion. Updates senden den Lizenzschlüssel (hier ausgeblendet), Versionen und den stabilen Kanal. Kein Inventar, keine Anzahlen, Freigabe-UUID oder MDM-Lizenz wird gesendet. Der Dienst sieht Netzwerk-Verbindungsmetadaten.",
+    recovery: "Lokales Stoppen behält heruntergeladene Informationen und kündigt die Lizenz nicht. Bei verlorener Aktivierungs- oder Erneuerungsantwort kann eine neue Aktivierung durch den Support nötig sein.",
     loadFailed: "Der Zugang konnte nicht geladen werden. Neu laden oder Support kontaktieren.", failed: "Der Vorgang ist fehlgeschlagen. Erneut versuchen oder Support kontaktieren.",
-    states: { not_activated: "Nicht aktiviert", paid: "Bezahlt", trial: "Testzeitraum", cancelled: "Gekündigt; bezahlte Laufzeit besteht",
+    sentSince: "Seit der Stand oben gelesen wurde, hat „Jetzt senden“ auf dieser Seite einen Austausch gesendet oder auf einen keine lesbare Antwort erhalten, und ein Austausch kann einen anderen Korpus auswählen. Der hier gezeigte ausgewählte Korpus und der Stand seiner Quelle können noch die vorherigen sein. Laden Sie die Seite neu, um sie erneut zu lesen.",
+    states: { not_activated: "Nicht aktiviert", paid: "Bezahlt", trial: "Testzeitraum", complimentary: "Kostenfrei", cancelled: "Gekündigt, Laufzeit besteht",
       grace: "Verlängerungsfrist", extended: "Manuelle Verlängerung", expired: "Abgelaufen", revoked: "Widerrufen",
-      credential_invalid: "Zugangsschlüssel ungültig oder ersetzt", disconnected: "Bezahlte Updates lokal gestoppt", unknown: "Unbekannt" },
+      credential_invalid: "Zugangsschlüssel ungültig oder ersetzt", disconnected: "Lizenzierte Updates lokal gestoppt", unknown: "Unbekannt" },
     contribution: {
       title: "Community-Beitrag",
       description: "Ein zustimmender täglicher Austausch erwirbt eine Beitragsquittung, gültig für 30 Tage nach dem Upload, den der Dienst angenommen hat. Die Quittung bleibt verschlüsselt auf dieser Instanz und wird nie angezeigt.",
@@ -153,7 +156,7 @@ export const de: Translations = {
     dismissUpdate: "Update-Hinweis ausblenden",
     sharing: {
       pageDescription:
-        "Diese Einstellungen steuern Beiträge aus dem Community-Inventar. Ein freigegebener Austausch kann Sicherheitsinformationen liefern. Bezahlter Zugang ist, sofern aktiviert, unabhängig, hat eine eigene Seite und erfordert keine Inventarfreigabe.",
+        "Diese Einstellungen steuern Beiträge aus dem Community-Inventar. Ein freigegebener Austausch kann Sicherheitsinformationen liefern. Bezahlter Zugang ist, sofern aktiviert, unabhängig, hat einen eigenen Abschnitt am Ende dieser Seite und erfordert keine Inventarfreigabe.",
       envLocked:
         "COMMUNITY_SHARING=false ist in der Umgebung gesetzt — in der Datei .env neben docker-compose.yml. Solange es gesetzt ist, wird nichts geteilt, unabhängig von der Auswahl unten. Eine hier getroffene Wahl wird gespeichert und greift, sobald die Zeile entfernt und der Container neu gestartet wurde (docker compose up -d).",
       readOnlyRole:
@@ -168,7 +171,7 @@ export const de: Translations = {
         "Täglich pseudonyme Inventarschlüssel mit Installationszahlen. Anfragen nach App-Namen werden nie beantwortet — es wird ausschließlich Verbreitungssignal beigetragen.",
       tierOff: "Aus",
       tierOffHelp:
-        "Stoppt Community-Inventarübertragungen. Bezahlter Zugang wird, sofern aktiviert, oben separat verwaltet.",
+        "Stoppt Community-Inventarübertragungen. Bezahlter Zugang wird, sofern aktiviert, separat verwaltet, im letzten Abschnitt dieser Seite.",
       disclosureHeading: "Was geteilt wird",
       disclosureShared:
         "Täglich pro Tenant geteilt: Content-Hash-Schlüssel installierter Anwendungen mit Installationszahlen, Tupel aus OS-Version und Build, Tupel aus Hardware-Modell und Architektur, die pseudonyme Übermittlungs-ID unten und die Build-Version dieses Containers. Zahlen werden vor dem Versand über Geräte summiert — nie einzelne Gerätezeilen.",
@@ -193,10 +196,23 @@ export const de: Translations = {
       sendBlockedOff: "Die Freigabe ist aus, daher gibt es nichts zu senden. Wählen Sie zuerst unter „Teilnahme“ eine Stufe.",
       sendRequestFailed:
         "Der Austausch konnte nicht gestartet werden. Laden Sie die Seite neu und versuchen Sie es erneut; schlägt es weiter fehl, nennt docker compose logs app den Grund.",
+      sendOutcomeUnknown:
+        "Es kam keine lesbare Antwort zurück, daher ist nicht bekannt, ob der Austausch gesendet wurde, und er läuft möglicherweise noch. „Herunterladen (NDJSON)“ unter „Freigabeprotokoll“ listet jeden Versuch mit Zeit, Auslöser (trigger), Ergebnis (outcome) und Fehler (error) auf. Eine Zeile allein bedeutet nicht, dass ein Upload versucht wurde: Ein Versuch, dessen payload null ist, endete vorher. Ein Austausch kann noch arbeiten, nachdem seine Zeile erschienen ist. Prüfen Sie docker compose logs app auf einen passenden Eintrag, falls es einen gibt.",
+      sendWaitsExclusions: "„Jetzt senden“ wartet, bis die Ausschlüsse im Feld gespeichert sind, damit nichts gesendet wird, was sie abdecken.",
+      sendWaitsStatus: "„Jetzt senden“ wartet, bis diese Seite bestätigt hat, was diese Instanz gespeichert hat.",
+      sendWaitsUnanswered:
+        "Diese Seite hat auf eine hier vorgenommene Änderung keine Antwort, daher kann diese Instanz sie noch ausführen und das hier Gezeigte überschreiben. „Jetzt senden“ bleibt aus, bis die Seite neu geladen wird. Warten Sie vor dem Neuladen einige Minuten, und prüfen Sie dann Stufe und Ausschlüsse, bevor Sie senden.",
+      exclusionsUnsaved: "Diese Ausschlüsse sind nicht gespeichert und gelten daher noch nicht. Sie werden gespeichert, wenn Sie das Feld verlassen.",
+      exclusionsSave: "Ausschlüsse speichern",
+      statusUnconfirmed:
+        "Diese Seite konnte nach der letzten Änderung oder dem letzten Austausch nicht lesen, was diese Instanz gespeichert hat. Die hier gezeigte Auswahl kann veraltet sein, und die Freigabe kann eingeschaltet sein. Lesen Sie den Stand erneut, oder wählen Sie eine Stufe, um ihn festzulegen.",
+      statusReadAgain: "Erneut lesen",
       resultSent: (when: string, host: string) =>
         `Um ${when} an ${host} gesendet. Das ist die Zeile, die der Austausch ins Freigabeprotokoll geschrieben hat: Die Payload unten hat diese Instanz verlassen — keine Vorschau.`,
       resultFailed: (when: string, host: string) =>
         `Um ${when} fehlgeschlagen — ${host} hat nichts angenommen. Das ist die Zeile, die der Austausch ins Freigabeprotokoll geschrieben hat; die Payload unten ist das, was er zu senden versuchte.`,
+      resultHeld: (when: string) =>
+        `Nicht hochgeladen: Der Versuch um ${when} endete, bevor er einen Upload versuchte; der Grund steht unten. Er hat eine Zeile ohne Payload ins Freigabeprotokoll geschrieben.`,
       identityHeading: "Übermittlungsidentität",
       identityHelp:
         "Die Zufalls-ID, mit der LoonSec den vorherigen Snapshot dieses Tenants ersetzt, statt ihn doppelt zu zählen. Ein Zurücksetzen trennt die Verbindung zu allem zuvor Gesendeten.",
@@ -297,13 +313,14 @@ export const de: Translations = {
         loadFailed: "Hochgestufte Anwendungen konnten nicht geladen werden."
       },
       logHeading: "Freigabeprotokoll",
-      logHelp: "Jeder Austauschversuch mit der wörtlichen Payload, die der Lauf zusammengestellt hat — byte-genaue Historie dessen, was diese Instanz verlassen hat. Eine mit revealsShed markierte Zeile hat alles aus ihrer Payload gesendet außer den Reveals. Eine Zeile mit tier ai ist ein KI-Aufruf und nennt die Funktion, das angefragte Modell und die Felder, die die Instanz verlassen haben, nie deren Inhalt; nennt sie Felder, aber kein Modell, wurde sie geschrieben, bevor das Modell erfasst wurde. 90 Tage aufbewahrt.",
+      logHelp: "Jeder Austauschversuch mit der wörtlichen Payload, die der Lauf zusammengestellt hat — byte-genaue Historie dessen, was diese Instanz verlassen hat. Ein Versuch, dessen payload null ist, hat nichts hochgeladen: outcome und error sagen, was ihn aufgehalten hat. Eine mit revealsShed markierte Zeile hat alles aus ihrer Payload gesendet außer den Reveals. Eine Zeile mit tier ai ist ein KI-Aufruf und nennt die Funktion, das angefragte Modell und die Felder, die die Instanz verlassen haben, nie deren Inhalt; nennt sie Felder, aber kein Modell, wurde sie geschrieben, bevor das Modell erfasst wurde. 90 Tage aufbewahrt.",
       downloadLog: "Herunterladen (NDJSON)",
       loadFailed: "Datenfreigabe-Einstellungen konnten nicht geladen werden.",
       saveFailed: "Speichern fehlgeschlagen. Berechtigungen prüfen und erneut versuchen."
     }
   },
   common: {
+    copyFailed: "Der Browser konnte diesen Wert nicht kopieren. Markieren und kopieren Sie den Text von Hand.",
     actingTenant: "Handelt für Mandant",
     switchTenantFailed: "Mandant konnte nicht gewechselt werden. Dieses Konto hat dort womöglich keine Mitgliedschaft mehr.",
     darkMode: "Dunkelmodus",
@@ -809,7 +826,8 @@ export const de: Translations = {
       "Die Warteschlangentiefe konnte nicht gelesen werden — die Zähler für zurückgehaltene und unzustellbare Ereignisse fehlen, sie sind nicht null. Neu laden oder GET /api/outbox direkt aufrufen.",
     loading: "Ziele werden geladen…",
     empty: "Noch keine Ziele konfiguriert.",
-    errorLoading: "Ziele konnten nicht geladen werden.",
+    errorLoading: "Die Ziele konnten nicht gelesen werden. Angezeigte Einträge sind möglicherweise veraltet. Prüfen Sie, ob LoonInspect läuft, und versuchen Sie es erneut.",
+    retry: "Ziele neu laden",
     errorCreating: "Das Ziel konnte nicht erstellt werden.",
     errorUpdating: "Das Ziel konnte nicht aktualisiert werden.",
     errorDeleting: "Das Ziel konnte nicht gelöscht werden."
@@ -1441,7 +1459,7 @@ export const de: Translations = {
   devices: {
     inventoryLinks: { attribute: "Attribut öffnen", single: "Andere Macs mit diesem Wert finden", match: "Andere Macs mit allen diesen Werten finden", base: "Attribut im aktuellen Gerätefilter ohne zusätzlichen Wertfilter öffnen", group: "Gruppe öffnen" },
     exportCsv: "CSV exportieren",
-    exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
+    exportCount: (count: number) => `CSV exportieren (${count} Gerät${count === 1 ? "" : "e"})`,
     preparingCsv: "CSV wird vorbereitet…",
     csvStarted: "CSV-Download gestartet.",
     csvFailed: "CSV konnte nicht heruntergeladen werden. Verbindung prüfen und erneut versuchen.",
@@ -1933,7 +1951,7 @@ export const de: Translations = {
     excluded: (bundleId: string, pattern: string) => `${bundleId} passt auf „${pattern}“ unter den ausgeschlossenen Bundle-IDs der Datenfreigabe dieser Organisation.`,
     override: "Diesen einen Fall trotzdem senden: eine einmalige Ausnahme. Die Ausschlussliste bleibt, wie sie ist.",
     permission: "Ich erlaube, nur diesen einen Fall zu senden, zur internen Untersuchung und zur Verbesserung der Sicherheitsinformationen. Für die Veröffentlichung der Identität einer privaten App ist eine gesonderte Erlaubnis nötig. Das ändert keine laufende Einwilligung und begründet keinen Anspruch auf Updates.",
-    send: "Senden", close: "Schließen", state: (word: string) => `Stand des Falls: ${word}`, follow: "Diesen Fall unter Einstellungen › Informationszugang verfolgen.",
+    send: "Senden", close: "Schließen", state: (word: string) => `Stand des Falls: ${word}`, follow: "Diesen Fall unter Einstellungen › Datenfreigabe › Informationszugang verfolgen.",
     failed: "Die Anfrage ist fehlgeschlagen, und diese Instanz nannte keinen Grund. Versuchen Sie es erneut: Ein wiederholtes Senden erreicht denselben offenen Fall, nie einen zweiten. Schlägt es weiter fehl, lesen Sie docker compose logs app.",
     // Falsche Zuordnung melden (#623): ein Fund eines geprüften Builds, gesendet mit dem Release, das ihn ergab.
     reportMatch: "Falsche Zuordnung melden", findingLabel: "Der Fund, der auf diesen Build nicht zutrifft",
@@ -2387,6 +2405,10 @@ export const de: Translations = {
       `Sendet den aktuellen Inventar-Snapshot jedes Geräts dieser Verbindung, unabhängig von Änderungen — ${devices} Gerät${devices === 1 ? "" : "e"}, etwa ${megabytes} MB, vom Outbox-Takt dosiert. Für die Ereignisse, die ein Ausfall nach dem Löschen der Dead Letters verloren hat; den Rest deckt Redrive ab. Aus ${mdm} wird nichts gelesen.`,
     reEmitDestination: "Senden an",
     reEmitEveryDestination: "Jedes aktive Ziel",
+    destinationsFailed: "Senden ist gesperrt, weil die Ziele nicht gelesen werden konnten. Prüfen Sie Einstellungen › Ziele, brechen Sie ab und öffnen Sie „Inventar erneut senden“ erneut.",
+    noEnabledDestinations: "Es gibt keine aktiven Ziele. Aktivieren Sie das gewünschte Ziel unter Einstellungen › Ziele und öffnen Sie „Inventar erneut senden“ erneut.",
+    staleConnections: "Die angezeigten Zeilen können veraltet sein. Prüfen Sie, ob LoonInspect läuft, und laden Sie die Seite vor dem Bearbeiten neu.",
+    connectionDeleted: (name: string) => `Die Verbindung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Verbindung hinzufügen.`,
     reEmitConfirm: "Erneut senden",
     reEmitError: "Das erneute Senden konnte nicht gestartet werden.",
     evidenceReport: "Nachweisbericht",
@@ -2429,6 +2451,10 @@ export const de: Translations = {
     add: "Sammlung hinzufügen",
     empty: "Noch keine Sammlungen – die Standardsammlungen entstehen beim Speichern einer Jamf-Pro-Verbindung.",
     loading: "Sammlungen werden geladen…",
+    retry: "Sammlungen neu laden",
+    collectionDeleted: (name: string) => `Die Sammlung „${name}“ wurde gelöscht. Kopieren Sie Ihre Änderungen vor dem Abbrechen. Prüfen Sie das Audit-Protokoll, bevor Sie eine neue Sammlung hinzufügen.`,
+    sectionsFailed: "Speichern ist gesperrt, weil die Jamf-Abschnitte nicht gelesen werden konnten. Prüfen Sie, ob LoonInspect läuft, kopieren Sie Ihre Änderungen und öffnen Sie das Formular erneut.",
+    noSections: "LoonInspect meldet keine Jamf-Abschnitte. Diese Art von Sammlung benötigt mindestens einen Abschnitt. Prüfen Sie die Serverversion und öffnen Sie das Formular erneut.",
     errorLoading:
       "Die Sammlungen dieser Verbindung konnten nicht gelesen werden – und unbekannt ist nicht dasselbe wie keine. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §39, Schritt 6.",
     errorRefreshing:
@@ -2839,6 +2865,7 @@ export const de: Translations = {
   },
   ai: {
     explainSettings: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       title: "Erklären",
       enable: "Erklären aktivieren",
       provider: "Gespeicherte Verbindung",
@@ -2865,6 +2892,7 @@ export const de: Translations = {
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      readOnly: "Zum Bearbeiten benötigen Sie die Berechtigung system:write.",
       automatic: "Automatisch",
       privateOnly: "„Automatisch“ verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
       bothEligible: "Neue Zusammenfassungen können Apple Foundation Models oder den OpenAI-kompatiblen Dienst verwenden.",
@@ -2878,7 +2906,7 @@ export const de: Translations = {
       checkingConnections: "Gespeicherte Verbindungen werden abgerufen. Laden Sie Einstellungen › KI bei einem Lesefehler erneut.",
       "title": "Inventar-Zusammenfassungen",
       "description": "Nur relevante Änderungen senden eine separate SIEM-Zusammenfassung: Apps und ihre Befunde, Betriebssystemversion und Build, FileVault, SIP, Gatekeeper, Firewall und die Erweiterungsattribute, die das Änderungsprotokoll erfasst. Ohne Änderungen wird lokal „No updates“ gespeichert, ohne KI-Aufruf oder zusätzliches SIEM-Ereignis. Ausstehende Zusammenfassungen verfallen nach einer Stunde.",
-      "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsprotokoll bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
+      "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsverfolgung bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
       "enable": "Inventar-Zusammenfassungen aktivieren",
       "provider": "Anbieter für Inventar-Zusammenfassungen",
       "compatible": "OpenAI-kompatibel",
@@ -2912,6 +2940,8 @@ export const de: Translations = {
     description:
       "Verbinden Sie die Modelldienste, auf die LoonInspects KI-Funktionen zugreifen, und richten Sie Inventar-Zusammenfassungen und „Erklären“ ein. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
     onThisPage: "Auf dieser Seite",
+    sections: "Abschnitte dieser Seite",
+    sectionNoAccess: (section: string) => `Sie haben keinen Zugriff auf ${section}.`,
     parts: {
       "inventory-summaries":
         "Gerätezusammenfassungen: ein kurzer Text dazu, was sich auf einem Mac geändert hat. Er steht im Geräteverlauf und geht an Ihr SIEM. Hier schalten Sie sie ein und wählen den Dienst.",
@@ -2933,7 +2963,7 @@ export const de: Translations = {
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
     detectionHeading: "Wo LoonInspect läuft",
     nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
-    nativeAppleHelp: "Starten Sie fm serve in diesem macOS-Benutzerkonto und verwenden Sie das Modell system. An ein fm serve, das ein anderes Konto gestartet hat, sendet LoonInspect nichts.",
+    nativeAppleHelp: "Wählen Sie das integrierte Modell auf diesem Mac oder eine Verbindung zu fm serve.",
     listedModels: "Modelle von diesem Endpunkt",
     chooseListedModel: "Ein aufgeführtes Modell auswählen",
     modelsLoadFailed: "Die Modellliste konnte nicht gelesen werden. Prüfen Sie die Basis-URL, geben Sie bei Bedarf den API-Schlüssel ein und versuchen Sie es erneut.",
@@ -2981,7 +3011,17 @@ export const de: Translations = {
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",
     verifiedContext: "Bestätigtes Kontextlimit (Token)",
-    verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
+    requestTimedOut: "Die Zeit für die Anfrage ist abgelaufen.",
+    requestFailed: "Die Anfrage ist fehlgeschlagen.",
+    needsWrite: "Für diese Aktion benötigen Sie die Berechtigung system:write.",
+    needsFlag: "Aktivieren Sie die Funktion ai_features auf dem Server.",
+    needsConsent: "Erteilen Sie oben die Einwilligung für KI-Anfragen.",
+    consentUnknown: "Die Einwilligung konnte nicht bestätigt werden. Laden Sie die Seite erneut.",
+    needsUrl: "Geben Sie zuerst eine Basis-URL ein.",
+    needsModel: "Geben Sie zuerst ein Modell ein.",
+    needsPreview: "Prüfen Sie vor dem Senden die Modellauswahl mit „Auswahl prüfen“.",
+    invalidLimit: "Geben Sie als Kontextlimit eine ganze Zahl von 1 bis 2147483647 ein oder lassen Sie das Feld leer.",
+    verifiedContextHelp: "Geben Sie das aktive Limit an, das Sie für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft haben. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",
     reasoningDefaultHelp: "„Standard des Endpunkts“ sendet keine Vorgabe zum Denkaufwand, daher gilt die Standardstufe des Modells. Sie ist je nach Modell verschieden.",
@@ -3019,7 +3059,9 @@ export const de: Translations = {
     loadFailed: "Die KI-Seite konnte nicht geladen werden.",
     saveFailed: "Die Einwilligung konnte nicht geändert werden.",
     keySaved:
-      "Ein Schlüssel ist gespeichert – leer lassen, um ihn zu behalten. Senden und Modelle laden verwenden nur einen hier eingegebenen Schlüssel.",
+      "Leer lassen, um den gespeicherten Schlüssel zu behalten. Tests und Modellabfragen verwenden ihn nur an der gespeicherten Adresse.",
+    unsavedPill: "Ungespeicherte Änderungen",
+    testedDraft: "Beim Senden dieses Tests waren die verwendeten Einstellungen noch nicht gespeichert.",
     savedPill: "Gespeichert",
     savedBy: (when: string, who: string | null) => (who ? `Gespeichert am ${when} von ${who}` : `Gespeichert am ${when}`),
     save: "Speichern",

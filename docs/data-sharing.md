@@ -584,8 +584,7 @@ Semantics the server may rely on:
 Added 2026-09-12 ([#408](https://github.com/LoonSecIO/LoonInspect/issues/408)) for the
 operator who needs to know *now* whether an exchange works — a new pod, a changed
 endpoint, a corpus that should have arrived — rather than at the tenant's slot, which can
-be a day away. The request body and the contract are unchanged; what the button adds is
-around them.
+be a day away. The collector receives the same exchange format for scheduled and manual sends.
 
 - **The same code path.** Send now runs the exchange the scheduler runs: the same
   builder, the same 413 handling, the same share-log row, and the corpus import after it.
@@ -595,6 +594,20 @@ around them.
 - **It refuses in words and writes nothing** when nothing can be attempted:
   `COMMUNITY_SHARING=false` (the day's `skipped_env` row stays the only record of the
   override), an `off` tier, or an exchange already running for the tenant.
+- **A withdrawal that still waits is not a refusal.** It is tried first. Where the service does
+  not acknowledge it, the attempt ends there: it writes a failed row with no payload, no upload
+  is tried, and the page says *Not uploaded* with the reason.
+- **It waits for the exclusions.** The exchange is built from the stored list, never from
+  what the page shows, so the button is off while a change of tier, exclusions or submission
+  UUID is still being saved, while the box holds a list that is not stored, and while the
+  page could not confirm what is stored. It is off as well after a save of the tier or the
+  exclusions that got no answer, where carrying that save out late would change what the page
+  has read since: until the two agree, or the page is reloaded. The scheduled exchange does
+  not wait for a person: at its slot it uses the list that is stored then.
+- **The page confirms its choice.** The local Send now request includes the displayed
+  tier and exclusions. The server compares both with the saved settings used to build
+  the exchange. A mismatch returns HTTP 409 before any inventory upload. The page
+  reads the current settings again. Older clients can still omit the request body.
 - **One at a time.** The scheduler and the button share a lock per tenant and neither
   waits on it: the scheduler skips a tenant whose send is in flight, and the button
   answers busy. Both would otherwise post, and both could reach the corpus import, which
@@ -609,14 +622,17 @@ around them.
 
 ## The share log
 
-Every exchange writes one tenant-scoped row recording **exactly what left the box**:
+Every attempt at an exchange writes one tenant-scoped row recording **exactly what left the box**:
 timestamp, tier, what started it (`scheduled`, or `manual` for a [Send now](#send-now)),
 endpoint, outcome (sent / failed / skipped-by-env), the request payload
-the run assembled (verbatim JSON — this is the point; reveals especially; a failed row
-with no payload is an upload held back until a receipt withdrawal is acknowledged), the
+the run assembled (verbatim JSON — this is the point; reveals especially), the
 `revealsShed` and `promotionsShed` markers below, the response's request list, and on a failure the reason,
 as a sentence naming the host and what it answered. Rows older than 90 days are
 pruned on write.
+
+A row with no payload is an attempt that stopped before an upload was tried. A failed one is
+an upload held back until a receipt withdrawal is acknowledged; a skipped-by-env one is the
+override at work. Neither is evidence that inventory was sent, or that anyone tried to.
 
 - Read + download: `AUDIT_READ` (the auditor role exists precisely for "prove to me
   what this thing does").
@@ -692,9 +708,9 @@ license terms, not request throttling.
 
 ### Paid intelligence preview (v2, #622)
 
-The default-off paid client has its own page, Settings › Intelligence Access, listed in
-the sidebar and linked from this page where the preview or contribution receipts (below)
-are enabled ([the whole rule](troubleshooting.md#paid-intelligence-preview-622)).
+The default-off paid client has its own section, Settings › Data Sharing › Intelligence Access, the last
+on this page (#1396). The page draws it, and points down at it from the top, where the preview or
+contribution receipts (below) are enabled ([the whole rule](troubleshooting.md#paid-intelligence-preview-622)).
 Payment never enables consent. With tenant selection enabled, expiry and
 withdrawal of upload consent preserve acquired intelligence and assessment evidence.
 The paid wire sends only an activation secret or bearer, protocol/client version
@@ -779,7 +795,7 @@ reads only this page.
   sharing back on is a new consent: the next accepted upload earns a new receipt, after the
   withdrawal has been acknowledged.
 - **What a receipt is not.** Not a paid credential, and never linked to one: the paid route
-  (Settings › Intelligence Access) is separate and needs no sharing, and either route keeps
+  (Settings › Data Sharing › Intelligence Access) is separate and needs no sharing, and either route keeps
   update eligibility on its own (`backend/tests/test_v2_release_gate_db.py`). Not anonymity:
   the receipt is linkable to this instance's submission UUID.
 

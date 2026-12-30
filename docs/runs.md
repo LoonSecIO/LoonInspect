@@ -60,7 +60,7 @@ acquisition — a `ComputerCheckIn` must still mint nothing and cost nothing (#7
 
 Acquisition makes at most two INSERT attempts. If a holder finishes before it can be
 read after both conflicts, API actions answer `503` with `Retry-After: 1`; a scheduled
-collection restores its own claim for the next tick. Other constraint failures propagate.
+collection was not claimed, so it stays due for the next tick. Other constraint failures propagate.
 A caller receiving `started=False` must promptly finish its transaction; it can still
 hold locks from checking a stale run. It must never perform work or finish the holder's run.
 
@@ -891,7 +891,10 @@ one missing a field — is refused before a request leaves, with one sentence in
 credential has no clientId or clientSecret.*). So is one whose saved base URL has a scheme, a
 form or a literal address no save would accept now, such as `http://` after
 `ALLOW_INSECURE_MDM_BASE_URL` was turned off (*The Base URL saved for "lab jamf" on Settings ›
-Connections cannot be used, so nothing is sent to Jamf Pro. …*). A third kind reaches Jamf Pro
+Connections cannot be used, so nothing is sent to Jamf Pro. …*). Jamf Pro and Addigy also stop a
+request if a new connection fails the address check. The run records the reason and where to check
+DNS ([troubleshooting §12](troubleshooting.md#12-every-sweep-for-one-connection-fails-at-once-and-the-run-says-the-stored-credential-has-no-clientid)).
+Another kind reaches Jamf Pro
 and is refused there: the API Role lacks **Read Computers** (*Jamf Pro refused to read computer
 inventory (403): …*), or Jamf Pro accepts the sign-in and then refuses the read (401). These recur
 on every run until a person changes something, and their `run.failed` is therefore rate-limited:

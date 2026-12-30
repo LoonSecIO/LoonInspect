@@ -1,3 +1,4 @@
+import { handFocus } from "@/lib/handFocus";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
@@ -9,7 +10,29 @@ import { ScopeGroupEditor, scopeInput as input } from "./ScopeGroupEditor";
 import { scopeEditorCopy, type ScopeEditorCopy } from "./scopeEditorCopy";
 import { ScopeProposal } from "./ScopeProposal";
 
-export function DeviceScopeBuilder({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+interface BuilderProps {
+  value: string;
+  onChange: (value: string) => void;
+  /** A parent may already be announcing this same server refusal for the active filter. */
+  reported?: ReadonlySet<string>;
+  retry?: number;
+}
+
+/** Only the draft resets with the URL. Keep its keyboard destination and
+ * the surrounding disclosure mounted across Apply, Clear and history. */
+export function DeviceScopeBuilder(props: BuilderProps) {
+  const { t } = useLocale();
+  return <section tabIndex={-1} data-device-builder="" aria-label={t.scopeBar.title}
+    className="space-y-4 rounded-lg border bg-card p-4 focus-visible:outline-2 focus-visible:outline-primary">
+    <ScopeDraft key={props.value} {...props} />
+  </section>;
+}
+
+function keepPlace(button: HTMLButtonElement) {
+  handFocus(button, button.closest<HTMLElement>("[data-device-builder]"));
+}
+
+function ScopeDraft({ value, onChange, reported, retry = 0 }: BuilderProps) {
   const user = useAuthStore(s => s.user);
   const { t, locale } = useLocale();
   const c = scopeEditorCopy[locale];
@@ -19,8 +42,12 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
   // A message is held by its name, so a language switch says it again; a refusal's detail is the server's text.
   const [error, setError] = useState<keyof ScopeEditorCopy["errors"] | { detail: string } | "">("");
   const [notice, setNotice] = useState<keyof ScopeEditorCopy["notices"] | "">("");
-  const [optionsInput, setOptionsInput] = useState(value);
-  if (optionsInput !== value) { setOptionsInput(value); setOptions(undefined); setError(""); }
+  const [optionsInput, setOptionsInput] = useState({ value, retry });
+  if (optionsInput.value !== value || optionsInput.retry !== retry) {
+    setOptionsInput({ value, retry });
+    setOptions(undefined);
+    setError("");
+  }
   const [name, setName] = useState("");
   const [jsonDraft, setJsonDraft] = useState("");
   const [saved, setSaved] = useState<{ name: string; scope: DeviceScope }[]>(() => {
@@ -38,7 +65,7 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
       .then(data => { if (!controller.signal.aborted) setOptions(data); })
       .catch(e => { if (!controller.signal.aborted) setError(e instanceof ApiError && e.detail ? { detail: e.detail } : "read"); });
     return () => controller.abort();
-  }, [value]);
+  }, [value, retry]);
   const valid = readScope(JSON.stringify(draft));
   const dirty = JSON.stringify(valid) !== JSON.stringify(readScope(value));
   const size = scopeSize(draft);
@@ -55,7 +82,7 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
     if (!parsed) { setError("json"); return; }
     setDraft(parsed); setError(""); setNotice("json");
   }
-  return <section className="space-y-4 rounded-lg border bg-card p-4" aria-label={t.scopeBar.title}>
+  return <>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="font-semibold">{t.scopeBar.title}</h2><p className="text-sm text-muted-foreground">
         {options ? c.matching(options.devices) : c.choose}
@@ -78,12 +105,12 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
       onChange={(path, change) => { setDraft(current => changeScope(current, path, change)); setNotice(""); }} />
     <datalist id="patch-scope-attributes">{options?.attributes.map(a => <option key={`${a.id}:${a.name}`} value={a.name}>{a.id}</option>)}</datalist>
     <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-      <Button disabled={!valid} onClick={() => { if (valid) onChange(JSON.stringify(valid)); }}>{c.apply}</Button>
-      <Button variant="ghost" onClick={() => { setDraft(defaultScope); onChange(JSON.stringify(defaultScope)); }}>{c.clear}</Button>
+      <Button disabled={!valid} onClick={event => { if (valid) { keepPlace(event.currentTarget); onChange(JSON.stringify(valid)); } }}>{c.apply}</Button>
+      <Button variant="ghost" onClick={event => { keepPlace(event.currentTarget); setDraft(defaultScope); onChange(JSON.stringify(defaultScope)); }}>{c.clear}</Button>
       <span className="text-xs text-muted-foreground">{c.size(size.conditions, size.groups, dirty)}</span>
     </div>
     {!valid && <p role="status" className="text-sm text-amber-700 dark:text-amber-300">{c.incomplete}</p>}
-    <ScopeProposal key={JSON.stringify(draft)} scope={draft} onLoad={scope => { setDraft(scope); setError(""); setNotice("proposal"); }} />
+    <ScopeProposal key={JSON.stringify(draft)} scope={draft} onLoad={(scope, button) => { keepPlace(button); setDraft(scope); setError(""); setNotice("proposal"); }} />
     <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">{c.json}</summary>
       <div className="mt-3 space-y-3">
         <div className="flex flex-wrap gap-2">
@@ -101,6 +128,6 @@ export function DeviceScopeBuilder({ value, onChange }: { value: string; onChang
     </details>
     <p className="text-xs text-muted-foreground">{c.brackets}</p>
     {notice && <p role="status" className="text-sm">{c.notices[notice]}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{typeof error === "string" ? c.errors[error] : error.detail}</p>}
-  </section>;
+    {error && (typeof error === "string" || !reported?.has(error.detail)) && <p role="alert" className="text-sm text-destructive">{typeof error === "string" ? c.errors[error] : error.detail}</p>}
+  </>;
 }

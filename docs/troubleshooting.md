@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§60, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -111,6 +111,7 @@ they were written — §9 ends by saying the paths continue at §10.
   still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
 - **§59** ["The sign-in page says *The server did not confirm the
   sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
+- **§60** ["Needs Attention says *Nothing started it*, or that collections came due and nothing started them"](#60-needs-attention-says-nothing-started-it-or-that-collections-came-due-and-nothing-started-them)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -213,6 +214,7 @@ words nobody sees.
 | An application record's *Judged* column reading *Not judged yet* | §5 step 3 |
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
+| Needs Attention saying *Nothing started it*, or *… collections came due and nothing started them* | §60 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *Needs attention:* and a sentence under a connection's name | §12 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
@@ -373,7 +375,7 @@ sweeps nothing ([README §3](../README.md)).
       ```sh
       docker logs <container> 2>&1 | rg 'The scheduled collection will retry on the next tick' | rg 'collection_id|connection_id'
       ```
-      The tick restores only its own claim and retries next minute. Check active runs if
+      The collection was not claimed: it stays due, and the next minute tries it again. Check active runs if
       it repeats. Raising the stale timeout is a temporary workaround; repeated reclaim
       with a live worker is reportable state **A**.
 8. **The panel reads *Interrupted*, and under *More details* the run's error is
@@ -924,7 +926,7 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 the date the library was generated; grey has no date, because there is nothing to date.
 
 Community vulnerability updates require no license key. Where the paid preview is enabled,
-an administrator can check **Settings › Intelligence Access** for activation and the selected
+an administrator can check **Settings › Data Sharing › Intelligence Access** for activation and the selected
 corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).
 
 **On a default installation, grey has two causes.** Either this container holds
@@ -1153,7 +1155,40 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    unless `SHARING_ENDPOINT` is set, in `.env` or a hosted pod's template — and ends with
    how many times the run tried. **Send now**, in the same page's *Exactly what would be
    sent* box, runs an exchange on demand and shows the row it wrote, so each check below
-   can be proved fixed in a click instead of a day. To see who answers at that address
+   can be proved fixed in a click instead of a day. Where it says *No answer that could be
+   read came back, so whether the exchange was sent is not known* instead, the app answered
+   with an error of its own (HTTP 5xx), with a body that was cut short, or not at all. The
+   exchange may have run all the same, or still be running. **Download (NDJSON)** under
+   *Share log* lists each attempt at an exchange once it has got as far as an upload, or has
+   stopped before one. A row whose `trigger` is `manual` and whose `occurredAt` is after the
+   press is a manual attempt since then: this one, or one another administrator made. The row
+   does not say whose it is. A row alone does not mean an upload was tried. Read its `outcome`,
+   `payload` and `error`:
+   - `sent`: the collector accepted the upload.
+   - `failed` with a `payload`: the upload was tried, and `error` says how it ended.
+   - `failed` with `payload` `null`: no upload was tried. An earlier withdrawal of a
+     contribution receipt still waits and holds the upload back, and `error` begins
+     *Upload held* (§ *Contribution receipts*).
+   - `skipped_env`: no upload was tried, because `COMMUNITY_SHARING=false` is set. Only the
+     scheduled exchange writes this row; **Send now** is refused instead.
+
+   If **Send now** says the tier or exclusions changed, no inventory was sent. Let the
+   settings reload, check the participation tier and the saved list of exclusions, and
+   save any outstanding edits. Then preview the exchange before pressing **Send now**
+   again. A refusal adds no exchange row.
+
+   A row for an upload is also written before the rest of the exchange is done (the
+   vulnerability data it brings, the receipt, the patch-policy file), so an exchange can still
+   be at work after its row appears, and
+   **Send now** pressed again then is refused as already running. The app's log may hold a
+   matching entry for the request, which names the account and gives a time to compare:
+   `docker compose logs app --since 10m | grep '"/api/system/data-sharing/send"'`. That
+   entry is written only once the whole request has finished, so finding none does not mean
+   the request never arrived: it may still be running, or lie outside the window asked for.
+   *Last exchange* on the page shows the newest exchange of either kind, a scheduled one
+   included, so one that has not changed proves nothing either. Without a row and an entry
+   that match, whether this press sent an exchange stays unknown. To see who answers at
+   that address
    from inside the container — it sends `{}`, nothing of the fleet:
 
    ```bash
@@ -1771,8 +1806,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `Retry-After: 1`. Admission allows eight reactive events per worker, counted after
    authentication and event filtering; a computer write waits at most five seconds for its
    lock. Check active runs and Jamf response times, then retry. No inventory success is acknowledged for refused work.
-   A tick that exhausts run acquisition restores its own claim for retry on the next
-   tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
+   A collection whose tick exhausts run acquisition was not claimed, and stays due for the
+   next tick. For timeout configuration and delivery recovery, see [`jamf-webhooks.md`](jamf-webhooks.md) §9.
 
 **L.** Callbacks that Jamf Pro sends never produce a request line while the address, the
 network and the webhook's event are right; or a refusal's `reason` names a state the
@@ -2091,7 +2126,10 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      The Mac answers one model request at a time for every app on it, so another app using Apple
      Intelligence makes this one wait: ask again. If it never answers, the Base URL reaches
      something that is not `fm serve` (`gateway.docker.internal`, for one, answers this way);
-     **Send** on Settings › AI with the same card shows the same sentence.
+     **Send** on Settings › AI shows the timeout followed by the server’s diagnosis.
+   - *No AI request slot became available in time* → LoonInspect was still waiting for a
+     free request slot when the timer expired. Wait for a running request to finish and try
+     again. This message alone says nothing about the model service’s response time.
    - *Another AI request from this account is still running …* → nothing was sent and nothing
      waited: this account already had a question with the model. LoonInspect sends at most two AI
      requests at a time for the whole instance, and one at a time for each account, so that one
@@ -2385,12 +2423,20 @@ nothing is retried.
 > client secret in its body, and http puts it on the wire in clear. Set
 > ALLOW_INSECURE_MDM_BASE_URL=true to accept that for a lab instance.
 
-A run uses a saved Base URL only if a save would accept its scheme, its form and any address
-written in it. (What a hostname resolves to is judged only by the save and by **Test connection**:
-a run still contacts a name that now leads to an address those two refuse.) So a connection saved
-as `http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off, and
-one saved before the address rules existed stops if its URL breaks them; the end of the sentence
-says which rule. The credential is fine → step 6.
+A run checks the saved Base URL's scheme, form and literal address. A connection saved as
+`http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off.
+The end of the sentence says which rule applies. The credential is fine → step 6.
+
+If the run says *the Base URL resolves to a blocked address*, go to step 7.
+This check happens when opening a network connection.
+The Settings page can still look healthy because loading the page does no DNS lookup.
+For a Jamf Pro sign-in kept ready between runs, look for *could not renew the Jamf Pro
+sign-in* in the backend log. The renewal retries automatically.
+
+If **Test connection** instead says *could not verify the Jamf Pro server address* or
+*could not reach Addigy*, the network connection may have dropped before the address
+could be read. Check network access from the server and retry. A dropped connection
+follows the usual network retries and does not count as a blocked address.
 
 An Addigy connection (preview) is held to the same rule. Its sentence ends *nothing is sent to
 Addigy*, and for `http://` it goes on: *The address must use https: Addigy's API token goes out with every
@@ -2459,6 +2505,18 @@ Read it against the two neighbours it is easy to confuse:
      LoonInspect.app the file is `~/Library/Application Support/LoonInspect/.env`, which is not
      there until you make it; then quit and reopen LoonInspect.
    - **Or stop using the connection** → step 4.
+7. **Check the server address.** Open **Settings › Connections**, edit the affected Jamf Pro
+   or Addigy connection and run **Test connection**. Check the spelling of the Base URL.
+   If it needs changing, follow step 6. If it is correct, keep the credential.
+   - Ask the network administrator to check all IPv4 and IPv6 answers and hosts file entries
+     on the machine or container running LoonInspect. One blocked answer stops the request,
+     even alongside a working one. Correct any stale or local-only entries for that server.
+     A private address for on-premises Jamf Pro is supported.
+   - If you use an outbound proxy, confirm the proxy can resolve and reach the MDM server.
+     Check whether `NO_PROXY` sends this host directly. For a direct connection LoonInspect
+     must also be able to verify the address at the other end.
+   - After correcting the address or network settings, repeat **Test connection** and **Sync now**.
+     If the address still cannot be verified, report the run ID and time using §8.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -2469,7 +2527,7 @@ this failure today*). **Sync now** and **Update this device** count as one more 
 either does not send the alert again: read the run it starts. A read that Jamf Pro refuses, such as
 one without **Read Computers** (§1 step 2), is held to the same one a day, for sweeps, webhooks and
 both buttons together. So the silence after the first alarm is not the problem clearing:
-the connection's row is what says whether it is fixed.
+check the next run to confirm recovery.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
 credential or the Base URL is unusable, a connection answers `503` to every callback it would
@@ -2495,24 +2553,47 @@ and a page reload. Report the connection's `id`, the row from
 
 
 ## 13. "Settings › AI is missing, or says AI features are off"
+**Testing a saved endpoint in 1.11.0.** Open its card under **Settings › AI**. Leave
+the API key blank, enter a short prompt and select **Test with saved key**. **Load
+models** can also use that key. The server checks the saved address and revision.
+If another administrator changed the card, reload the page. If you changed the
+address, enter the key for that address. Typing a new key tests it without replacing
+the saved one until you choose **Save**. AI features and AI-inference consent are
+required for the test.
 
-One switch owns the whole AI area: **AI features**, on **Settings › Feature Flags**. On, the
-**AI** entry is listed under Settings and the page opens. Off, the entry is gone, the address
-refuses in words, and the page's own two reads answer `409`. It takes effect at once in the
-session that flipped it; other open sessions see it at their next reload or sign-in.
+**Reply limit reached** means the test reply used its token budget and may be
+incomplete. Ask for a shorter answer. This label also applies to the built-in Apple
+model. Explain discards a capped reply and reports `budget_exhausted`.
 
-1. **The AI entry is not under Settings.** Check whether **Data Sharing** is listed there.
-   Both need the same permission, so if neither is listed it is the role, not the switch — ask
-   an administrator for an account that can read system settings. If Data Sharing is listed and
-   AI is not, the switch is off: turn on **AI features** on Settings › Feature Flags, which
-   needs an administrator, and the entry appears without a reload.
-2. **The address `/settings/ai` says *AI features are off*.** Same switch, same fix — the link
-   under the sentence goes straight to Feature Flags for an account that may toggle it.
+
+One switch owns the AI settings: **AI features**, on **Settings › Feature Flags**. It no longer
+decides whether **AI** is listed under Settings. Since v1.11.0 (#1396) that page holds three
+sections, and the entry is listed for an account that may see any of them: the settings and
+**AI Activity** need system read access, and **AI connections** needs the permission to create
+tokens. With the switch off the page still opens: where the settings would be it says *AI
+features are off*, the settings' own two reads answer `409`, and AI Activity and AI connections
+are under that sentence as before. The switch takes effect at once in the session that flipped
+it; other open sessions see it at their next reload or sign-in.
+
+1. **The AI entry is not under Settings.** That is the role, not the switch. Check whether
+   **Data Sharing** or **API Tokens** is listed there: the first needs system read access and the
+   second the permission to create tokens, and AI is listed with either. If neither is listed,
+   ask an administrator for an account with one of those. Turning **AI features** on or off
+   does not add or remove the entry.
+2. **`/settings/ai` says *AI features are off* at the top.** That is the switch: the link under
+   the sentence goes straight to Feature Flags for an account that may toggle it, and the settings
+   appear in its place without a reload. **AI Activity** and **AI connections**, further down the
+   same page, do not wait for it. The links at the top of the page go to them.
 3. **It says *This area could not be checked*, and *the feature flags could not be read*.**
    That is not the switch being off: the answer is missing. This instance did not answer
    `GET /api/feature-flags`, which needs only a session, so the rest of the app is failing too.
    Reload; then read `docker compose logs app --since 15m` and § 4 above, which is the path for
    an instance that cannot serve its own settings. Nothing here is evidence about the switch.
+   While it lasts, an **AI Activity** further down that is empty and has no AI service configured
+   says *Whether AI features are on has not been read, so the provider setup is not shown here*
+   in place of its link to the setup; it is the same missing answer, and the same steps. With a
+   service configured, an empty history says to check the range or use a configured AI feature, as
+   it always did.
 4. **An administrator turned it on, and your session still hides it.** Each session reads the
    flags once, when it signs in. A toggle made in another browser, another tab or by another
    person reaches yours at the next reload — ⌘R. This is deliberate and not a fault.
@@ -2582,11 +2663,22 @@ If the card cannot load Explain settings, reload Settings › AI. During an upgr
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
 In the **Apple silicon Mac app**, open **Settings › AI › Endpoint** and select **Apple
-Foundation Models**. Start `fm serve` on the Mac, use `http://127.0.0.1:1976/v1` with
-model `system`, then click **Save** under Endpoint. Return to **Inventory summaries**,
+Foundation Models**. In 1.11.0, select **Built-in** to use the system model directly.
+Enable Apple Intelligence on the Mac. To use the server instead, select **fm serve**,
+start `fm serve` in the same macOS account and use `http://127.0.0.1:1976/v1` with
+model `system`. Existing server cards keep their setting. Containers use the server
+through the configured host address. Click **Save** and let the new connection finish
+its own requirements check. Return to **Inventory summaries**,
 select Apple, enable summaries, and click **Save inventory settings**. The inventory
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
+
+**Built-in checks.** When available, the helper reads the model's context size
+directly. With the older build SDK, a synthetic prompt runs through the same queue
+as other Apple requests and appears in AI Activity. Neither check uses inventory.
+If the app cannot verify the count or reports missing token usage, update the Mac app
+and check again, or switch to **fm serve** and save. After a macOS minor update, check
+the requirements again before retrying a summary.
 
 **Check requirements.** The button keeps the keyboard's place while the context window
 is measured, and a second press while it measures sends nothing. *Measuring the context
@@ -2949,6 +3041,14 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 
 ## 18. "Posture is not in my sidebar, or Vulnerabilities lists nothing"
 
+**Current findings refused a device filter.** Read the reason on the page before
+trying again. If a saved department or building asks for a Jamf connection,
+choose a current one in this organization and reselect the department or building.
+Even on a new bookmark, **Clear device filter** removes just that
+restriction. It can bring in Macs from other connections. To preserve the intended
+population, [check the message and correct the filter](findings-recovery.md)
+before exporting. Reloading sends the same filter again.
+
 **Posture › Vulnerabilities** opens **Current findings** for readers with `vuln:read` when a
 vulnerability corpus is available to the organization or an administrator enables the listing
 override. Without one, the tab is not listed and the page opens **Patch policy** for readers
@@ -3212,7 +3312,7 @@ values (#644). The device-history card names it in the sentence, and adds which 
 the observation did record changes in.
 
 **An extension attribute changed, but the AI says “No updates”.** Three checks, in order. First,
-Settings → Change Log: the definition is muted, or the current level does not log extension
+Settings → Change tracking: the definition is muted, or the current level does not log extension
 attribute updates — the summary follows exactly that policy, and a muted definition is never
 evidence. Second, the collection's quarantine (Settings → Connections → the collection): a
 quarantined definition never reaches the snapshot. Third, the point before it: the first
@@ -3230,7 +3330,7 @@ the next check; unexpected-error container logs carry safe exception types and s
 On the device page, check the selected observation and its collection time. “Not observed” means
 that field was missing; “Not collected in this observation” means the recorded collection did not
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
-Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
+Settings → Change tracking or replace the slot. Layouts are personal to the active tenant.
 
 For a saved group field, **Not present** means a complete membership list omitted that group.
 **Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
@@ -3342,15 +3442,29 @@ line's `cause` names it. Find the sentence:
 
 ## Paid intelligence preview (#622)
 
-Settings > Intelligence Access separates paid update access from upload consent. The
-sidebar lists it, for accounts that can read system settings, where the instance offers
-this preview or [contribution receipts](#contribution-receipts-622), and, for
-administrators, while this organization holds a case (a coverage request or match
-report) neither withdrawn nor expired, nor closed over 90 days ago
-([§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
-step 9); Data sharing links to it where the preview or receipts are on. Otherwise, or
-after a failed read (below), the entry hides and the page still opens at
-`/settings/intelligence-access`. Activation and rotation are explicit administrator
+Settings > Data Sharing > Intelligence Access separates licensed feed updates from upload consent. It is
+the last section of Settings > Data Sharing, and until v1.11.0 it was a page of its own (#1396). For
+accounts that can read system settings, the page draws it when any one of three things holds, each on
+its own:
+
+1. **The address names it:** `/settings/data-sharing#intelligence-access`.
+2. **The instance offers something there.** `GET /api/system/intelligence`, asked once as the signed-in
+   pages load, answered with this preview on (`enabled`), with
+   [contribution receipts](#contribution-receipts-622) on (`receipts`) or, for administrators, with a
+   case (a coverage request or match report) neither withdrawn nor expired, nor closed over 90 days ago
+   (`casesToWithdraw`;
+   [§21](#21-request-coverage-or-report-an-incorrect-match-is-refused-or-a-case-never-shows-a-status)
+   step 9).
+3. **The sharing status says a receipt matters.** `GET /api/system/data-sharing`, the page's own read,
+   reports under `participation` that receipts are on, that a receipt is held, or that a withdrawal
+   still waits.
+
+The top of the page points down at the section where the preview or receipts are on (2). A read that
+fails takes only its own condition away. With the read in 2 failed, the section is still drawn by 1 or
+3. With the page's own sharing read failed, the page says so in one line and the section is still drawn
+by 1 or 2. With none of the three, the page leaves the section out; open it by its address. The
+address it had as a page,
+`/settings/intelligence-access`, opens the same place. Activation and rotation are explicit administrator
 actions; no MDM connection license is transmitted, and activation never enables
 inventory sharing.
 
@@ -3366,9 +3480,13 @@ inventory sharing.
   name; set the operator-confirmed staging origin for a pilot against staging.
   `https://api.loonsec.io` is not yet that service and answers `403` until the name is
   reclaimed. Endpoint redirects are refused.
-- **Activation:** enter the one-time `loon_act_` secret from support. It is sent
-  only with protocol/client version, not inventory or submission identity. The
-  returned paid credential is encrypted using this instance's `ENCRYPTION_KEY` and
+- **Activation.** For a paid or complimentary license, paste the one-time `loon_act_`
+  secret from Support or, from 1.11.0, the contents of the license JSON file. Choose
+  **Activate and refresh** within seven days of issue. The browser extracts the secret
+  locally. Activation sends only that secret and the protocol and client versions.
+  A complimentary license authorizes updates through its agreed end date with no
+  renewal grace. Older apps show it as *Trial* and accept the raw secret. The
+  returned credential is encrypted using this instance's `ENCRYPTION_KEY` and
   never returned to the browser. A successful activation immediately attempts a
   refresh. A lost response can consume the activation without saving its result;
   obtain a new activation from support rather than repeatedly reusing it.
@@ -3425,14 +3543,61 @@ inventory sharing.
 - **"Intelligence service returned an invalid reply":** the answer did not match the
   v2 contract. Retry, and report it to support if it repeats. None of these failures
   means expiry, revocation or zero vulnerabilities.
+- Switching languages translates local error messages without reading the paid status again.
+  A message returned by the service stays in its original language.
 - Each failure above also writes `paid intelligence request failed` to the container
   log (`docker compose logs app`), with `operation` (`activate`, `rotate` or
   `refresh`), `reason` and the same sentence. Error text never quotes upstream bodies
   or bearer/capability values.
+- **"This page could not read what this instance holds after the last change or
+  exchange…":** the page takes a new sharing status only when the instance is known to hold
+  it: from a read, or from the answer to one change that was out alone. It does not take the
+  answers to two changes that were out together (leaving the *Excluded bundle IDs* box for a
+  tier makes two: the box saves as it is left, and the tier saves on the click), or go by a
+  change or a **Send now** that failed, which may have been carried out before its answer
+  was lost. After either it reads the status again, and this sentence means that read
+  failed. While it shows, no tier is marked as chosen and **Send now** waits. What the
+  instance holds may differ from the cards: sharing may be on. **Read again** repeats the
+  read, and choosing a tier, Off included, saves that tier and shows the answer. Still
+  failing: `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'`.
+- **"These exclusions are not saved, so they do not apply yet…":** the *Excluded bundle IDs*
+  box holds a list the instance does not. That is so while a list is being typed, after a save
+  that failed (*Could not save…* is shown too), and after two saves of the box that the
+  instance handled in the other order, which leaves the older list in force. An exchange is
+  built from the list the instance holds, so **Send now** waits (*Send now waits until the
+  exclusions in the box are saved…*) until **Save the exclusions**, or leaving the box,
+  saves this one. The counts under the box are for the list in the box, saved or not.
+- **"This page has no answer to a change made here, so this instance may still carry it out, over
+  what is shown…":** a save of the tier or the exclusions ended without an answer (the connection
+  was lost, or something answered with HTTP 5xx, a proxy's 504 for one), and it asked for something
+  other than what the page has read since. The instance can still be at work on it, and no read can
+  tell that it will not finish. So **Send now** stays off in this browser tab, also after a visit to
+  another page. It comes back on when the tier and the exclusions in force are the ones that save
+  asked for, or with a reload. Wait a few minutes before you reload: the page then shows the list in
+  force at that moment, and no longer knows about the save.
+  `docker compose logs app --since 10m | grep '"/api/system/data-sharing"'` lists the requests that
+  have finished, with the method, the time and the `status_code`. The scheduled exchange does not
+  wait for any of this: it uses the list that is stored when it runs.
 - **"Intelligence access could not be loaded. Reload or contact support.":** the paid
-  panel's read of `GET /api/system/intelligence` failed, and this sentence stands in its
-  place. The sidebar entry needs the same read, so it hides too once a reload fails, and
-  the page stays at `/settings/intelligence-access`. Still there after a reload:
+  panel's read of `GET /api/system/intelligence` failed, and this sentence stands in that
+  panel's place. The panel reads its status once, when the page opens. A read that failed is not
+  tried again until the page is reloaded, and changing the language reads nothing. After that the
+  status changes only with an answer to one of the panel's own operations (activate, refresh,
+  rotate, stop) that holds a status. A refresh the publisher refused is answered that way too: the
+  status comes back with the refusal's sentence in it, and with a new state where the refusal
+  means one (*Revoked*, for example). A request that brings no status, because the app refused it
+  outright or never answered, leaves the status that was shown.
+  The panel does not read again after **Send now** above it. An exchange that was sent can select
+  another corpus, so from then on the panel says under its list *Since the status above was read,
+  Send now on this page sent an exchange, or got no readable answer to one…*, until one of its own
+  operations that was started after that exchange answers with a status, or the page is reloaded:
+  reload the page to see the corpus named here. The rest
+  of the section, *Community contribution* and the case list, reads its
+  own routes and is not affected. Whether the page draws the section at all is a separate
+  matter (the three conditions above). The page asks this same route once as it loads, so if a
+  reload fails too, that condition is gone and the section is drawn only where its address names it,
+  `/settings/data-sharing#intelligence-access`, or the sharing status reports receipts on, a held
+  receipt or a withdrawal that waits. Still there after a reload:
   `docker compose logs app --since 30m | grep '"/api/system/intelligence"'`. No line
   from the reload means the read never reached the app: it was restarting or
   unreachable, or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered for
@@ -3482,15 +3647,16 @@ This build earns, stores, redeems and withdraws receipts.
   `ENCRYPTION_KEY` on the consent row. It never appears in the share log, a log line, a
   support bundle or the browser. `GET /api/system/data-sharing` reports its presence,
   dates and withdrawal progress under `participation`.
-- **Where to read it.** Settings › Intelligence Access shows the receipt in its
+- **Where to read it.** Settings › Data Sharing › Intelligence Access shows the receipt in its
   *Community contribution* panel, beside *Paid access*: whether one is held (never the
   receipt), its state in words, when the contribution was accepted, *Updates authorized
   until*, the last and next fetch with the receipt, the withdrawal's progress while it
   waits, and the last error sentence (`participation.error`). The panel needs receipts,
-  not the paid preview, and the sidebar lists the page wherever receipts are on
+  not the paid preview, and Data Sharing draws the section wherever receipts are on
   ([the whole rule](#paid-intelligence-preview-622)). The panel is absent where receipts
-  are off, unless a receipt is still held or a withdrawal still waits. Those two do not
-  list the page, so where nothing else does, open `/settings/intelligence-access`.
+  are off, unless a receipt is still held or a withdrawal still waits. Those two draw the
+  section as well (since v1.11.0, #1396), so the panel is on Data Sharing whenever it has
+  something to say.
   - ***No receipt yet* after an exchange:** press Send now on Data sharing and read the
     payload of the row it shows (a `sent` row in the share log from after receipts were
     turned on serves too). Without `"participation_receipt": true` this instance did not
@@ -3528,8 +3694,9 @@ This build earns, stores, redeems and withdraws receipts.
   receipt had already expired or was unknown to the service, so nothing was left to
   withdraw.
 - **"Upload held: sharing was switched off earlier…"** appears as a failed share-log row
-  with no payload; nothing left the box. Sharing was turned back on before the service
-  acknowledged the earlier withdrawal. The withdrawal must land first, or it could cancel
+  with no payload; no upload was tried, and nothing of the inventory left the box. **Send now**
+  shows the same row as *Not uploaded: the attempt at … stopped before it tried an upload*.
+  Sharing was turned back on before the service acknowledged the earlier withdrawal. The withdrawal must land first, or it could cancel
   the receipt the new upload earns. The *Community contribution* panel it names shows the
   reason as its last error sentence (`participation.error`), and so does the container
   log's `contribution withdrawal not acknowledged` line:
@@ -3696,7 +3863,7 @@ remove the factor. Report the account's email (§8); the account keeps its data 
 
 A case (#623) leaves under a key this instance keeps encrypted and never shows. The dialog behind *Request
 coverage* and *Report an incorrect match*, on Posture › Vulnerabilities, shows each refusal as the server's
-sentence. The case list on Settings › Intelligence Access, for administrators, shows each case's state, the
+sentence. The case list on Settings › Data Sharing › Intelligence Access, for administrators, shows each case's state, the
 reviewer's note and its last failure as one sentence: `state`, `note` and `lastError` on `GET /api/submissions`,
 and `submission case not settled` in `docker compose logs app`. A case reads `pending` (*Not yet received*)
 until the service acknowledges it. The audit log has `submission.*` for each act.
@@ -3754,13 +3921,15 @@ that log, then repeat the act.
    *Request coverage* is on a row that page's *Outside the corpus* chip lists (`unknown_app`). *Report an
    incorrect match* is on a row with findings while the heading reads *Vulnerability corpus as of …*: the page's
    answer then names the release behind them (`corpusRelease`), which the report sends. While the preview is
-   off the case list stays on Settings › Intelligence Access, to refresh and withdraw, and the sidebar keeps the
-   entry for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
-   ago (`casesToWithdraw` on `GET /api/system/intelligence`), or where contribution receipts are on; with
-   neither, the entry hides and the list stays at `/settings/intelligence-access`. The service deletes a case 90
+   off the case list stays on Settings › Data Sharing › Intelligence Access, to refresh and withdraw, and the page keeps
+   drawing that section for administrators while a case is neither withdrawn nor expired, nor closed (`closedAt`) over 90 days
+   ago (`casesToWithdraw` on `GET /api/system/intelligence`), where contribution receipts are on, or where the
+   sharing status still holds a receipt or a withdrawal that waits
+   ([the three conditions](#paid-intelligence-preview-622)); with none of those, the page leaves the section out
+   and the list stays at `/settings/data-sharing#intelligence-access`. The service deletes a case 90
    days after it closes (step 7), so once a case expired or closed that long ago a withdrawal has nothing left to
    delete there, and the nightly cleanup clears what was written on it here (step 11).
-   With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the entry and the case list stay, and the list says
+   With the preview on and `INTELLIGENCE_SUBMISSIONS` off, the section and the case list stay, and the list says
    *New cases cannot be sent…*.
 10. ***"…has U+200B at character 12, which a case cannot carry…"*** (any code point, any place), under a
     field of the dialog while *Preview* stays off, or as Preview's or Send's refusal: that field holds a
@@ -4960,7 +5129,9 @@ app build, and backend build separate, and Copy includes all three.
 
 ### Missing macOS adoption or eligibility evidence
 
-Open Posture → macOS and select the reporting date in UTC. Counts carry the latest retained inventory forward for each Mac. The device history shows when Jamf reported each version and build. A blank interval before the first observation has no inventory evidence. Check that the collection reads Hardware and Operating System.
+In **Posture › macOS versions**, select the reporting date in UTC. Choose a version below the chart to filter the Macs for that day. The list wraps and scrolls inside the chart. Select **Group by macOS family** to combine patch releases, including separate families for 10.14 and 10.15. Choosing a bar segment sets both the day and the filter. Choose **All** to clear the version filter.
+
+Counts carry the latest retained inventory forward for each Mac. The device history shows when Jamf reported each version and build. A blank interval before the first observation has no inventory evidence. Check that the collection reads Hardware and Operating System.
 
 The release markers and hardware catalog use the [SOFA macOS feed maintained by Mac Admins Open Source](https://sofa.macadmins.io/). The SOFA timestamp identifies the local compatibility catalog used for the selected day. An administrator can refresh the catalog on the macOS page. Check outbound HTTPS to sofafeed.macadmins.io and write access to SOFA_CACHE_DIR if refresh fails. Historical days before the earliest retained catalog have unknown eligibility.
 
@@ -4972,7 +5143,7 @@ Open **Daily coverage** beside the daily crawl. A covered miss means the crawl f
 
 ### AI Activity: missing usage or work falling behind
 
-Open **Overview → AI Activity**, or **Settings → AI Activity**. Its historical range is
+Open **Overview → AI Activity**, or **Settings → AI → AI Activity**. Its historical range is
 UTC, inclusive, and limited to 90 days. **Live workload** always describes the current
 15-minute interval; changing the historical range does not change the live interval.
 The view requires `system:read`; it remains readable with AI disabled so retained
@@ -5059,7 +5230,7 @@ If no compatible model is loaded, load a chat-capable model or explicitly set a 
 
 ## 29. "Codex or Claude cannot use LoonInspect"
 
-Start in **Settings → AI connections**, with the intended organization selected. The
+Start in **Settings → AI → AI connections**, with the intended organization selected. The
 [MCP runbook](mcp.md) has the Mac and hosted setup. Choose the step matching the refusal:
 
 1. **The page is absent, or AI features/MCP access is off.** Viewers cannot create
@@ -5157,7 +5328,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
       privileges to check.
     - *The patch plan was not found in this organization.* The ID is not one of this
       organization's saved plans. Check it with `list_patch_plans`, and check the
-      organization selected in **Settings → AI connections**.
+      organization selected in **Settings → AI → AI connections**.
     - *No current Mac has this hostname or serial number.* `get_device` was given a `name`, and
       no Mac in the fleet today has it as its whole hostname or serial number. Only the case of
       A to Z is ignored, so `café` is not `CAFÉ` and `STRASSE` is not `Straße`. `list_devices`
@@ -5166,7 +5337,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
     - *More than one current Mac has this hostname or serial number.* Two Macs in the fleet
       share the name. `list_devices` with `q` set to the name lists them: read the one meant by
       its `device_id`. The refusal names neither Mac, because an error is not recorded as a
-      disclosure in **Settings → AI connections**.
+      disclosure in **Settings → AI → AI connections**.
     - *Too many Macs have this name inside their hostname or serial number to look it up whole.*
       `get_device` reads at most 1,000 Macs whose hostname or serial number holds the name.
       Find the Mac with `list_devices`, narrowed by its other filters, and read it by its
@@ -6244,6 +6415,12 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 ## 37. "An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"
 
+**Copy on a new API token or an application bundle ID.** If the browser cannot use the
+clipboard, select the displayed value and copy it manually. A new token appears only once.
+Save it securely before dismissing the panel. Check the browser’s clipboard permission and
+use HTTPS if the site is remote.
+
+
 1. ***Account changes require a signed-in browser session…*** or ***The two-step sign-in policy can
    be changed only from a signed-in browser session…***: the request carried an API token. Creating an
    account, changing its name, roles or status, resetting a password, removing a second factor and
@@ -6278,6 +6455,11 @@ Devices page does not send it; a script or an AI client does.
 
 ## 39. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
 
+If you cannot edit a recently saved row, a row disappeared while you were typing, or the
+sections or re-emit destinations failed to load, [check the saved values and the destination
+list](settings-recovery.md) before retrying. Cancel re-emit if you cannot see the intended
+destination. **Every enabled destination** sends a copy to each one.
+
 Settings › Connections lists the connection as **Inactive**, the Last run column of its
 collections reads *Skipped* (*Never*, for one that has not run yet), and the Overview's
 status strip says *sweeps paused* for it.
@@ -6306,10 +6488,11 @@ skipped with the reason instead of running, and its next due time moves on as us
    as stale, which is true, because nothing new has been read. Both clear when the
    connection is active again and the collection succeeds. A connection nobody means to keep
    is better deleted than left inactive.
-5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted
-   while the connection was active, and the connection was made inactive before the run
-   started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
-   record.
+5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted, or a
+   scheduled run had just started, while the connection was active, and the connection was made
+   inactive before the run read anything. The run did nothing and asked Jamf Pro for nothing; the
+   sentence is its whole record. A scheduled one has used its turn, sends no `run.failed`, and
+   leaves its collection's row as it was.
 6. **A red line above the collections.** It is about this browser asking LoonInspect, not
    about Jamf Pro: it neither stops a collection nor says that one has stopped.
    - ***This connection's collections could not be read, which is not the same as having none.
@@ -6438,6 +6621,11 @@ the Changes page says *String should have at most 255 characters*.
 
 ## 43. "A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"
 
+If **Remove** says the AI settings were already removed, no further action is needed.
+If a change was refused, copy your draft before reloading. Check who
+saved it and when, then [compare the saved card with your draft](ai-card-recovery.md)
+before you retry. Do not re-enter a key to resolve a revision conflict.
+
 The rule is the one [§3](#3-events-are-not-arriving-in-splunk-or-any-destination) describes for
 destinations and AI cards, and connections keep it too: a connection's client secret, a
 destination's `authSecret` and an AI card's API key are only ever sent to the URL they were saved
@@ -6532,7 +6720,7 @@ the other sections share the rest, a short section whole.
    request to `/api/devices/<id>/history/point`.
 4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
    the sweep did not read, an application the Mac did not report, or a field turned off in
-   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   **Settings → Change tracking**. An Apple app under `/System` is offered only while that page's *Log Apple
    system apps (/System) individually* is on.
 
 A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
@@ -7322,11 +7510,15 @@ beside each status here.
    - *AI features or AI-inference consent is off* (409, `ai_off`): every AI feature needs both. Turn
      on **AI features** on **Settings › Feature Flags** (§13), and grant AI-inference consent on
      **Settings › AI**.
-   - *The agent needs a saved OpenAI-compatible card with one of its listed models…* (409,
-     `no_card`): no OpenAI-compatible card is saved. The agent runs on that card alone, whichever
-     card the other AI features use. An administrator saves one under **Settings › AI**, with one of
-     the agent's two models (step 3).
-   - *The agent runs only on a model on this machine or a private network…* (409, `card_not_local`):
+   - *Ask needs a saved OpenAI-compatible card.* (409, `no_card`) An administrator saves one
+     under **Settings › AI**. For a local model see step 3.
+   - *Ask could not use this endpoint.* (409, `card_not_local`) For a router, enter its HTTPS
+     base URL and API key, select a pinned model that supports tool calls, and review **Fields Ask
+     can send**. Select **Allow Ask to use this HTTPS router** and save. Ask can send questions and
+     permitted inventory results to that service, which may forward them. A successful test prompt
+     verifies a chat response only. If Ask fails, check tool support and DNS from this instance.
+     Link-local and metadata addresses are refused even when another DNS answer is usable.
+     For a card without that approval,
      the card's address is judged twice when a question is asked. First by its text. Accepted:
      `localhost`; a name ending `.localhost` or `.internal`, such as `host.docker.internal`; and
      an IP address that is loopback or private, such as `127.0.0.1`, `10.1.2.3` or `[::1]`. Any
@@ -7374,8 +7566,8 @@ beside each status here.
 3. **The run ended, and `outcome` is not `answered`.** Read `outcomeLabel`, and `detail` where
    there is one:
    - *Not run: this model is not on the agent's list*, or *Not run: the agent does not use
-     Apple's on-device model*: the card's model is not one of the two the agent was measured on,
-     which `detail` names for the first. Choose one of them on the card and save.
+     Apple's on-device model*. For a local server choose a listed model and save. For a hosted
+     router, follow step 1 and save the model and approval together. Ask requires tool calls.
    - *Answer withheld: it failed the check*: the model wrote an answer and LoonInspect's check of
      it against the tools' results refused it; `refusal` says which check. Nothing the model
      wrote is shown. Ask again, or ask a narrower question.
@@ -7394,7 +7586,7 @@ beside each status here.
      LoonInspect listens at the card's port: a run keeps no sentence that names the card's
      address, and the log has it, after `an agent run's ending named its card's address`.
    - *The model declined*: sending the same question to the same model again is not the fix.
-     Choose the other listed model on the card.
+     Choose another supported model on the card. For a router, review the approval again.
    - *The model's context window filled*: the question and what the tools returned filled the
      model's window. Ask about less at once, or raise the context length the model server
      gives that model.
@@ -7580,3 +7772,33 @@ LoonInspect tab that was already open stays signed in until it is reloaded, so c
    takes when its last one is busy), or the browser could not remember, most often because its storage for
    this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
    for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.
+
+## 60. "Needs Attention says *Nothing started it*, or that collections came due and nothing started them"
+
+A collection is more than an hour past its due time, and its scheduled run has not started. It is still due:
+it runs once when its turn comes, for the latest time it was due. Changing when it runs, or switching
+it off, gives up that turn. A run by hand counts only if it began after the due time, and once it has succeeded,
+so this can show while one is running, or after one that failed.
+
+1. **Is a sync running?** Scheduled collections run one after another, so one that is due waits for
+   those ahead of it. A device sweep or recent activity also waits for either of the two running on its own
+   connection, and group definitions for a run of group definitions there. If a connection in **Settings ›
+   Connections** reads *Syncing...*, this message goes away as the queue reaches each collection. A server with
+   more than one organization runs them in turn too, and another organization's sync does not show here.
+2. **Did its last run just fail?** Then its *Last run* reads failed. The schedule tries it again at the
+   earliest an hour after that run began, 15 minutes after for group definitions, and at the next minute for
+   recent activity, once those ahead of it are done.
+3. **Is the scheduler on?** `docker compose logs app | grep scheduler_enabled`: one container must say
+   `true`. A container started with `SCHEDULER_ENABLED=false` serves the pages and starts nothing.
+4. **Can it read the schedule?** `docker compose logs app --since 2h | grep "cannot read its schedule"` has a
+   line each minute, with the collection's id, for one whose time zone, frequency or interval this version
+   cannot use, as after going back to an older version. Edit that collection under **Settings › Connections**
+   and save it with a time zone such as `America/Chicago`, or a shorter interval. That page cannot list a connection's collections while
+   one has a frequency it does not know: set it with `PATCH /api/mdm/collections/<id>` and
+   `{"frequency": "daily", "atHour": 1}`, `"hourly"` for group definitions or `"quarter_hourly"` for recent
+   activity.
+5. **Did the tick fail?** `docker compose logs app --since 2h | grep "collections tick failed"` has one
+   line for each minute that did, with the error. In LoonInspect.app the same lines are in `backend.log`
+   (**LoonInspect › Show Logs in Finder**).
+6. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
+   `GET /api/mdm/connections/<id>/collections`.

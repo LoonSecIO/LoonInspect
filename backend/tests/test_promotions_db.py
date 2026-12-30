@@ -267,6 +267,57 @@ async def test_the_exclude_list_wins_before_and_after_promoting(client, db, flee
     assert "promotions" not in await _body(db)
 
 
+async def test_an_exchange_holds_back_what_the_stored_list_covers_and_nothing_a_failed_save_meant_to(
+    client, accounts, db, fleet, monkeypatch
+) -> None:
+    """The list in force is the one stored when the exchange is asked for (#1396). A save that was
+    refused, and one overtaken by an older list, hold nothing back: the application still leaves, by
+    name when it is promoted. That is why the Data Sharing page keeps Send now off until the
+    exclusions in its box are known to be stored. Read from the body the collector receives."""
+    received: list[dict] = []
+
+    def collector(request: httpx.Request) -> httpx.Response:
+        received.append(json.loads(request.content))
+        return httpx.Response(200, json={"contract": "v1"})
+
+    monkeypatch.setattr("app.api.system.transport_override", httpx.MockTransport(collector))
+    settings_url = "/api/system/data-sharing"
+    covering, other = [f"io.lakeside{SUFFIX}.*"], [f"io.lakeside{SUFFIX}.notes"]
+
+    async def left_with_the_tool() -> tuple[bool, bool]:
+        """Send, and say whether the collector got Lakeside Tool: in the snapshot, and by name."""
+        sent = await client.post(f"{settings_url}/send")
+        assert sent.status_code == 200, sent.text
+        assert sent.json()["exchange"]["payload"] == received[-1]
+        body = received[-1]
+        return _title_key(TOOL) in json.dumps(body["snapshot"]), TOOL[1] in json.dumps(body.get("promotions", []))
+
+    await _set_flag(db, True)
+    assert (await client.post(BASE, json={"keyTitle": _title_key(TOOL)})).status_code == 201
+    assert await left_with_the_tool() == (True, True)
+
+    # Two saves that fail, one by the role and one by its shape. Neither list is in force.
+    auditor = await _signed_in(*AUDITOR)
+    try:
+        assert (await auditor.put(settings_url, json={"excludeGlobs": covering})).status_code == 403
+    finally:
+        await auditor.aclose()
+    assert (await client.put(settings_url, json={"excludeGlobs": covering[0]})).status_code == 422
+    assert (await client.get(settings_url)).json()["excludeGlobs"] == []
+    assert await left_with_the_tool() == (True, True)
+
+    # The save that was carried out holds it back, from the snapshot and from the names.
+    saved = await client.put(settings_url, json={"excludeGlobs": covering})
+    assert (saved.status_code, saved.json()["excludeGlobs"]) == (200, covering)
+    assert await left_with_the_tool() == (False, False)
+
+    # An older list handled last is the one in force, whatever was saved before it.
+    assert (await client.put(settings_url, json={"excludeGlobs": other})).status_code == 200
+    assert (await client.get(settings_url)).json()["excludeGlobs"] == other
+    assert await left_with_the_tool() == (True, True)
+    assert len(received) == 4
+
+
 async def test_what_cannot_be_promoted_is_refused_and_nothing_is_written(client, db, fleet) -> None:
     from app.models.schema import AppPromotion
 

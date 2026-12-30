@@ -8,6 +8,7 @@ anybody else's cancellation to escape. The row, its log and the next acquisition
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -72,7 +73,7 @@ async def test_the_server_ends_the_runs_it_holds_before_uvicorn_drains(monkeypat
     waiting on Jamf would still hold the process until the Mac shell's kill."""
     order: list[str] = []
 
-    async def stop(*, last: bool = False) -> int:
+    async def stop() -> int:
         order.append("runs")
         return 0
 
@@ -90,7 +91,7 @@ async def test_a_stop_that_fails_still_lets_the_server_shut_down(
 ) -> None:
     drained: list[bool] = []
 
-    async def stop(*, last: bool = False) -> int:
+    async def stop() -> int:
         raise RuntimeError("the database went first")
 
     async def drain(self, sockets=None) -> None:
@@ -185,6 +186,106 @@ async def test_a_cancellation_that_is_not_the_stops_still_escapes() -> None:
     sweeping.cancel()
     with pytest.raises(asyncio.CancelledError):
         await sweeping
+
+
+@pytest.mark.parametrize("another", ["none", "before the stop's", "between its two", "after both"])
+async def test_a_task_cancelled_twice_by_the_stop_reports_only_another_cancellation(
+    monkeypatch: pytest.MonkeyPatch, another: str
+) -> None:
+    """The process stops twice, and a task that outlasts the first call's wait is cancelled by both."""
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    @runs.ends_at_stop
+    async def stubborn() -> None:
+        async with runs.entered(_run()):
+            reached.set()
+            await runs._whole(release.wait())  # as the commit that starts a run is waited for
+
+    holding = asyncio.create_task(stubborn())
+    await reached.wait()
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
+    for now in ("before the stop's", "between its two", "after both"):
+        if another == now:
+            holding.cancel()
+            await asyncio.sleep(0)
+        if now != "after both":
+            await runs.stop_held_runs()
+    release.set()
+    await asyncio.wait({holding}, timeout=5)
+    assert holding.done() and holding.cancelled() is (another != "none")
+
+
+async def test_only_what_the_schedulers_shutdown_cancels_is_counted_as_the_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three tasks outlast the stop. It cancels one, and somebody else the others, before it and after."""
+    release = {name: asyncio.Event() for name in ("cancelled", "before", "after")}
+
+    @runs.ends_at_stop
+    async def starting(name: str) -> None:
+        async with runs.entered(_run()):
+            await runs._whole(release[name].wait())
+
+    tasks = {name: asyncio.create_task(starting(name)) for name in release}
+    await asyncio.sleep(0.01)
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
+    await runs.stop_held_runs()
+    tasks["before"].cancel()
+    runs.cancel_for_stop(tasks["cancelled"].cancel)
+    tasks["after"].cancel()
+    for event in release.values():
+        event.set()
+    await asyncio.wait(tasks.values(), timeout=5)
+    assert {name for name, task in tasks.items() if task.cancelled()} == {"before", "after"}
+    assert all(task.done() for task in tasks.values())
+
+
+@pytest.mark.parametrize("stops", [1, 2])
+async def test_a_timeout_that_runs_out_as_the_stop_comes_is_not_another_cancellation(
+    monkeypatch: pytest.MonkeyPatch, stops: int
+) -> None:
+    limits: list[asyncio.Timeout] = []
+
+    @runs.ends_at_stop
+    async def reading() -> None:
+        async with runs.entered(_run()), asyncio.timeout(60) as limit:
+            limits.append(limit)
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if stops == 2:
+                    await asyncio.Event().wait()
+                raise
+
+    holding = asyncio.create_task(reading())
+    await asyncio.sleep(0.01)
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
+    limits[0].reschedule(asyncio.get_running_loop().time())
+    await asyncio.sleep(0)
+    assert holding.cancelling() == 1, "the timeout's, and the task has yet to hear of it"
+    for _ in range(stops):
+        assert not holding.done()
+        await runs.stop_held_runs()
+    assert holding.done() and not holding.cancelled() and holding.exception() is None
+
+
+async def test_a_commit_that_fails_after_the_stop_cancelled_its_task_is_said_once(caplog: pytest.LogCaptureFixture) -> None:
+    """By this line, and not by asyncio's "exception was never retrieved", which names nothing to check."""
+    reached, answer = asyncio.Event(), asyncio.Event()
+
+    async def commit() -> None:
+        reached.set()
+        await answer.wait()
+        raise ConnectionError("the database went first")
+
+    starting = asyncio.create_task(runs._whole(commit()))
+    await reached.wait()
+    starting.cancel()
+    await asyncio.sleep(0)
+    answer.set()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    gc.collect()
+    [record] = caplog.records
+    assert record.getMessage().startswith("stopping: the commit that starts a run failed.") and record.exc_info
 
 
 async def test_a_run_entered_while_the_process_stops_ends_before_its_work() -> None:

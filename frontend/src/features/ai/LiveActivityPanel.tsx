@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Heading } from "@/components/Heading";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/i18n/LocaleContext";
 import { formats, getLiveActivity, readFailure, type LiveActivity } from "./activity";
@@ -48,7 +49,7 @@ export function LiveActivityPanel() {
   const incomplete = !data?.windowComplete || !!data.coverage.recordingDegradedSince;
   return <section aria-labelledby="live-workload-title" className="space-y-4 rounded-xl border bg-card p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 id="live-workload-title" className="text-lg font-semibold">{c.live.title}</h2>
+      <div><Heading level={2} id="live-workload-title" className="text-lg font-semibold">{c.live.title}</Heading>
         <p className="text-sm text-muted-foreground">{c.live.intro}</p></div>
       <Button variant="outline" size="sm" onClick={() => setRefresh(value => value + 1)}>{c.live.refresh}</Button>
     </div>

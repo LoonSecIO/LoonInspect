@@ -924,7 +924,7 @@ exchange. Once usable intelligence is available, the assessment banner shows its
 An individual build outside that corpus still has unknown exposure.
 
 Installations that enable the separate paid preview can receive updates with sharing off.
-**Settings › Intelligence Access** shows activation, refresh status and the selected corpus.
+**Settings › Data Sharing › Intelligence Access** shows activation, refresh status and the selected corpus.
 See [missing or old assessments](troubleshooting.md#5-applications-say-not-assessed-or-the-vulnerability-date-is-old)
 or the [paid preview troubleshooting steps](troubleshooting.md#paid-intelligence-preview-622).
 
@@ -1039,8 +1039,8 @@ block each other.
 The separate default-off paid client acquires and selects releases through the
 #621 tenant path. It never derives authorization from upload consent or per-MDM
 license fields. Expired paid access stops new delivery, not local assessment of a
-release already acquired by that tenant. Settings › Intelligence Access (its own page
-since #642; Data sharing links to it) carries activation, refresh, credential rotation
+release already acquired by that tenant. Settings › Data Sharing › Intelligence Access (a page of its own
+from #642 until #1396, and since then that page's last section) carries activation, refresh, credential rotation
 and local disconnect when the pilot flags are enabled. The [operator steps](troubleshooting.md#paid-intelligence-preview-622)
 explain source freshness versus refresh success and the remaining receipt/privacy
 release gates. Default v1.x consent gating is unchanged outside these flags.

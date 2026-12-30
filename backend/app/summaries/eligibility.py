@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.providers import HostReach, Provider, Wire, apple_model_refused
+from app.ai.providers import BUILTIN_APPLE, HostReach, Provider, Wire, apple_model_refused
 from app.api.ai import judged_endpoint
 from app.core import apple_requirements
 from app.core.ai import ai_features_enabled
@@ -35,11 +35,13 @@ class Target:
     base: str
     destination: str
     host: str | None
-    connect_ip: str
+    connect_ip: str | None
 
     @property
     def address(self) -> tuple[str, int]:
         # An alias, provider name or different path on the same socket is not capacity.
+        if self.base == BUILTIN_APPLE:
+            return BUILTIN_APPLE, 0
         url = urlsplit(self.base)
         ip = ip_address(self.connect_ip)
         if isinstance(ip, IPv6Address) and ip.ipv4_mapped:
@@ -53,6 +55,8 @@ def _unresolved(exc: ValueError) -> bool:
 
 
 async def name_is_down(url: str) -> bool:
+    if url == BUILTIN_APPLE:
+        return False
     try:
         await pinned_address(url)
     except ValueError as exc:
@@ -74,7 +78,7 @@ async def _target(config: SavedConfig, held: Target | None = None) -> Target | N
         if urlsplit(base).port == 0:
             return None
         try:
-            connect_ip = await pinned_address(base)
+            connect_ip = None if base == BUILTIN_APPLE else await pinned_address(base)
         except ValueError as exc:
             # A failed lookup names no other address. A call in progress stays pinned to the
             # private one checked when it was reserved, as long as its card is unedited.

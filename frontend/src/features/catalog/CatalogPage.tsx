@@ -66,7 +66,7 @@ export function CatalogPage() {
   const scope = params.get("deviceScope") ?? JSON.stringify(defaultScope);
   if (params.get("plan")) return <Navigate replace to={patchPlanHref(params)} />;
   return <div className="space-y-4">
-    <DeviceScopeBuilder key={`filter:${scope}`} value={scope} onChange={value => {
+    <DeviceScopeBuilder value={scope} onChange={value => {
       const next = new URLSearchParams(params); next.set("deviceScope", value); next.delete("plan"); setParams(next);
     }} />
     <ScopedCatalog key={`catalog:${scope}`} deviceScope={scope} initialSearch={params.get("q") ?? ""} />

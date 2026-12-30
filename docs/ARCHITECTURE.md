@@ -16,9 +16,10 @@ a second MDM plugs into.
    changing it is an ordinary write and six containers behave like one.
 3. **The minute tick claims.** `collections_tick` asks the database which collections are
    due; `app.mdm.collections.claim_due` claims each with one conditional UPDATE
-   (`WHERE next_due_at <= now`) that advances `next_due_at`. Two processes both issue it;
-   one changes a row and runs it, the other changes nothing and moves on. A collection
-   whose connection is inactive is claimed and marked skipped, never run.
+   (`WHERE next_due_at <= now`) that advances `next_due_at`, when its turn comes and in the
+   transaction that takes its run (4). Of two processes, one gets the run and the other moves
+   on; and one that has not started when the server stops stays due. A collection whose
+   connection is inactive is claimed and marked skipped, never run.
 4. **The run row is the mutex.** Acquiring a run *is* taking the lock: an INSERT against
    the partial unique index `uq_run_active_lock` on
    `(tenant_id, mdm_connection_id, lock_class)` where the run is `running` and its lock

@@ -387,7 +387,10 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         article = "a" if payload.provider is MdmProvider.jamf else "an"
         return MdmConnectionTestResult(success=False, message=f"Enter {article} {noun} to test.")
 
-    user_agent_override = payload.user_agent_override or (existing.user_agent_override if existing else None)
+    # Omission lets older clients reuse the saved value. Explicit null or empty clears it for this test only.
+    user_agent_override = payload.user_agent_override or None
+    if existing is not None and "user_agent_override" not in payload.model_fields_set:
+        user_agent_override = existing.user_agent_override
     # The sentence, the detail and the audit reason for each failure are the MDM's own (app.mdm.factory.check_connection).
     check = await check_connection(payload.provider, base_url, supplied, user_agent_override)
     if not check.success:
@@ -717,15 +720,11 @@ async def _run_connection_sync(connection_id: int, actor: Actor, tenant_id: uuid
                 try:
                     result = await run_enabled_collections(db, connection, trigger=TRIGGER_MANUAL, run=run)
                 except RunReclaimed:
-                    # Already handled where it was detected: the reclaim closed the
-                    # run, run_one_collection recorded the abort on the collection row,
-                    # and any remaining sweeps were abandoned with it. Nothing to
-                    # finish — the row's verdict is the reclaim's — and nothing to
-                    # re-raise: a reclaimed run is an understood outcome, not a crash
-                    # for the task machinery to report.
+                    # The run already has its final verdict. A worker can discover
+                    # that before creating defaults or during any of its sweeps.
                     await db.rollback()
                     logger.warning(
-                        "manual sync aborted: its run was reclaimed mid-flight",
+                        "manual sync stopped: the run had already been reclaimed",
                         extra={"connection_id": connection_id, "job_id": str(job_id)},
                     )
                     return

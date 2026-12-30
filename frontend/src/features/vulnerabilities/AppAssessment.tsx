@@ -228,7 +228,7 @@ export function CorpusBanner({ corpusAsOf, t, locale, cutoff }: { corpusAsOf: st
             {canReadSettings && <Link className="underline" to="/settings/data-sharing">{t.nav.dataSharing}</Link>}
             <p>{copy.whyNoSwitch}</p>
             {paidPreview && canReadSettings && <p>{copy.paidAccess}{" "}
-              <Link className="underline" to="/settings/intelligence-access">{t.nav.intelligenceAccess}</Link>
+              <Link className="underline" to="/settings/data-sharing#intelligence-access">{t.nav.intelligenceAccess}</Link>
             </p>}
             <p>
               <ExternalLink href={VULNERABILITIES_ACCESS_GUIDE}>{copy.whyLink}</ExternalLink>

@@ -66,7 +66,7 @@ export function SubmissionView({ named, findings = [], state, copy, dispatch, on
         {sent && <div role="status" className="space-y-1 text-sm">
           <p className="font-medium">{copy.state(sent.state)}</p>
           {sent.lastError && <p className="text-destructive">{sent.lastError}</p>}
-          <Link to="/settings/intelligence-access" className="underline underline-offset-4">{copy.follow}</Link></div>}
+          <Link to="/settings/data-sharing#intelligence-access" className="underline underline-offset-4">{copy.follow}</Link></div>}
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>{copy.close}</Button>
           {(sent?.state ?? "pending") === "pending" && <Button disabled={!canSend(state, body)} onClick={onSend}>{copy.send}</Button>}

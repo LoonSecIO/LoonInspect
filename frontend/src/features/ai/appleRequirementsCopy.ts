@@ -1,3 +1,4 @@
+import { builtInAppleRequirements } from "./builtInAppleRequirements";
 // The Apple card's Requirements block (#1185): every word an administrator reads there, in both
 // languages, in one place. The server sends each check's verdict as a code
 // (backend/app/core/apple_requirements.py) and the page chooses the line. The one piece of server
@@ -163,6 +164,8 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
     `LoonInspect konnte das Kontextfenster nicht messen: ${reason} Prüfen Sie, ob fm serve auf dem Mac läuft, wählen Sie „Modelle laden“, um zu sehen, ob es antwortet, und wählen Sie dann „Voraussetzungen prüfen“.`
 };
 
-export function appleRequirementsCopy(locale: Locale): AppleRequirementsCopy {
-  return locale === "de" ? appleRequirementsGerman : appleRequirementsEnglish;
+export function appleRequirementsCopy(locale: Locale, builtIn = false): AppleRequirementsCopy {
+  const de = locale === "de";
+  const copy = de ? appleRequirementsGerman : appleRequirementsEnglish;
+  return builtIn ? builtInAppleRequirements(copy, de) : copy;
 }

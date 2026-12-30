@@ -4,6 +4,11 @@
       "AIConfigIn": {
         "description": "A card's Save. The provider is the path.",
         "properties": {
+          "allowAsk": {
+            "default": false,
+            "title": "Allowask",
+            "type": "boolean"
+          },
           "apiKey": {
             "anyOf": [
               {
@@ -25,6 +30,19 @@
             "default": false,
             "title": "Clearkey",
             "type": "boolean"
+          },
+          "expectedUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send the original updatedAt, or null to create only. Omission keeps the legacy unconditional write.",
+            "title": "Expectedupdatedat"
           },
           "hostReach": {
             "anyOf": [
@@ -120,6 +138,11 @@
       },
       "AIConfigOut": {
         "properties": {
+          "allowAsk": {
+            "default": false,
+            "title": "Allowask",
+            "type": "boolean"
+          },
           "baseUrl": {
             "title": "Baseurl",
             "type": "string"
@@ -346,6 +369,18 @@
           },
           "provider": {
             "$ref": "#/components/schemas/Provider"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -490,6 +525,18 @@
               }
             ],
             "title": "Reasoningeffort"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -10274,6 +10321,18 @@
           },
           "provider": {
             "$ref": "#/components/schemas/Provider"
+          },
+          "savedKeyUpdatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Savedkeyupdatedat"
           }
         },
         "required": [
@@ -13129,6 +13188,13 @@
       },
       "ProvidersOut": {
         "properties": {
+          "askFields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Askfields",
+            "type": "array"
+          },
           "entries": {
             "items": {
               "$ref": "#/components/schemas/ProviderEntryOut"
@@ -13152,6 +13218,7 @@
           }
         },
         "required": [
+          "askFields",
           "entries",
           "reaches",
           "reasoningEfforts"
@@ -14142,6 +14209,28 @@
           "slots"
         ],
         "title": "Selection",
+        "type": "object"
+      },
+      "SendExchangeIn": {
+        "additionalProperties": false,
+        "description": "The tier and exclusions the administrator confirmed on the page.",
+        "properties": {
+          "excludeGlobs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excludeglobs",
+            "type": "array"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/SharingTier"
+          }
+        },
+        "required": [
+          "excludeGlobs",
+          "tier"
+        ],
+        "title": "SendExchangeIn",
         "type": "object"
       },
       "SendExchangeOut": {
@@ -22938,6 +23027,22 @@
           },
           {
             "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Family"
+            }
+          },
+          {
+            "in": "query",
             "name": "eligibility",
             "required": false,
             "schema": {
@@ -24611,6 +24716,23 @@
             "schema": {
               "$ref": "#/components/schemas/Provider"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Updated-At",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Updated-At"
+            }
           }
         ],
         "responses": {
@@ -25265,8 +25387,25 @@
     },
     "/api/system/data-sharing/send": {
       "post": {
-        "description": "Send now (#408): this organization's exchange, immediately, through the code path\nthe daily one uses, answered with the share-log row it wrote \u2014 the preview shows the\nfuture, this shows what just left.\n\nSYSTEM_WRITE, like the tier and the UUID reset: sending off the box is an\nadministrator's decision, while seeing what would go stays SYSTEM_READ. A failed\nexchange is still a 200 \u2014 the row is the answer and its `error` says what went wrong.\nA 409 is a refusal before anything was attempted (the environment override, an off\ntier, an exchange already running), with the sentence as its `detail`.",
+        "description": "Send now (#408): this organization's exchange, immediately, through the code path\nthe daily one uses, answered with the share-log row it wrote \u2014 the preview shows the\nfuture, this shows what just left.\n\nSYSTEM_WRITE, like the tier and the UUID reset: sending off the box is an\nadministrator's decision, while seeing what would go stays SYSTEM_READ. A failed\nexchange is still a 200 \u2014 the row is the answer and its `error` says what went wrong.\nA 409 is a refusal before anything was attempted (the environment override, an off\ntier, an exchange already running or a change to the supplied tier or exclusions).\nThe optional request body checks the saved settings without changing them.",
         "operationId": "send_exchange_api_system_data_sharing_send_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SendExchangeIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Expected"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -25277,6 +25416,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Send Exchange",
@@ -25287,7 +25436,7 @@
     },
     "/api/system/intelligence": {
       "get": {
-        "description": "The panel's state, and what lists Settings > Intelligence Access (#706): `enabled`, the paid preview;\n`receipts`; or `casesToWithdraw`. Only an administrator withdraws a case (every submissions route needs\nSYSTEM_WRITE), so for any other reader that one is false and nothing is asked.",
+        "description": "The panel's state, and one of three things that each draw the Intelligence Access section of Settings >\nData Sharing (#706, #1396): `enabled`, the paid preview; `receipts`; or `casesToWithdraw`. Only an administrator\nwithdraws a case (every submissions route needs SYSTEM_WRITE), so for any other reader that one is false and\nnothing is asked. The other two are the section's own address, and `participation` on\n`GET /api/system/data-sharing` reporting receipts on, a held receipt or a withdrawal that waits.",
         "operationId": "access_status_api_system_intelligence_get",
         "responses": {
           "200": {

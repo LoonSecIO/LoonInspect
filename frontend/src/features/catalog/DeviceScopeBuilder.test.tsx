@@ -368,7 +368,10 @@ describe("the device filter editor in German (#1163)", () => {
     expect(within(result).getByText("1.234 Macs entsprachen dem Vorschlag, als er erstellt wurde.")).toBeTruthy();
     expect(within(result).getByText("Vorgeschlagenes JSON")).toBeTruthy();
     expect(within(result).getByText("ollama · Qwen · Prüfung erforderlich")).toBeTruthy();
-    fireEvent.click(within(result).getByRole("button", { name: "Vorschlag in den Editor laden" }));
+    const load = within(result).getByRole("button", { name: "Vorschlag in den Editor laden" });
+    load.focus();
+    fireEvent.click(load);
+    expect(document.activeElement).toBe(document.querySelector("[data-device-builder]"));
     expect(screen.getByRole("status").textContent).toBe("KI-Vorschlag als Entwurf geladen. Prüfen Sie den Gerätefilter und wenden Sie ihn an, wenn Sie so weit sind.");
   });
 
@@ -384,9 +387,12 @@ describe("the device filter editor in German (#1163)", () => {
   ] as const)("says why AI is unavailable in the plan's own sentence (%s, %s)", async (locale, reason, line) => {
     answer({ ai: { available: false, reason, providers: [] } });
     setup(locale);
-    const link = await screen.findByRole("link", { name: locale === "de" ? "KI-Einstellungen" : "AI settings" });
-    expect(link.getAttribute("href")).toBe("/settings/ai");
-    expect(link.parentElement!.textContent).toBe(line);
+    // The settings link is already present while the availability request is pending.
+    await waitFor(() => {
+      const link = screen.getByRole("link", { name: locale === "de" ? "KI-Einstellungen" : "AI settings" });
+      expect(link.getAttribute("href")).toBe("/settings/ai");
+      expect(link.parentElement!.textContent).toBe(line);
+    });
   });
 
   it("says it is checking the AI services, and that they could not be reached, in each language", async () => {
@@ -457,4 +463,74 @@ describe("the device filter editor in German (#1163)", () => {
     expect(english.filter(([, text], i) => text === german[i][1]).map(([path]) => path)).toEqual([]);
     expect([...english, ...german].filter(([, text]) => !text.trim()).map(([path]) => path)).toEqual([]);
   });
+});
+
+it("keeps focus on the surviving group when a rule or group changes position", async () => {
+  setup();
+  await screen.findByText(/42 current Macs/);
+  const root = document.querySelector("fieldset")!;
+  const match = root.querySelector("legend select");
+  const press = (name: string) => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  };
+  press("Add condition");
+  press("Add group");
+  press("Remove condition 1");
+  expect(document.activeElement).toBe(match);
+  press("Remove group 1");
+  expect(document.activeElement).toBe(match);
+});
+
+it("keeps Add focusable at the limit and ignores further presses", async () => {
+  const value = JSON.stringify({ ...defaultScope, rules: Array.from({ length: 19 }, () => newRule("managed")) });
+  render(<MemoryRouter><LocaleProvider><DeviceScopeBuilder value={value} onChange={vi.fn()} /></LocaleProvider></MemoryRouter>);
+  await screen.findByText(/42 current Macs/);
+  const add = screen.getByRole("button", { name: "Add condition" });
+  add.focus();
+  fireEvent.click(add);
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(add);
+  fireEvent.click(add);
+  fireEvent.click(screen.getByRole("button", { name: "Add group" }));
+  expect(screen.getAllByRole("button", { name: /Remove condition/ })).toHaveLength(20);
+});
+
+it.each(["en", "de"] as const)("keeps the keyboard on the editor across URL changes in %s", async locale => {
+  localStorage.setItem("locale", locale);
+  const copy = scopeEditorCopy[locale];
+  const update = vi.fn();
+  const page = (value: string) => <MemoryRouter><LocaleProvider>
+    <DeviceScopeBuilder value={value} onChange={update} />
+  </LocaleProvider></MemoryRouter>;
+  const { rerender } = render(page("{}"));
+  await screen.findByText(copy.matching(42));
+  const box = document.querySelector("[data-device-builder]")!;
+  fireEvent.click(screen.getByRole("button", { name: copy.addGroup }));
+  for (const name of [copy.apply, copy.clear]) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+    rerender(page(update.mock.calls.at(-1)![0]));
+    await screen.findByText(copy.matching(42));
+    expect(document.activeElement).toBe(box);
+    expect(box.isConnected).toBe(true);
+  }
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: copy.removeNamed("1") })).toBeNull();
+});
+
+it("keeps Add group focusable at ten groups without adding an eleventh", async () => {
+  const value = JSON.stringify({ ...defaultScope, rules: Array.from({ length: 8 },
+    () => ({ match: "any", rules: [newRule("managed")] })) });
+  render(<MemoryRouter><LocaleProvider><DeviceScopeBuilder value={value} onChange={vi.fn()} /></LocaleProvider></MemoryRouter>);
+  await screen.findByText(/42 current Macs/);
+  const add = screen.getAllByRole("button", { name: "Add group" }).at(-1)!;
+  add.focus();
+  fireEvent.click(add);
+  expect(add.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(add);
+  expect(document.activeElement).toBe(add);
+  expect(screen.getAllByRole("button", { name: /^Remove group / })).toHaveLength(9);
 });

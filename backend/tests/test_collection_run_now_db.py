@@ -201,6 +201,33 @@ async def test_a_collection_deleted_under_its_job_still_closes_the_run(db, colle
     assert await active_run(db, connection.id, LOCK_DEVICE_SWEEP) is None, "the lock is free for the next run"
 
 
+@pytest.mark.parametrize("kind", ["device_sweep", "recent_activity"])
+async def test_a_poll_deleted_before_its_run_begins_is_not_taken_for_a_full_sweep(
+    admin, db, collections, monkeypatch, kind
+) -> None:
+    """A full sweep that failed is a point in the fleet's history. The run says which it was: its collection cannot any more."""
+    from app.api import collections as api
+    from app.models.schema import Collection, PostureSnapshot, Run
+
+    _, collection_id, _ = collections
+    (await db.get(Collection, collection_id)).kind = kind
+    await db.commit()
+    task = api._run_collection_task
+
+    async def after_its_deletion(*args) -> None:
+        await db.execute(delete(Collection).where(Collection.id == collection_id))
+        await db.commit()
+        await task(*args)
+
+    monkeypatch.setattr(api, "_run_collection_task", after_its_deletion)
+    accepted = await admin.post(f"/api/mdm/collections/{collection_id}/run")
+    assert accepted.status_code == 202, accepted.text
+    job_id = uuidlib.UUID(accepted.json()["jobId"])
+    assert "deleted" in await db.scalar(select(Run.error).where(Run.id == job_id))
+    points = await db.scalar(select(func.count(PostureSnapshot.id)).where(PostureSnapshot.full_sweep_run_id == job_id))
+    assert bool(points) is (kind == "device_sweep")
+
+
 async def test_a_held_lock_answers_with_the_holder_and_queues_nothing(admin, db, collections) -> None:
     """No `jamf` fixture here on purpose: a second run would have to reach Jamf, and
     there is nothing for it to reach."""

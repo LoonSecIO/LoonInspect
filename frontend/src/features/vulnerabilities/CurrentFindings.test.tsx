@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
+import { ApiError, apiRequest } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { listCatalog } from "@/features/catalog/api";
 import { listApplications } from "@/features/devices/applicationsApi";
@@ -64,4 +64,33 @@ it.each(["en", "de"] as const)("keeps the date, filters, ID lookup and coverage 
   expect(screen.getByText(copy.lookupNvdNotice)).toBeTruthy();
   expect(screen.getByText(short.noHistory).closest("summary")).toBeTruthy();
   expect(screen.getByText(short.empty)).toBeTruthy();
+});
+
+it("announces a shared refusal only once even when the device filter editor is open", async () => {
+  const reason = "The device filter is invalid. Check each condition or clear the filter and try again.";
+  useAuthStore.setState({ user: { id: "u", displayName: "A", email: "a@example.test", permissions: ["device:read"], roles: [],
+    tenant: null, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false } });
+  vi.mocked(listCatalog).mockImplementation(async (query = {}) => {
+    if (query.deviceScope) throw new ApiError(422, reason);
+    return { items: [], total: 0, page: 1, pageSize: 10, corpusAsOf: "2026-12-01", corpusRelease: null, vulnJudged: true, summary: null };
+  });
+  vi.mocked(listApplications).mockImplementation(async query => {
+    if (query?.deviceScope) throw new ApiError(422, reason);
+    return { items: [], total: 0, page: 1, pageSize: 10, corpusAsOf: "2026-12-01", corpusRelease: null };
+  });
+  vi.mocked(apiRequest).mockImplementation(async path => {
+    if (!path.includes("scope-options")) return { available: false, providers: [], reason: null };
+    if (path.includes("managed")) throw new ApiError(422, reason);
+    return { devices: 42, connections: [], groups: [], attributes: [] };
+  });
+  render(<LocaleProvider><MemoryRouter><VulnerabilitiesPage /></MemoryRouter></LocaleProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: findingsCopy.en.macsAll }));
+  await screen.findByText(/42 current Macs/);
+  fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply device filter" }));
+  await screen.findByText(reason);
+  await screen.findByRole("button", { name: findingsCopy.en.macsFiltered, expanded: true });
+  await waitFor(() => expect(vi.mocked(listApplications).mock.lastCall?.[0]?.deviceScope).toContain("managed"));
+  expect(screen.getAllByText(reason)).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toBe(reason);
 });

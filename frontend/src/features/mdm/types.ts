@@ -90,7 +90,7 @@ export interface MdmConnectionTestInput {
   clientSecret?: string;
   /** Any other provider's fields, keyed as `credentialFields` names them. */
   credentials?: Record<string, string>;
-  userAgentOverride?: string;
+  userAgentOverride?: string | null;
 }
 
 export interface MdmConnectionTestResult {

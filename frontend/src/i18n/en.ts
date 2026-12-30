@@ -75,27 +75,31 @@ export const en = {
   fleetPlanning: fleetPlanningEnglish,
   fleetDetail: fleetDetailEnglish,
   intelligence: {
-    title: "Intelligence access", description: "Paid access works without sharing inventory. Activation never changes your sharing choice.",
-    pageDescription: "How this instance keeps vulnerability intelligence current. Paid access and community sharing are separate routes; neither turns the other on or off, and held intelligence stays usable when updates stop.",
-    paidTitle: "Paid access",
-    notEnabled: "Paid access is not enabled in this instance's configuration.",
+    title: "Intelligence access", description: "A paid or complimentary license lets you download the vulnerability feed with inventory sharing off. Activation leaves your current sharing choice unchanged.",
+    pageDescription: "Keep vulnerability data current with a license or community contributions. Downloaded data stays available when updates stop.",
+    paidTitle: "Vulnerability feed license",
+    notEnabled: "Feed licenses are disabled here. Ask the instance administrator to check INTELLIGENCE_ACCESS, VULN_RELEASE_RETENTION and VULN_TENANT_SELECTION.",
     // Data sharing's link to this page names the routes on here (#706).
     pointer: {
-      paid: "Paid intelligence access has its own page:",
-      receipts: "Contribution receipts, which a consenting exchange earns, have their own page:",
-      both: "Paid intelligence access and contribution receipts have their own page:"
+      paid: "Feed licenses have their own section, last on this page:",
+      receipts: "Contribution receipts, which a consenting exchange earns, have their own section, last on this page:",
+      both: "Feed licenses and contribution receipts have their own section, last on this page:"
     },
     state: "Last reported access", credential: "Stored credential", present: "Present (redacted)", none: "Not available",
-    until: "Updates authorized until", attempt: "Last update attempt", refresh: "Last completed paid refresh",
+    until: "Updates authorized until", attempt: "Last update attempt", refresh: "Last completed feed refresh",
     source: "Selected source as of", selected: "Selected corpus", activation: "One-time activation secret",
-    activate: "Activate and refresh", refreshNow: "Refresh now", rotate: "Rotate credential", disconnect: "Stop paid updates locally",
+    activationHelp: "Paste the one-time secret or the contents of the license JSON file from Support. Only the secret is submitted. Activate within seven days of issue.",
+    invalidFile: "This file has no valid activation secret. Paste the original license JSON or the one-time secret from Support.",
+    activate: "Activate and refresh", refreshNow: "Refresh now", rotate: "Rotate credential", disconnect: "Stop licensed updates locally",
     freshness: "A recent refresh does not prove the publisher's data is current. Unknown applications are not clean; held assessments remain usable when updates stop.",
-    disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the paid bearer credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
-    recovery: "Stopping locally keeps downloaded intelligence and does not cancel your purchase. A lost activation or rotation response may require a new activation from support.",
+    disclosure: "Activation sends only the activation secret and protocol/client version. Refresh sends the license credential (hidden here), protocol/client version and stable channel. No inventory, counts, submission UUID or MDM license is sent. The service sees network connection metadata.",
+    recovery: "Stopping locally keeps downloaded intelligence and does not cancel the license. A lost activation or rotation response may require a new activation from support.",
     loadFailed: "Intelligence access could not be loaded. Reload or contact support.", failed: "The access operation failed. Retry or contact support.",
-    states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", cancelled: "Cancelled; paid term remains",
+    // #1396: this page sent an exchange after the status above was read, or may have, and the panel does not read again for it.
+    sentSince: "Since the status above was read, Send now on this page sent an exchange, or got no readable answer to one, and an exchange can select another corpus. The selected corpus and its source date shown here may be the ones before it. Reload the page to read them again.",
+    states: { not_activated: "Not activated", paid: "Paid", trial: "Trial", complimentary: "Complimentary", cancelled: "Cancelled, current term remains",
       grace: "Renewal grace", extended: "Staff extension", expired: "Expired", revoked: "Revoked",
-      credential_invalid: "Credential invalid or retired", disconnected: "Paid updates stopped locally", unknown: "Unknown" },
+      credential_invalid: "Credential invalid or retired", disconnected: "Licensed updates stopped locally", unknown: "Unknown" },
     // #622: the contribution route beside paid access. Presence, dates and progress; never the receipt itself.
     contribution: {
       title: "Community contribution",
@@ -125,7 +129,7 @@ export const en = {
     }
   },
   submissionCases: {
-    // #623: Settings › Intelligence Access, the organization's cases; the dialog's words are `submissions`.
+    // #623: Settings › Data Sharing › Intelligence Access, the organization's cases; the dialog's words are `submissions`.
     // #687: the list's scope is this organization; "this instance" only where the instance itself acts (what it clears, the answer it gave).
     title: "Coverage requests and match reports",
     description: "Cases this organization sent with Request coverage or Report an incorrect match, newest first. Private to this organization: only its administrators see them, and the key each case travels under is never shown.",
@@ -161,7 +165,7 @@ export const en = {
     sharing: {
       // Sharing describes uploads; paid intelligence is a separate opt-in surface (#622).
       pageDescription:
-        "These controls govern community inventory contributions. A consenting exchange may return vulnerability intelligence. Paid intelligence access, where enabled, is separate, has its own page, and does not require sharing.",
+        "These controls govern community inventory contributions. A consenting exchange may return vulnerability intelligence. Paid intelligence access, where enabled, is separate, has its own section at the end of this page, and does not require sharing.",
       envLocked:
         "COMMUNITY_SHARING=false is set in the environment — the .env file beside docker-compose.yml. Nothing is shared while it is set, whatever is chosen below. A choice made here is recorded and takes effect once that line is removed and the container restarted (docker compose up -d).",
       readOnlyRole:
@@ -176,7 +180,7 @@ export const en = {
         "Daily pseudonymous inventory keys with install counts. Never answers requests for app names — contributes prevalence signal only.",
       tierOff: "Off",
       tierOffHelp:
-        "Stops community inventory uploads. Paid access, when enabled, is managed separately above.",
+        "Stops community inventory uploads. Paid access, when enabled, is managed separately, in the last section of this page.",
       disclosureHeading: "What is shared",
       disclosureShared:
         "Shared daily, per tenant: content-hash keys of installed applications with install counts, OS version-and-build tuples, hardware model-and-architecture tuples, the pseudonymous submission ID below, and this container's build version. Counts are summed across devices before anything leaves — never per-device rows.",
@@ -203,10 +207,27 @@ export const en = {
       sendBlockedOff: "Sharing is off, so there is nothing to send. Choose a tier under Participation first.",
       sendRequestFailed:
         "The exchange could not be started. Reload the page and try again; if it keeps failing, docker compose logs app says why.",
+      // #1396: no answer, one that could not be read, or a 5xx. The exchange may have run all the same, or still be at work.
+      sendOutcomeUnknown:
+        "No answer that could be read came back, so whether the exchange was sent is not known, and it may still be running. Download (NDJSON) under Share log lists each attempt with its time, trigger, outcome and error. A row alone does not mean an upload was tried: an attempt whose payload is null stopped before one. An exchange can still be at work after its row appears. Check docker compose logs app for a matching entry, if there is one.",
+      // #1396: an exchange is built from what the instance holds, so Send now waits until the page knows what that is.
+      sendWaitsExclusions: "Send now waits until the exclusions in the box are saved, so that nothing they cover is sent.",
+      sendWaitsStatus: "Send now waits until this page has confirmed what this instance holds.",
+      // #1396: a save with no answer can still be carried out, after the page has read the status again.
+      sendWaitsUnanswered:
+        "This page has no answer to a change made here, so this instance may still carry it out, over what is shown. Send now stays off until the page is reloaded. Wait a few minutes before you reload, then check the tier and the exclusions before you send.",
+      exclusionsUnsaved: "These exclusions are not saved, so they do not apply yet. They are saved when you leave the box.",
+      exclusionsSave: "Save the exclusions",
+      statusUnconfirmed:
+        "This page could not read what this instance holds after the last change or exchange. The choices shown here may be out of date, and sharing may be on. Read the status again, or choose a tier to set it.",
+      statusReadAgain: "Read again",
       resultSent: (when: string, host: string) =>
         `Sent to ${host} at ${when}. This is the row the exchange wrote to the share log: the payload below is what left, not a preview.`,
       resultFailed: (when: string, host: string) =>
         `Failed at ${when} — ${host} accepted nothing. This is the row the exchange wrote to the share log; the payload below is what it tried to send.`,
+      // A withdrawal that still waits holds the upload back (#622): the row has a reason and no payload.
+      resultHeld: (when: string) =>
+        `Not uploaded: the attempt at ${when} stopped before it tried an upload, for the reason below. It wrote a row to the share log, with no payload.`,
       identityHeading: "Submission identity",
       identityHelp:
         "The random ID that lets LoonSec replace this tenant's previous snapshot instead of counting it twice. Resetting it severs the link to everything sent before.",
@@ -313,13 +334,14 @@ export const en = {
         loadFailed: "Could not load promoted applications."
       },
       logHeading: "Share log",
-      logHelp: "Every exchange attempt, with the verbatim payload the run assembled — byte-accurate history of what left this instance. A row marked revealsShed sent everything in its payload except the reveals. A row with tier ai is an AI call, naming the feature, the model asked for and the fields that left, never their contents; one naming fields but no model was written before the model was recorded. Retained for 90 days.",
+      logHelp: "Every exchange attempt, with the verbatim payload the run assembled — byte-accurate history of what left this instance. An attempt whose payload is null uploaded nothing: its outcome and error say what stopped it. A row marked revealsShed sent everything in its payload except the reveals. A row with tier ai is an AI call, naming the feature, the model asked for and the fields that left, never their contents; one naming fields but no model was written before the model was recorded. Retained for 90 days.",
       downloadLog: "Download (NDJSON)",
       loadFailed: "Could not load data-sharing settings.",
       saveFailed: "Could not save. Check your permissions and try again."
     }
   },
   common: {
+    copyFailed: "The browser could not copy this value. Select the text and copy it manually.",
     // The tenant switcher (#36): hidden with one membership, a select past one.
     actingTenant: "Acting for tenant",
     switchTenantFailed: "Could not switch tenant. This account may no longer hold a membership there.",
@@ -704,7 +726,8 @@ export const en = {
       "Could not read the queue depth — the held and dead-letter counts are missing, not zero. Reload, or call GET /api/outbox directly.",
     loading: "Loading destinations…",
     empty: "No destinations configured yet.",
-    errorLoading: "Could not load destinations.",
+    errorLoading: "Destinations could not be read. Any rows shown may be out of date. Check that LoonInspect is running and try again.",
+    retry: "Reload destinations",
     errorCreating: "Could not create the destination.",
     errorUpdating: "Could not update the destination.",
     errorDeleting: "Could not delete the destination."
@@ -1394,7 +1417,7 @@ export const en = {
   devices: {
     inventoryLinks: { attribute: "Open attribute", single: "Find other Macs with this value", match: "Find other Macs with all these values", base: "Open attribute in the current scope without adding a value filter", group: "Open group" },
     exportCsv: "Export CSV",
-    exportCount: (count: number) => `Export CSV (${count} devices)`,
+    exportCount: (count: number) => `Export CSV (${count} device${count === 1 ? "" : "s"})`,
     preparingCsv: "Preparing CSV…",
     csvStarted: "CSV download started.",
     csvFailed: "Could not download the CSV. Check the connection and retry.",
@@ -1949,7 +1972,7 @@ export const en = {
     excluded: (bundleId: string, pattern: string) => `${bundleId} matches “${pattern}” on this organization's data-sharing exclusion list.`,
     override: "Send this one case anyway: a one-time override. The exclusion list stays as it is.",
     permission: "I give permission to send this one case only, for internal investigation and improving the intelligence. Publishing a private app's identity needs separate permission. This changes no ongoing consent and earns no updates.",
-    send: "Send", close: "Close", state: (word: string) => `Case state: ${word}`, follow: "Follow this case under Settings › Intelligence Access.",
+    send: "Send", close: "Close", state: (word: string) => `Case state: ${word}`, follow: "Follow this case under Settings › Data Sharing › Intelligence Access.",
     failed: "The request failed, and this instance gave no reason. Try again: a repeated Send reaches the same open case, never a second one. If it keeps failing, read docker compose logs app.",
     // Report an incorrect match (#623): one finding of a `covered` build, sent with the release that produced it.
     reportMatch: "Report an incorrect match", findingLabel: "The finding that does not apply to this build",
@@ -2424,6 +2447,10 @@ export const en = {
       `Sends the current inventory snapshot of every device on this connection regardless of change — ${devices} device${devices === 1 ? "" : "s"}, about ${megabytes} MB, paced by the outbox. For the events an outage lost after the dead letters were purged; a redrive covers the rest. Nothing is read from ${mdm}.`,
     reEmitDestination: "Send to",
     reEmitEveryDestination: "Every enabled destination",
+    destinationsFailed: "Sending is paused because the destinations could not be read. Check Settings › Destinations, then cancel and reopen Re-emit inventory.",
+    noEnabledDestinations: "No destinations are enabled. Enable the intended destination in Settings › Destinations, then reopen Re-emit inventory.",
+    staleConnections: "These rows may be out of date. Check that LoonInspect is running and reload before editing.",
+    connectionDeleted: (name: string) => `Connection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
     reEmitConfirm: "Re-emit",
     reEmitError: "Could not start the re-emit.",
     // The evidence report (#473). Where an auditor already is: the connection is what the report is *of*,
@@ -2472,6 +2499,10 @@ export const en = {
     add: "Add collection",
     empty: "No collections yet — the defaults are created when a Jamf Pro connection is saved.",
     loading: "Loading collections…",
+    retry: "Reload collections",
+    collectionDeleted: (name: string) => `Collection “${name}” was deleted. Copy any changes you need before you cancel. Check the audit log before adding a replacement.`,
+    sectionsFailed: "Saving is paused because the Jamf sections could not be read. Check that LoonInspect is running, then copy any changes and reopen this form.",
+    noSections: "LoonInspect returned no Jamf sections. A collection of this kind needs at least one section. Check the server version and reopen this form.",
     // A read that failed (#1337), which is never `empty`: the first when there is nothing to
     // show, the second over the rows last read.
     errorLoading:
@@ -2932,6 +2963,7 @@ export const en = {
   },
   ai: {
     explainSettings: {
+      readOnly: "You need the system:write permission to edit these settings.",
       title: "Explain this",
       enable: "Enable Explain this",
       provider: "Saved connection",
@@ -2958,6 +2990,7 @@ export const en = {
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      readOnly: "You need the system:write permission to edit these settings.",
       automatic: "Automatic",
       privateOnly: "Automatic uses only this machine or your private network.",
       bothEligible: "New summaries can use Apple Foundation Models or the OpenAI-compatible service.",
@@ -2971,7 +3004,7 @@ export const en = {
       checkingConnections: "Waiting for saved connections. Reload Settings › AI if they cannot be read.",
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
-      "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change Log to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
+      "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change tracking to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
       "enable": "Enable inventory summaries",
       "provider": "Inventory summary provider",
       "compatible": "OpenAI-compatible",
@@ -3006,6 +3039,9 @@ export const en = {
     description:
       "Connect the model services that LoonInspect's AI features use, and set up inventory summaries and Explain this. This server makes every call, never your browser. An API key is stored encrypted and never shown again.",
     onThisPage: "On this page",
+    // Settings › AI holds three sections since #1396. These are the page's own words around them.
+    sections: "Sections of this page",
+    sectionNoAccess: (section: string) => `You don't have access to ${section}.`,
     parts: {
       "inventory-summaries":
         "Device summaries: a short note on what changed on a Mac, shown in its device history and sent to your SIEM. Turn them on and choose the service here.",
@@ -3027,7 +3063,7 @@ export const en = {
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
     detectionHeading: "Where LoonInspect runs",
     nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
-    nativeAppleHelp: "Start fm serve in this macOS user account and use the system model. LoonInspect sends nothing to an fm serve another account started.",
+    nativeAppleHelp: "Choose the built-in model on this Mac or connect to fm serve.",
     listedModels: "Models from this endpoint",
     chooseListedModel: "Choose a listed model",
     modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",
@@ -3086,6 +3122,16 @@ export const en = {
     appleModelOnly:
       "The Apple card uses only Apple's on-device model, system: Send and Save refuse any other. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the card again with the model system.",
     verifiedContext: "Verified context limit (tokens)",
+    requestTimedOut: "The request timed out.",
+    requestFailed: "The request failed.",
+    needsWrite: "This action requires the system:write permission.",
+    needsFlag: "Enable the ai_features flag on the server.",
+    needsConsent: "Grant consent for AI requests above.",
+    consentUnknown: "Consent could not be confirmed. Reload the page to try again.",
+    needsUrl: "Enter a base URL first.",
+    needsModel: "Enter a model first.",
+    needsPreview: "Run Preview model selection before sending.",
+    invalidLimit: "Enter a whole number from 1 to 2147483647 for the verified context limit or leave it blank.",
     verifiedContextHelp: "Enter the active limit you verified for this base URL, host reach and model. The limit applies when the selected model omits its window.",
     reasoningEffort: "Reasoning effort",
     reasoningDefault: "Endpoint default",
@@ -3128,7 +3174,9 @@ export const en = {
     saveFailed: "Could not update the consent.",
     // Saved cards — what the Changes Prompt bar dials. The key is never read back, so
     // the field says one is there instead of showing it.
-    keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
+    keySaved: "Leave blank to keep the saved key. Tests and model requests use it only at the saved address.",
+    unsavedPill: "Unsaved changes",
+    testedDraft: "This test used settings that were unsaved when you sent it.",
     savedPill: "Saved",
     savedBy: (when: string, who: string | null) => (who ? `Saved ${when} by ${who}` : `Saved ${when}`),
     save: "Save",

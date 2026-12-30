@@ -7,6 +7,18 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## 1.11.0 settings changes (#1427, #1428, #1429)
+
+- New Mac app Apple cards default to **Built-in**. The signed helper runs Foundation Models
+  over private process pipes. The separate **fm serve** setting keeps existing server cards and
+  container deployments working. The three requirements below apply independently to each mode.
+- A saved card can supply its key to **Test with saved key** and **Load models**. The client
+  sends the revision in `savedKeyUpdatedAt`. Only the server reads the encrypted key and only
+  for the same tenant, provider, base URL, host reach and revision. A typed key overrides it.
+- Ask stays local by default. An administrator can approve an HTTPS OpenAI-compatible router
+  and a pinned tool-calling model. The [agent boundary](ai-threat-model.md#agent-run-boundary-1169-2026-12-20)
+  explains the disclosure. See [troubleshooting](troubleshooting.md) §§13, 14 and 56 for setup.
+
 ## Changed (2026-12-19, #1185): Apple's on-device model has three requirements
 
 From 1.8.0 the Apple card is used only where the Mac that runs `fm serve` has all three:
@@ -154,6 +166,19 @@ stand-in a context window far smaller than the real ones, and fills it partway t
 answer, while the model is thinking, and on a model that does not think.
 `backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
 the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
+
+## Changed (2026-12-27, #1396): Settings › AI holds AI Activity and AI connections
+
+Settings › AI is one page with three sections: the settings this document describes, AI Activity
+and AI connections. Each section keeps the rule its page had. Where the sections below say that
+the **AI** entry is listed, or the page reachable, only while `ai_features` is on (#319, #402),
+that now holds for the settings alone:
+
+- The entry is listed for an account with `system:read` or `token:create`, whatever the switch
+  says, because AI Activity stays readable with inference off.
+- With the switch off the page opens, says *AI features are off* where the settings would be,
+  and draws the other two sections under it. The settings' own reads still answer `409`.
+- `/settings/ai/activity` and `/settings/ai-connections` open the page at their section.
 
 ## Fixed (2026-12-23, #1204): Save waits until the saved cards have been read
 
@@ -343,7 +368,7 @@ model at every caller's budget against it.
 The built-in MCP endpoint gives a user-configured assistant bounded access to fleet
 records and explicitly permitted refresh actions. It requires the existing `ai_features`
 master flag and a separate, default-off organization consent, `mcp_access`, under
-**Settings → AI connections**. It does not use `ai_inference`, because LoonInspect is
+**Settings → AI → AI connections**. It does not use `ai_inference`, because LoonInspect is
 returning data to an external client rather than choosing or calling a model provider.
 
 The external client may send that data onward. The consent names the field categories

@@ -66,7 +66,7 @@ export function ApplicationsPage() {
   }, []);
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-6 focus-visible:outline-2 focus-visible:outline-primary" tabIndex={-1} data-scope-boundary="" aria-label={t.applications.title}>
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.applications.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.applications.title}</h1>

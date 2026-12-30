@@ -13,7 +13,7 @@ import {
 } from "@/features/accounts/api";
 import { MfaPolicyControl } from "@/features/accounts/MfaPolicyControl";
 import { sentence } from "@/features/accounts/twoStep";
-import { ROLES, type Account } from "@/features/accounts/types";
+import { ROLES, type Account, type CreateAccountInput } from "@/features/accounts/types";
 import { useAuthStore } from "@/features/auth/store";
 import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
@@ -29,11 +29,10 @@ export function AccountsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [showCreate, setShowCreate] = useState(false);
-  const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [password, setPassword] = useState("");
-  const [newRoles, setNewRoles] = useState<string[]>(["viewer"]);
+  // The draft lives only as long as the form. Only a refused create keeps it (#1358).
+  const [draft, setDraft] = useState<CreateAccountInput | null>(null);
+  // Render the fallback in the language on screen, even if it changed during the request.
+  const [createError, setCreateError] = useState<{ detail: string | null } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   /** The open reset form: its account, and the password typed for it. One value, so that the text
@@ -80,6 +79,7 @@ export function AccountsPage() {
     setAsked({ load });
     setLoading(true);
     setError(null);
+    if (createError?.detail) setCreateError(null);
   }
 
   useEffect(() => {
@@ -93,28 +93,26 @@ export function AccountsPage() {
   /** The server is the authority on every guard here — it refuses self-disable, self
    *  demotion, and removing the last admin regardless of what the UI allows. Surfacing
    *  its message rather than a generic one is what makes those refusals learnable. */
+  function conflictDetail(caught: unknown): string | null {
+    return caught instanceof ApiError && caught.status === 409 && caught.detail ? caught.detail : null;
+  }
+
   function reportError(caught: unknown, fallback: string) {
-    if (caught instanceof ApiError && caught.status === 409 && caught.detail) {
-      setError(caught.detail);
-    } else {
-      setError(fallback);
-    }
+    setError(conflictDetail(caught) ?? fallback);
   }
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
+    if (!draft || submitting) return;
     setSubmitting(true);
-    setError(null);
+    setCreateError(null);
     try {
-      await createAccount({ email, displayName, password, roles: newRoles });
-      setEmail("");
-      setDisplayName("");
-      setPassword("");
-      setNewRoles(["viewer"]);
-      setShowCreate(false);
+      await createAccount(draft);
+      setDraft(null);
+      setError(null);
       await refresh();
     } catch (caught) {
-      reportError(caught, t.accounts.errorCreating);
+      setCreateError({ detail: conflictDetail(caught) });
     } finally {
       setSubmitting(false);
     }
@@ -205,8 +203,10 @@ export function AccountsPage() {
           <h1 className="text-3xl font-bold tracking-tight">{t.accounts.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t.accounts.description}</p>
         </div>
-        {canWrite && !showCreate && (
-          <Button onClick={() => setShowCreate(true)}>{t.accounts.addAccount}</Button>
+        {canWrite && !draft && (
+          <Button disabled={submitting} onClick={() => setDraft({ displayName: "", email: "", password: "", roles: ["viewer"] })}>
+            {t.accounts.addAccount}
+          </Button>
         )}
       </div>
 
@@ -216,7 +216,7 @@ export function AccountsPage() {
         </p>
       )}
 
-      {canWrite && showCreate && (
+      {canWrite && draft && (
         <form onSubmit={handleCreate} className="space-y-4 rounded-lg border bg-card p-4">
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2">
@@ -226,8 +226,9 @@ export function AccountsPage() {
               <Input
                 id="newDisplayName"
                 required
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
+                disabled={submitting}
+                value={draft.displayName}
+                onChange={(event) => setDraft({ ...draft, displayName: event.target.value })}
               />
             </div>
             <div className="space-y-2">
@@ -238,8 +239,9 @@ export function AccountsPage() {
                 id="newEmail"
                 type="email"
                 required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                disabled={submitting}
+                value={draft.email}
+                onChange={(event) => setDraft({ ...draft, email: event.target.value })}
               />
             </div>
             <div className="space-y-2">
@@ -252,8 +254,9 @@ export function AccountsPage() {
                 required
                 minLength={12}
                 autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                disabled={submitting}
+                value={draft.password}
+                onChange={(event) => setDraft({ ...draft, password: event.target.value })}
               />
             </div>
           </div>
@@ -265,15 +268,16 @@ export function AccountsPage() {
                 <button
                   key={role}
                   type="button"
-                  onClick={() =>
-                    setNewRoles((current) =>
-                      current.includes(role)
-                        ? current.filter((value) => value !== role)
-                        : [...current, role]
-                    )
-                  }
+                  disabled={submitting}
+                  aria-pressed={draft.roles.includes(role)}
+                  onClick={() => setDraft({
+                    ...draft,
+                    roles: draft.roles.includes(role)
+                      ? draft.roles.filter((value) => value !== role)
+                      : [...draft.roles, role]
+                  })}
                   className={
-                    newRoles.includes(role)
+                    draft.roles.includes(role)
                       ? "rounded-md border border-primary bg-primary/10 px-2 py-1 text-xs font-medium"
                       : "rounded-md border border-input px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
                   }
@@ -285,11 +289,12 @@ export function AccountsPage() {
             <p className="text-xs text-muted-foreground">{t.accounts.passwordHint}</p>
           </div>
 
+          {createError && <p role="alert" className="text-sm text-destructive">{createError.detail ?? t.accounts.errorCreating}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={submitting}>
               {submitting ? t.accounts.creating : t.accounts.create}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>
+            <Button type="button" variant="outline" disabled={submitting} onClick={() => { setDraft(null); setCreateError(null); }}>
               {t.accounts.cancel}
             </Button>
           </div>

@@ -23,6 +23,7 @@ export interface HostReachEntry {
 }
 
 export interface ProvidersResponse {
+  askFields?: string[];
   entries: ProviderEntry[];
   reaches: HostReachEntry[];
   reasoningEfforts: string[];
@@ -39,6 +40,7 @@ export interface HostDetection {
 }
 
 export interface TestRequest {
+  savedKeyUpdatedAt?: string;
   expectedModel?: string;
   ollamaPolicy?: OllamaPolicy | null;
   provider: Provider;
@@ -72,6 +74,7 @@ export interface TestResponse {
 }
 
 export interface ModelsRequest {
+  savedKeyUpdatedAt?: string;
   provider: Provider;
   hostReach?: HostReach;
   baseUrl: string;
@@ -97,6 +100,7 @@ export interface ModelsResponse {
 export interface VerifiedWindow { baseUrl: string; model: string; hostReach?: HostReach | null; tokens: number }
 
 export interface SavedConfig {
+  allowAsk?: boolean;
   verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string | null;
   serviceKind?: "auto" | "openai" | "ollama" | "compatible" | null;
@@ -119,6 +123,8 @@ export interface SavedConfigsResponse {
 
 /** `apiKey` omitted or null keeps the stored key; `clearKey` removes it. */
 export interface SaveConfigRequest {
+  allowAsk?: boolean;
+  expectedUpdatedAt: string | null;
   verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string;
   serviceKind?: "auto" | "openai" | "ollama" | "compatible" | null;
@@ -166,8 +172,10 @@ export function saveConfig(provider: Provider, body: SaveConfigRequest): Promise
   return apiRequest<SavedConfig>(`/system/ai/configs/${provider}`, { method: "PUT", json: body });
 }
 
-export function deleteConfig(provider: Provider): Promise<void> {
-  return apiRequest<void>(`/system/ai/configs/${provider}`, { method: "DELETE" });
+export function deleteConfig(provider: Provider, revision: string): Promise<void> {
+  return apiRequest<void>(`/system/ai/configs/${provider}`, {
+    method: "DELETE", headers: { "X-Expected-Updated-At": revision }
+  });
 }
 
 /** One of the Apple card's three requirements (#1185): the server's verdict as a code, which

@@ -19,13 +19,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.providers import Provider, effective_reach
+from app.ai.providers import HostReach, Provider, effective_reach
 from app.models.schema import AIProviderConfig
 
 # The order the cards are shown in, and the order a feature falls back through when it
@@ -57,6 +57,7 @@ class SavedConfig:
     service_label: str | None = None
     service_kind: str | None = None
     verified_window: dict | None = None
+    allow_ask: bool = False
 
 
 # The columns of a `SavedConfig`, in its field order. The key is tested, never selected.
@@ -74,6 +75,7 @@ _SAVED_COLUMNS = (
     AIProviderConfig.service_label,
     AIProviderConfig.service_kind,
     AIProviderConfig.verified_window,
+    AIProviderConfig.allow_ask,
 )
 
 
@@ -83,9 +85,30 @@ async def list_configs(db: AsyncSession) -> list[SavedConfig]:
     return [SavedConfig(*row) for row in rows]
 
 
-async def saved_config(db: AsyncSession, provider: Provider) -> SavedConfig | None:
-    row = (await db.execute(select(*_SAVED_COLUMNS).where(AIProviderConfig.provider == provider.value))).one_or_none()
+async def saved_config(db: AsyncSession, provider: Provider, *, lock: bool = False) -> SavedConfig | None:
+    query = select(*_SAVED_COLUMNS).where(AIProviderConfig.provider == provider.value)
+    if lock:
+        query = query.with_for_update()
+    row = (await db.execute(query)).one_or_none()
     return SavedConfig(*row) if row is not None else None
+
+
+async def saved_test_key(
+    db: AsyncSession, provider: Provider, base_url: str, reach: HostReach | None, revision: datetime, *, discovery: bool
+) -> str | None:
+    """Decrypt only the key for the exact saved destination, within the current tenant."""
+    if provider is Provider.apple_fm:
+        return None
+    query = select(AIProviderConfig.api_key_encrypted).where(
+        AIProviderConfig.provider == provider.value,
+        AIProviderConfig.base_url == base_url,
+        AIProviderConfig.updated_at == revision,
+        func.coalesce(AIProviderConfig.host_reach, effective_reach(provider, None)) == effective_reach(provider, reach),
+    )
+    # Ollama discovery uses sibling paths outside /v1. Only loaded-model cards authorized those.
+    if discovery:
+        query = query.where(func.jsonb_typeof(AIProviderConfig.ollama_policy) == "object")
+    return await db.scalar(query)
 
 
 async def get_config(db: AsyncSession, provider: Provider) -> AIProviderConfig | None:
@@ -97,6 +120,10 @@ async def first_config(db: AsyncSession) -> AIProviderConfig | None:
     """The saved config a feature uses when it is not told which: the first in
     ``PROVIDER_ORDER``, key decrypted."""
     return (await db.execute(select(AIProviderConfig).order_by(_ORDERED).limit(1))).scalar_one_or_none()
+
+
+class ConfigAlreadyExists(Exception):
+    """An insert-only Save lost a race with another first Save."""
 
 
 class KeySavedForAnotherUrl(Exception):
@@ -127,8 +154,10 @@ async def save_config(
     service_kind: str | None = None,
     verified_window: dict | None = None,
     update_window: bool = False,
+    create_only: bool = False,
+    allow_ask: bool = False,
 ) -> SavedConfig:
-    """Create or replace the provider's row, in one statement. The key follows
+    """Save one provider card in Settings. The key follows
     ``keeps_key``: written when sent, NULLed when cleared, and otherwise not in the
     statement at all — so the stored one is neither read nor rewritten.
 
@@ -144,6 +173,7 @@ async def save_config(
         "host_reach": host_reach,
         "base_url": base_url,
         "model": model,
+        "allow_ask": allow_ask,
         "ollama_policy": ollama_policy,
         "reasoning_effort": reasoning_effort,
         # Stamped on every Save, changed or not: the card says when an admin last stood
@@ -165,6 +195,13 @@ async def save_config(
     elif clear_key:
         values["api_key_encrypted"] = None
     statement = pg_insert(AIProviderConfig).values(**values)
+    if create_only:
+        insert = statement.on_conflict_do_nothing(constraint="uq_ai_provider_configs_tenant_provider")
+        row = (await db.execute(insert.returning(*_SAVED_COLUMNS))).one_or_none()
+        if row is None:
+            raise ConfigAlreadyExists(provider.value)
+        await db.commit()
+        return SavedConfig(*row)
     changed = [
         AIProviderConfig.base_url.is_distinct_from(statement.excluded.base_url),
         # Enabling/disabling automatic Ollama policy can change the automatic label.
@@ -176,6 +213,8 @@ async def save_config(
         if name in values:
             changed.append(getattr(AIProviderConfig, name).is_distinct_from(statement.excluded[name]))
     updates = {name: statement.excluded[name] for name in values if name not in ("provider", "service_id")}
+    # A second Save in the same clock tick must still invalidate the first draft.
+    updates["updated_at"] = func.greatest(statement.excluded.updated_at, AIProviderConfig.updated_at + timedelta(microseconds=1))
     if not update_window:
         same_pair = (AIProviderConfig.base_url == statement.excluded.base_url) & (
             AIProviderConfig.model == statement.excluded.model

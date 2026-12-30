@@ -1,3 +1,4 @@
+import { handFocus } from "@/lib/handFocus";
 import { en } from "@/i18n/en";
 import { useLocale } from "@/i18n/LocaleContext";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,15 @@ export function ScopeGroupEditor({ group, path = [], depth = 1, options, connect
   const c = scopeEditorCopy[locale];
   const number = path.map(i => i + 1).join(".");
   const label = c.group(number);
+  const atLimit = size.conditions >= 20;
+  const groupLimit = atLimit || depth >= 4 || size.groups >= 10;
+  // The next item can inherit the removed item's position. Park focus on
+  // the surviving group's match selector before the index is reused.
+  function beforeRemove(button: HTMLButtonElement, group = false) {
+    const own = button.closest("fieldset");
+    const parent = group ? own?.parentElement?.closest("fieldset") : own;
+    handFocus(button, parent?.querySelector<HTMLSelectElement>("legend select"));
+  }
   const append = (node: ScopeNode) => onChange(path, current => isScopeGroup(current) ? { ...current, rules: [...current.rules, node] } : current);
   return <fieldset aria-label={label} className={`relative min-w-0 rounded-r-lg border-l-2 border-primary/40 pb-3 pl-3 pr-2 sm:pl-5 ${depth > 1 ? "ml-2 bg-muted/20 pt-2 sm:ml-4" : "pt-1"}`}>
     <legend className="-ml-3 flex max-w-full items-center gap-2 pb-2 sm:-ml-5">
@@ -29,13 +39,15 @@ export function ScopeGroupEditor({ group, path = [], depth = 1, options, connect
         const id = childPath.map(n => n + 1).join(".");
         if (isScopeGroup(node)) return <ScopeGroupEditor key={i} group={node} path={childPath} depth={depth + 1} options={options} connectionId={connectionId} mode={mode} size={size} onChange={onChange} />;
         return <ScopeRuleEditor key={i} id={id} node={node} mode={mode} connectionId={connectionId} options={options} words={t.scopeBar}
-          onChange={rule => onChange(childPath, () => rule)} onRemove={() => onChange(childPath, () => null)} />;
+          onChange={rule => onChange(childPath, () => rule)} onRemove={button => { beforeRemove(button); onChange(childPath, () => null); }} />;
       })}
       {!group.rules.length && <p className="text-sm text-muted-foreground">{c.empty[depth === 1 ? mode : "nested"]}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={size.conditions >= 20} onClick={() => append(newRule(mode === "smart_group" ? "supervised" : "managed"))}>{t.scopeBar.add}</Button>
-        <Button size="sm" variant="outline" disabled={depth >= 4 || size.groups >= 10 || size.conditions >= 20} onClick={() => append({ match: "any", rules: [newRule(mode === "smart_group" ? "supervised" : "managed")] })}>{c.addGroup}</Button>
-        {path.length > 0 && <Button size="sm" variant="ghost" aria-label={c.removeNamed(number)} onClick={() => onChange(path, () => null)}>{c.removeGroup}</Button>}
+        <Button size="sm" variant="outline" className="aria-disabled:opacity-50" aria-disabled={atLimit || undefined}
+          onClick={() => !atLimit && append(newRule(mode === "smart_group" ? "supervised" : "managed"))}>{t.scopeBar.add}</Button>
+        <Button size="sm" variant="outline" className="aria-disabled:opacity-50" aria-disabled={groupLimit || undefined}
+          onClick={() => !groupLimit && append({ match: "any", rules: [newRule(mode === "smart_group" ? "supervised" : "managed")] })}>{c.addGroup}</Button>
+        {path.length > 0 && <Button size="sm" variant="ghost" aria-label={c.removeNamed(number)} onClick={event => { beforeRemove(event.currentTarget, true); onChange(path, () => null); }}>{c.removeGroup}</Button>}
       </div>
     </div>
   </fieldset>;
@@ -43,7 +55,7 @@ export function ScopeGroupEditor({ group, path = [], depth = 1, options, connect
 
 export function ScopeRuleEditor({ id, node, mode, connectionId, options, words = en.scopeBar, onChange, onRemove }: {
   id: string; node: ScopeRule; mode?: ScopeMode; connectionId?: number | null; options?: ScopeOptions;
-  words?: typeof en.scopeBar; onChange: (rule: ScopeRule) => void; onRemove?: () => void;
+  words?: typeof en.scopeBar; onChange: (rule: ScopeRule) => void; onRemove?: (button: HTMLButtonElement) => void;
 }) {
   const update = (change: Partial<ScopeRule>) => onChange({ ...node, ...change });
   return <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-card p-2">
@@ -68,7 +80,7 @@ export function ScopeRuleEditor({ id, node, mode, connectionId, options, words =
     </> : (node.field === "managed" || node.field === "supervised") ? <select aria-label={words.condition(id, words.value)} className={scopeInput} value={node.value} onChange={e => update({ value: e.target.value })}>
       <option value="true">{words.yes}</option><option value="false">{words.no}</option>
     </select> : <input className={`${scopeInput} min-w-24 flex-1 basis-36`} aria-label={words.condition(id, words.value)} type={isDateOperator(node.operator) ? "date" : node.field === "contact" || node.field === "inventory" ? "number" : "text"} min={isDateOperator(node.operator) ? "0001-01-01" : 1} max={isDateOperator(node.operator) ? "9999-12-31" : 3650} placeholder={node.field === "contact" || node.field === "inventory" ? words.days : words.value} value={node.value} maxLength={510} onChange={e => update({ value: Array.from(e.target.value).slice(0, 255).join("") })} />)}
-    {onRemove && <Button variant="ghost" size="sm" aria-label={words.removeCondition(id)} onClick={() => onRemove()}>{words.remove}</Button>}
+    {onRemove && <Button variant="ghost" size="sm" aria-label={words.removeCondition(id)} onClick={event => onRemove(event.currentTarget)}>{words.remove}</Button>}
     {isDateOperator(node.operator) && <span className="w-full text-xs text-muted-foreground">{words.dateHelp}</span>}
     {node.field === "ea" && ["like", "not_like", "matches_regex", "does_not_match_regex"].includes(node.operator) && <span className="w-full text-xs text-muted-foreground">{node.operator.includes("regex") ? words.regexHelp : words.likeHelp}</span>}
   </div>;

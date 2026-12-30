@@ -5,7 +5,7 @@ Three entries, two wire adapters, one host-reach seam (Kyle, 2026-09-05):
 - ``apple_fm``: Apple Foundation Models, served by Apple's own ``fm serve`` on the Mac
   host (macOS 27 ships ``/usr/bin/fm``; ``fm serve`` listens on 127.0.0.1:1976 by
   default and speaks ``/v1/models`` and ``/v1/chat/completions``; verified 2026-09-05).
-  The framework only executes host-side; the container is a client. No shim.
+  The Mac app can also use its bundled Foundation Models helper directly.
 - ``openai_compatible``: any OpenAI-style ``/chat/completions``. Ollama on the host is
   the documented local default (#28); OpenAI itself, a gateway, LM Studio and vLLM are
   the same entry with a different URL. Ollama is not a provider — it is an endpoint.
@@ -27,6 +27,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
+
+# A distinct saved endpoint keeps the app's framework and fm serve measurements separate.
+# It is never resolved or passed to an HTTP client.
+BUILTIN_APPLE = "apple-fm://system"
 
 
 class Provider(StrEnum):

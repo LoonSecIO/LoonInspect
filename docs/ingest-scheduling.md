@@ -14,12 +14,14 @@ Target: V0
 > `SYNC_TIMEZONE` became the default sweep's schedule rather than a global cron. A minute
 > tick (`collections_tick`) claims due rows with one conditional `UPDATE … WHERE
 > next_due_at <= now RETURNING` (§5 — correct across processes without the run row), runs
-> them sequentially, and advances `next_due_at` in the row's own zone. Rate floors (§4.2)
-> are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A device
-> sweep whose connection is mid-sync is left unclaimed and retried next minute. A collection
+> them sequentially, claiming each with its run as its turn comes, and advances `next_due_at` in the row's own zone. Rate floors (§4.2)
+> are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A
+> collection whose connection has a run of its lock class in flight is left unclaimed and retried next minute.
+> A run by hand that began since the due time and succeeded stands for the scheduled one; after one that failed,
+> the scheduled one waits for the rate floor. A collection
 > whose connection is inactive is claimed and marked skipped with the reason, never run, and
-> the run looks again before it acquires anything, so a connection made inactive after the
-> claim is not contacted either (corrected 2026-12: the tick had stopped reading the switch
+> the run looks again before it acquires anything, and once more when it has the lock, so a connection made
+> inactive after its collection's turn was judged is not contacted either (corrected 2026-12: the tick had stopped reading the switch
 > when it replaced the nightly cron).
 >
 > **Then #31 (2026-08-23), which took every correction §4 and §11 propose.** The mutex is
@@ -217,9 +219,9 @@ Two consequences worth stating, because both are counterintuitive:
 When more than one occurrence was missed, the tick coalesces them into one catch-up run
 for the most recent due occurrence at claim time. It advances to the first future
 occurrence using the schedule's timezone and interval anchor. Claim ownership stays an
-atomic conditional update. Rate floors and busy-run checks still apply. An exhausted
-acquisition returns `503` to API callers; the tick restores only its own unchanged claim
-and retries on a later tick. See [`runs.md`](runs.md) §3 for timestamp semantics.
+atomic conditional update, made in the transaction that takes the run. Rate floors and busy-run checks still apply. An exhausted
+acquisition returns `503` to API callers; the tick makes its claim only with the run,
+so the collection stays due and a later tick retries it. See [`runs.md`](runs.md) §3 for timestamp semantics.
 
 ### 4.3 Concurrency cap — the guard the MSP case exposes
 
@@ -292,13 +294,14 @@ mutation, no cross-process coordination, identical behaviour on one process or s
 
 The reason this fits *here* specifically is that it composes with #31 rather than
 duplicating it. The claim is one conditional `UPDATE … WHERE next_due_at <= now()
-RETURNING` per due row (`claim_due` in `backend/app/mdm/collections.py`): two processes
-racing for the same due row both issue it, one changes the row and runs, the other
-changes nothing and moves on — no insert, no integrity error. The partial unique index of
-§4.1 is the *run* lock the claimed work then takes; a claim whose run is already held is
-left unclaimed rather than advanced. Correct distributed scheduling falls out of work that
-is already a V0 blocker. (Corrected 2026-09-18, #559: this paragraph described the run
-lock as the claim.)
+RETURNING` per due row (`claim_due` in `backend/app/mdm/collections.py`), made as the row's
+turn comes and in the transaction that takes its run, so neither is there without the other.
+Of two processes racing for the same due row, one gets the run and claims; the other meets
+the partial unique index of §4.1, the *run* lock, and leaves the row alone, or, once that run
+has ended, issues an UPDATE that changes nothing. Correct distributed scheduling falls out of
+work that is already a V0 blocker. (Corrected 2026-09-18, #559: this paragraph described the
+run lock as the claim. Corrected 2026-12: the tick claimed every due row as it began, and a
+process that stopped during the first run lost the occurrence of all the others.)
 
 The cost is granularity bounded by the tick interval. For a nightly fleet sweep, nobody
 cares.
@@ -519,7 +522,7 @@ ingest_profiles
   interval_n        -- for every_n_days
   at_hour, at_minute
   timezone          -- IANA zone, per profile; not the global setting
-  next_due_at       -- computed on write and after each run; the tick's index
+  next_due_at       -- set when the schedule is saved and at each claim; the tick's index
   last_claimed_at
 
   lock_class        -- derived from kind; the mutex dimension (§4.1)

@@ -68,6 +68,8 @@ export const historyEnglish = {
   summarySettings: "Open inventory summary settings",
   deadline: "Original deadline",
   summaryReasons: {
+    awaiting_comparison: "This observation is waiting for comparison. Check Overview → Inventory AI if the wait continues.",
+    queued_for_service: "Queued for an eligible private service. Check queue age on Overview and test the saved connections under Settings → AI if the wait continues.",
     waiting_for_service: "Waiting until an eligible private service is free. If the wait is long, check queue age on Overview and the saved connections under Settings → AI, or choose a provider there for future summaries.",
     waiting_for_paused_service: "Waiting for a private service. One of them answered with an error, so LoonInspect pauses it for up to five minutes at a time. Test its card under Settings → AI. Saving a corrected card ends the pause.",
     expired: "The AI summary expired after one hour. View the recorded changes and check queue age on Overview.",
@@ -211,6 +213,8 @@ export const historyGerman: typeof historyEnglish = {
   summarySettings: "Einstellungen für Inventar-Zusammenfassungen öffnen",
   deadline: "Ursprüngliche Frist",
   summaryReasons: {
+    awaiting_comparison: "Diese Beobachtung wartet auf den Vergleich. Prüfen Sie bei längerer Wartezeit die Inventar-KI in der Übersicht.",
+    queued_for_service: "In der Warteschlange für einen geeigneten privaten Dienst. Prüfen Sie bei längerer Wartezeit die Warteschlange in der Übersicht und testen Sie die gespeicherten Verbindungen unter Einstellungen → KI.",
     waiting_for_service: "Wartet, bis ein geeigneter privater Dienst frei ist. Dauert das lange, prüfen Sie die Wartezeit in der Übersicht und die gespeicherten Verbindungen unter Einstellungen → KI, oder wählen Sie dort einen Anbieter für künftige Zusammenfassungen.",
     waiting_for_paused_service: "Wartet auf einen privaten Dienst. Einer hat mit einem Fehler geantwortet, daher setzt LoonInspect ihn jeweils bis zu fünf Minuten aus. Testen Sie seine Karte unter Einstellungen → KI. Das Speichern einer korrigierten Karte beendet die Pause.",
     expired: "Die Frist für die KI-Zusammenfassung ist nach einer Stunde abgelaufen. Prüfen Sie die erfassten Änderungen und die Wartezeit in der Übersicht.",

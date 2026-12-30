@@ -756,7 +756,30 @@ The split bounds who may *see* a secret; on its own it does not bound where one 
 
 The same rule covers the other two stored secrets a caller can retarget. `PATCH /destinations/{id}` refuses to move `url` unless the request re-supplies `authSecret` (a destination moved to `authType: none` drops the stored one instead), and `PUT /system/ai/configs/{provider}` refuses to move `baseUrl` while keeping a stored key. The comparison is the whole URL, not its origin, because a shared host can route one path to one customer and the next to another. Both refusals are audited with the origin that was asked for. Each of the three is judged on the row as it is written, not as the request first read it: `PATCH /connections/{id}` and `PATCH /destinations/{id}` lock the row from the read to the commit, so two edits sent together are judged one after the other, and the AI save's single upsert carries the rule in its own `WHERE`, because a card that does not exist yet has no row to lock. Judged on an unlocked read, two requests that each passed alone could together leave a stored secret at a URL it was never entered for: one keeping the URL and writing back what it read, the other moving it with a typed secret.
 
-Those two pin the secret to a URL; #131 bounds which URLs may be stored in the first place, because "wherever `base_url` points" was previously any address the container could reach — cloud instance metadata included. `app/core/egress.py` holds the rule and the reasoning: https only (plain http is an explicit `ALLOW_INSECURE_MDM_BASE_URL` opt-in, since the client-credentials POST carries the secret in its body), no credentials or query in the URL, and loopback, link-local, unspecified, multicast and reserved addresses, and `fd00:ec2::/32`, where Amazon serves metadata over IPv6, and the single addresses outside link-local where Google, Oracle, Akamai and Alibaba do, refused by literal and, best-effort, by what a hostname resolves to. Other private ranges stay allowed on purpose — on-premises Jamf Pro lives there, and a rule that refuses `https://jamf.corp.internal` breaks a legitimate install to prevent an attack that install's own admin has no need to mount. The scheme, the shape and a literal address are judged again whenever a run builds its client, a webhook's and a held sign-in's included (`app/mdm/jamf/connection.py`), because the opt-in belongs to the process and the URL to the row: turned off, it stops every connection saved as `http://` under it. What a hostname resolves to is judged only by the save and by Test connection, where a destination's delivery asks each time. That difference is deliberate, as of 2026-12-24: a lookup on every run would cost one per webhook, wait on a silent resolver where a proxy does the resolving, and refuse networks that work, and over https the server's certificate is what vouches for a name that has moved. `POST /connections/test` additionally bounds what comes *back*: a JSON error body up to 500 characters, and for anything else the status and content type only, so the endpoint stays diagnosable without being a read of whatever the caller pointed it at.
+The MDM address policy in `app/core/egress.py` (#131) requires HTTPS unless the operator sets
+`ALLOW_INSECURE_MDM_BASE_URL` for a lab. A URL cannot include credentials, a query or a fragment.
+The policy refuses loopback, link-local, unspecified, multicast and reserved addresses, along with
+the cloud service addresses listed in `_CLOUD_SERVICES`. Other private addresses remain available
+for on-premises Jamf Pro.
+
+Jamf Pro and Addigy check the saved scheme, URL shape and literal address when building a client.
+A change to the process setting therefore applies to existing connections. Save and **Test connection**
+also check DNS. Each new TCP connection repeats that bounded check (`app/mdm/transport.py`), including
+a reconnect during a run or a Jamf sign-in renewal. An open connection can serve another webhook
+without another lookup. Any blocked answer stops the request, including one among allowed answers.
+
+The 2026-12-28 decision replaces the 2026-12-24 default of checking DNS only on save and
+**Test connection**. Refusing a name with both allowed and blocked answers keeps the outcome
+independent of address selection. An operator must correct those records before syncing.
+Checking on connect limits the wait to new sockets.
+
+A direct connection also checks its actual peer before TLS or HTTP. The transport keeps the original
+hostname for certificate verification. With an outbound proxy, a missing local DNS answer is allowed
+and the proxy controls resolution and access at its end. The local check can add up to two seconds
+per new connection when the resolver is silent. HTTPX still chooses the route, including `NO_PROXY`.
+
+`POST /connections/test` limits the detail returned for Jamf errors to 500 characters of a
+JSON body. For other content it reports the HTTP status, content type and size without the body.
 
 ### 5.2 Forward-compat with IdP group mapping
 
