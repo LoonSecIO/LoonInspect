@@ -22,9 +22,11 @@ class Activation(BaseModel):
 
 @router.get("", dependencies=[Depends(require(Permission.SYSTEM_READ))])
 async def access_status(principal: Principal = Depends(current_principal), db: AsyncSession = Depends(get_db)) -> dict:
-    """The panel's state, and what lists Settings > Intelligence Access (#706): `enabled`, the paid preview;
-    `receipts`; or `casesToWithdraw`. Only an administrator withdraws a case (every submissions route needs
-    SYSTEM_WRITE), so for any other reader that one is false and nothing is asked."""
+    """The panel's state, and one of three things that each draw the Intelligence Access section of Settings >
+    Data Sharing (#706, #1396): `enabled`, the paid preview; `receipts`; or `casesToWithdraw`. Only an administrator
+    withdraws a case (every submissions route needs SYSTEM_WRITE), so for any other reader that one is false and
+    nothing is asked. The other two are the section's own address, and `participation` on
+    `GET /api/system/data-sharing` reporting receipts on, a held receipt or a withdrawal that waits."""
     answer = await intelligence.status(db)
     answer["casesToWithdraw"] = Permission.SYSTEM_WRITE in principal.permissions and await withdrawable(db)
     return answer

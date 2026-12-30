@@ -16,7 +16,6 @@ import {
   Settings,
   Share2,
   ShieldAlert,
-  ShieldCheck,
   ShieldHalf,
   SlidersHorizontal,
   UserCircle,
@@ -61,7 +60,7 @@ export interface NavItem {
   /** Listed only while the session found this data answering (#529). A per-item data gate,
    *  never a section's: a section follows its children, and Compliance below — #536's evidence
    *  report, read from this tenant's own ledger — is not governed by the corpus. */
-  requires?: "corpus" | "intelligenceAccess";
+  requires?: "corpus";
   /** The heading this entry is listed under (#1247). Entries that share a group are declared
    *  next to each other. A group changes no address, permission, flag or page. */
   group?: NavGroupKey;
@@ -171,25 +170,14 @@ export const navigationItems: NavItem[] = [
         anyPermission: [PERMISSIONS.SYSTEM_READ, PERMISSIONS.TOKEN_CREATE],
         group: "ai"
       },
+      // Intelligence Access is a section of this page (#1396), drawn while it has something
+      // for this reader, as its own entry was listed (#622, #706).
       {
         labelKey: "dataSharing",
         icon: Share2,
         to: "/settings/data-sharing",
         end: false,
         permission: PERMISSIONS.SYSTEM_READ,
-        group: "sharing"
-      },
-      // Listed while the page has something for this reader (#622, #706): the paid preview
-      // or contribution receipts, whose switches are deployment configuration and never a
-      // customer toggle, or a case an administrator can still withdraw. The entry follows
-      // that verdict as read by `intelligenceStore`, and a failed read hides it.
-      {
-        labelKey: "intelligenceAccess",
-        icon: ShieldCheck,
-        to: "/settings/intelligence-access",
-        end: false,
-        permission: PERMISSIONS.SYSTEM_READ,
-        requires: "intelligenceAccess",
         group: "sharing"
       },
       {

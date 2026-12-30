@@ -27,7 +27,7 @@ import { ChangeTrackingPage } from "@/features/changes/ChangeTrackingPage";
 import { ConnectionsPage } from "@/features/mdm/ConnectionsPage";
 import { FeatureFlagsPage } from "@/features/settings/FeatureFlagsPage";
 import { DataSharingPage } from "@/features/system/DataSharingPage";
-import { IntelligenceAccessPage } from "@/features/system/IntelligenceAccessPage";
+import { INTELLIGENCE_ACCESS_SECTION } from "@/features/system/IntelligenceAccessPage";
 import { AI_ACTIVITY, AI_CONNECTIONS, AIPage } from "@/features/ai/AIPage";
 import { ApiTokensPage } from "@/features/tokens/ApiTokensPage";
 import { DestinationsPage } from "@/features/destinations/DestinationsPage";
@@ -137,8 +137,8 @@ export function AppRoutes() {
         {/* SYSTEM_READ to match the backend's GET gate and the sidebar item — the
             page itself hides its write controls without SYSTEM_WRITE. */}
         <Route element={<RequirePermission permission={PERMISSIONS.SYSTEM_READ} />}>
+          {/* Intelligence Access is a section of this page (#1396). */}
           <Route path="settings/data-sharing" element={<DataSharingPage />} />
-          <Route path="settings/intelligence-access" element={<IntelligenceAccessPage />} />
         </Route>
         {/* Settings › AI holds three sections, each under the rule its own page had (#1396): the
             settings need SYSTEM_READ and the `ai_features` switch, AI Activity needs SYSTEM_READ
@@ -147,11 +147,12 @@ export function AppRoutes() {
             them in the words a guard uses (`AIPage`). The master switch still owns the settings
             (#402): off, their place says so, and the history under it stays readable. */}
         <Route path="settings/ai" element={<AIPage />} />
-        {/* The AI addresses that were pages until #1396. Each opens the page its section is on,
+        {/* The three addresses that were pages until #1396. Each opens the page its section is on,
             at that section, and carries on whatever followed its `?`. No guard: the page they open
             applies its own. */}
         <Route path="settings/ai/activity" element={<MovedTo page="/settings/ai" section={AI_ACTIVITY} />} />
         <Route path="settings/ai-connections" element={<MovedTo page="/settings/ai" section={AI_CONNECTIONS} />} />
+        <Route path="settings/intelligence-access" element={<MovedTo page="/settings/data-sharing" section={INTELLIGENCE_ACCESS_SECTION} />} />
         <Route element={<RequirePermission permission={PERMISSIONS.TOKEN_CREATE} />}>
           <Route path="settings/api-tokens" element={<ApiTokensPage />} />
         </Route>
