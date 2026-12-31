@@ -562,7 +562,7 @@ jobs:
       - uses: actions/checkout@PIN
         with:
           persist-credentials: false
-      - name: Listed paths in a pull request from a fork (PR-11)
+      - name: The owner's approval of a pull request from a fork (PR-11)
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/check_outside_review.py
