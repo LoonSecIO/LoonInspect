@@ -424,7 +424,7 @@ and is never reused.
 | PR-08 | Agent-authored changes are read in full by a human before merge | `review` | manual | proposed |
 | PR-09 | An `inspect-NNNN/` pull request body closes its issue with `Closes #NNNN` | `ci` | block | proposed |
 | PR-10 | No migration since the last release drops or renames a table or column that release reads | `ci` | block | active — the backend job's `Migration contract` step (§1.1, #671) |
-| PR-11 | A pull request from a fork that changes a listed path is approved at its head commit by the repository owner | `ci` | block | active — the `Outside review` check reports on every pull request; it gates once its context joins the ruleset (§8.1) |
+| PR-11 | A pull request from a fork is approved at its head commit by the repository owner | `ci` | block | active — the `Outside review` check reports on every pull request; it gates once its context joins the ruleset (§8.1) |
 
 PR-08 has no automated form and is deliberately listed anyway. Recording it as a
 control means its absence is a known gap rather than an oversight, and it
@@ -435,10 +435,9 @@ ticks it before merge.
 
 PR-11 is a review aid for outside contributions, and it is where that read is recorded
 for a pull request from a fork. Such a pull request may change anything. What PR-11 adds
-is that the files a maintainer reads line by line whoever wrote them are named on the
-pull request, and the owner's approval is held against the exact commit that was read.
-The list is the control's `paths` in [`controls.yml`](controls.yml), by group; §7 says
-how it is read.
+is that the owner's approval is held against the exact commit that was read: the check
+stays failed until the owner has approved the head commit, and a later push needs a new
+approval. §7 says how it is read.
 
 ### 6.4 Merge controls
 
@@ -639,7 +638,7 @@ cd backend  && uv run --frozen pytest
 .github/scripts/check_migration_contract.py   # the backend job's `Migration contract` step; needs the release tags
 ```
 
-**PR-11** — a pull request from a fork that changes a listed path
+**PR-11** — a pull request from a fork is approved at its head commit
 
 ```bash
 GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
@@ -647,12 +646,12 @@ GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
 
 The `Outside review` job in `.github/workflows/outside-review.yml` runs it once for every
 pull request into `main`, on `pull_request_target`. On that trigger the job runs `main`'s
-copy of the workflow, the script and the list. So the list a pull request is held to is
-the one already agreed, and a change to the list takes effect when it merges. The
+copy of the workflow, the script and the register entry. So no pull request can change
+whose approval it waits for, and a change to the entry takes effect when it merges. The
 trigger's price is one rule: nothing from the pull request is checked out or run. The job
-checks out `main`, reads the pull request through GitHub's API with a token that cannot
-write, and names no secret. `backend/tests/test_outside_review.py` holds the workflow file
-to that, and allows the trigger to no other workflow.
+checks out `main`, reads the pull request's reviews through GitHub's API with a token that
+cannot write, and names no secret. `backend/tests/test_outside_review.py` holds the
+workflow file to its text, line for line, and lets no other workflow name the trigger.
 
 Running `main`'s copy also means no pull request can mend this check for itself. A pull
 request from this repository therefore passes before the register is opened, so a register
@@ -660,16 +659,15 @@ the script cannot read holds back outside pull requests only. If the check ever 
 pull requests from this repository, the way out is the ruleset: take its context out,
 merge the repair, put the context back.
 
-A review aid for outside contributions: a list of where to look, not a judgement of the
-change. The script reads one pull request and answers in one of five ways.
+A review aid for outside contributions: a record of which commit the owner approved, not a
+judgement of the change. The script reads one pull request and answers in one of four ways.
 
 | The pull request | The check |
 | --- | --- |
 | Its head branch is in this repository | passes, and reads nothing else |
-| From a fork, changing no listed path | passes |
-| From a fork, changing a listed path | fails and names the files, until an account in the register's `approvers` has approved the head commit and the check has run again |
-| From a fork, and its files or reviews could not be read | fails, and says what could not be read |
-| No longer the pull request the run was started for | fails, and says what moved |
+| From a fork | fails, whatever it changes, until an account in the register's `approvers` has approved the head commit and the check has run again |
+| From a fork, and its reviews could not be read | fails, and says what could not be read |
+| From a fork, opened by the only account in `approvers` | fails, and names the route: a branch in this repository |
 
 The control is `block`, and the script has no advisory mode: a register entry with any
 other severity is one it refuses to read.
@@ -677,74 +675,42 @@ other severity is one it refuses to read.
 - **Outside** means the head branch lives in another repository. It is where the branch
   is, not who pushed last: a maintainer's push to a contributor's branch leaves the pull
   request outside. Dependabot's branches are in this repository and are not read.
+- **No list of paths.** The check does not look at which files a pull request changes, so
+  there is no list to keep complete. A one-word fix from a fork waits for the approval
+  like any other change.
 - **The owner's own fork** is outside too, and GitHub lets nobody approve their own pull
-  request. So a listed change opened from a fork by the only account in `approvers` cannot
+  request. So a pull request opened from a fork by the only account in `approvers` cannot
   pass; the check says so in place of asking for an approval, and names the route: open
   it from a branch in this repository.
-- **The list** is the control's `paths` in `controls.yml`: `patterns` (regular expressions
-  over the path), `files` (exact paths) and `absent` (patterns for files this repository
-  does not have, where one arriving is the event, such as an `.npmrc`, or the file a tool
-  reads in place of a listed one, such as `npm-shrinkwrap.json`). A path is read against
-  the groups in the register's order, and the first that lists it names it. The first
-  group is any name with a control character in it, so no other line is ever read against
-  a name with a line break. A deleted file counts by its path. A moved or copied file is
-  read under both names and shown with the group of each, the path it came from first.
-  `backend/tests/test_outside_review.py` holds every line to the tree, so a rename that
-  would leave a line listing nothing fails the pull request that makes it.
-- **Where the list stops.** A whole folder is listed where the folder is the boundary:
-  `.github/`, `.githooks/`, `macos/`, `ops/`, `backend/migrations/`, any `scripts/`
-  folder, and the server, `backend/app/`. The server is listed by folder because which of
-  its modules decide who may call, hold a credential or open a connection outward is not
-  something a list of names keeps up with; a folder added beside a module is listed with
-  it, and Python imports such a folder in the module's place. The backend's tests are not
-  listed as a folder. Three kinds of test file are: `conftest.py`, a test that reads
-  `.github` (the suite fails when one is added and not listed), and a test whose path says
-  it is of sign-in, permissions, secrets or outbound connections. Agent files are listed
-  for five agents by name (Claude Code, Codex, Gemini, Antigravity, Cursor), and another
-  agent's files are not listed until a line names them. The frontend's source and the
-  documents under `docs/` are not listed as folders; a file in them is listed when another
-  line names it, as `docs/controls.yml` is.
 - **The approval** is an approving review by an account the register names, by login and
-  by account id. GitHub records the commit a review was given on, and the check compares
-  that commit with the head, so an approval never carries over to a later push. An
-  approval GitHub gives no commit for stands for none.
+  by account id. GitHub lists a pull request's reviews in the order they were given, and
+  of that account's reviews the last one that gives or takes back an approval decides: an
+  approval of the head commit passes, and an approval of another commit, a request for
+  changes or a dismissed review does not. A comment changes nothing. GitHub records the
+  commit a review was given on, and the check compares that commit with the head, so an
+  approval never carries over to a later push. An approval GitHub gives no commit for
+  stands for none.
 - **The check runs again by hand.** The result is of the moment the check ran. The
   trigger that runs `main`'s copy, `pull_request_target`, has no event for a review being
   given, changed or dismissed, so nothing starts this check then. After approving, the
-  maintainer runs it again, and its message gives the command. The same holds the other way: an approval withdrawn on the
-  same commit, by dismissing it or by asking for changes, leaves a passed check passed
-  until it is run again, and then it fails. The passing run says so in a notice. This is
-  to be weighed before the context joins the ruleset (§8.1): until then nothing waits on
-  the result, and after it a withdrawn approval needs the re-run to count.
+  maintainer runs it again, and its message gives the command. The same holds the other
+  way: an approval withdrawn on the same commit, by dismissing it or by asking for
+  changes, leaves a passed check passed until it is run again, and then it fails. The
+  passing run says so in a notice. This is to be weighed before the context joins the
+  ruleset (§8.1): until then nothing waits on the result, and after it a withdrawn
+  approval needs the re-run to count.
 - **What could not be read** fails the check, and that covers more than a refused request:
-  a changed file listed without a name, twice, or with a kind of change GitHub does not
-  use; a renamed or copied file without the name it had; a list shorter than GitHub's
-  count, or a count that changed during the read; a review in a state the script does not
-  know, or by an account that matches the register by login or by id but not both; and a
-  review that gives or takes back an approval with no account behind it, since nothing
-  says whose it was. A review that cannot be read never leaves an earlier approval
-  standing.
-- **A run is for one pull request as it stood.** The event that started the run names the
-  head commit, the base branch and the base commit. GitHub is asked for all three before
-  the files are read and after the reviews are, and a run whose pull request has since
-  been pushed to, pointed at another branch, or held against another commit of its base
-  fails and says which. A push starts a run of its own, and so does the change that moves
-  the base commit. A pull request pointed away from `main` is no longer read by this
-  check, and pointing it back starts a run.
-- **The list as JSON.** `.github/outside-review-policy.json` is the same entry written
-  out for a tool that reads JSON and not YAML: the maintainers' own review tooling, which
-  has no YAML parser. The check never reads it, and the register decides every verdict. It holds
-  every group in the register's order with its three kinds of line, the approvers, and
-  `counts`. `check_outside_review.py --policy` writes it and nothing else does;
-  `--self-test` and the tests hold it to the register word for word, so a pull request
-  that changes one without the other fails the backend job. Its `digest` is the SHA-256
-  of every other field, and a reader checks `schema`, `control` and `source` for the
-  values it expects, counts again and hashes again. That tells a cut or hand-altered copy
-  from a whole one. It is not a signature: whoever can write the file can write its
-  digest.
-- **What it is not.** It does not read the diff, and a listed path is not a finding. It
-  marks where a small change runs with the repository's keys, runs on every install, or
-  decides what a later reader is shown. Everything else is still read in review.
+  an answer that holds no listing of reviews; a review in a state the script does not
+  know; a review by an account GitHub does not name with a login and an account id above
+  zero, or by one that matches the register by login or by id but not both; and a review
+  that gives or takes back an approval with no account behind it, since nothing says whose
+  it was. A review that cannot be read never leaves an earlier approval standing.
+- **A run is for one commit.** The event that started the run names the head commit, and
+  the approval is compared with that commit. A run started before a push and run again
+  after it still answers for the earlier commit; the push started a run of its own.
+- **What it is not.** It does not read the diff and it does not stand in for review. It
+  records that the owner approved one commit of a pull request from a fork. Until its
+  context joins the ruleset (§8.1) nothing waits on the result.
 
 **SP-01** — findings document exists for the branch
 
@@ -858,10 +824,9 @@ The `Outside review` context (PR-11, 2026-12-26) is deliberately not in `main.js
 Any other check here can be repaired by the pull request that breaks it. This one runs
 `main`'s copy (§7), so a context the ruleset waited on and the check never reported would
 hold every pull request, the repair included. Its context joins `main.json` once the
-check has been seen on a pull request from a fork. Two things are to be confirmed there
-beyond a result, since neither can be seen before the workflow is on `main`: that a run
-started by a push agrees with GitHub on the base commit, and that the re-run after an
-approval turns the check green (§7).
+check has been seen on a pull request from a fork. One thing is to be confirmed there
+beyond a result, since it cannot be seen before the workflow is on `main`: that the re-run
+after an approval turns the check green (§7).
 
 What is enforced today: everything in steps 1 to 3, the policy workflow gating on the
 next re-run. What remains `proposed` is step 4 onward.
@@ -1058,4 +1023,4 @@ Appended 2026-09-05, immediately before the flip to public:
 | v1.21 | 2026-11-15 | §1.1: v1.1.0 is cut from `main` before v2.0.0, so it is the first release whose image reads the schema's release record and the first with published images: "from v2.0.0 on" reads "from v1.1.0 on", and the flag gate runs at v1.1.0 on the verdicts #652 ruled. |
 | v1.22 | 2026-11-16 | §1.1: a release is cut from a draft. The repository's releases are immutable, so the Mac app's files go onto a draft that `macOS release` makes from `main`, and publishing the draft creates the tag; and a release commit that changed nothing an image is built from needs `Publish images` run from `main` first. Both found by `v1.1.0-rc.1`. |
 | v1.23 | 2026-12-12 | §1.1: a release may ship without the requirement re-read (#809) by a maintainer's ruling that its notes record; CI passes the entries it ships unread with a warning each. First used by v1.6.1. |
-| v1.24 | 2026-12-26 | PR-11 (§6.3, §7) and its `controls.yml` entry: a review aid for pull requests from a fork. The listed paths such a pull request changes are named on it, and the owner approves the commit that was read. `active` in the `Outside review` check, which runs `main`'s copy on `pull_request_target`; its context joins `main.json` once it has been seen on a pull request from a fork (§8.1). |
+| v1.24 | 2026-12-26 | PR-11 (§6.3, §7) and its `controls.yml` entry: a review aid for pull requests from a fork. One from a fork fails the `Outside review` check, whatever it changes, until the owner has approved its head commit and the check has run again. `active` in the `Outside review` check, which runs `main`'s copy on `pull_request_target`; its context joins `main.json` once it has been seen on a pull request from a fork (§8.1). |

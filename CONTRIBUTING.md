@@ -130,21 +130,11 @@ moment that block is next edited.
 ## Pull requests from a fork
 
 A pull request from a fork is read like any other, with one addition: the `Outside review`
-check. It names the files a maintainer reads line by line whoever wrote them. Those are the
-workflows and checks, the instructions agents read, the Mac app's build and signing, images
-and deployment, dependencies and their lockfiles, the frontend's build and test
-configuration, database migrations, scripts, and the server (everything under
-`backend/app/`). The list itself is PR-11's `paths` in
-[docs/controls.yml](docs/controls.yml), and [docs/BRANCHING.md](docs/BRANCHING.md) §7 says
-how it is read and where it stops.
-
-A pull request that touches none of it passes the check without a word. One that does
-shows a failed `Outside review` naming the files. That is a list of where to look, not a
-finding against the change, and there is nothing for you to fix. It turns green once the
-maintainer has read those files, approved that commit, and run the check again; the
-approval alone does not start it. A later push needs a new approval, so it helps to say in
-the description why the change needs the file, and to keep such a change in a pull request
-of its own when it can stand alone.
+check. It shows as failed on every pull request from a fork, whatever the change, until
+the maintainer has approved the exact commit and run the check again; the approval alone
+does not start it. That is the rule for all of them, not a finding against yours, and
+there is nothing for you to fix. A later push needs a new approval.
+[docs/BRANCHING.md](docs/BRANCHING.md) §7 says how the check reads a pull request.
 
 ## License
 

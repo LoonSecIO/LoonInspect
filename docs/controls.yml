@@ -168,100 +168,19 @@ controls:
     # migration added since the newest vMAJOR.MINOR.PATCH tag to that tag's models (§1.1).
     check: ci-backend
   - id: PR-11
-    title: A pull request from a fork that changes a listed path is approved at its head commit by the repository owner
+    title: A pull request from a fork is approved at its head commit by the repository owner
     severity: block
     enforcement: ci
     status: active
     # A review aid for outside contributions (§7): the `Outside review` job runs
-    # `.github/scripts/check_outside_review.py`, which reads this entry from `main` and names the listed
-    # files such a pull request changes. Its context is not in the ruleset yet (§8.1).
+    # `.github/scripts/check_outside_review.py`, which reads this entry from `main`. A pull request
+    # from a fork fails the check, whatever it changes, until an account below has approved its head
+    # commit and the check has run again. Its context is not in the ruleset yet (§8.1).
     check: outside-review
     # Whose approving review of the head commit the check takes the next time it runs; no review
     # starts it (§7). The id is the account's, so a login that changed hands approves nothing.
     approvers:
       - { login: PazDak, id: 18309415 }
-    # The files a maintainer reads line by line whoever wrote them: where a small change runs with the
-    # repository's keys, runs on every install, or decides what a later reader is shown. A path is
-    # read against the groups in this order and the first that lists it names it. Three kinds of
-    # line, and the test suite holds each to the tree (backend/tests/test_outside_review.py):
-    #   patterns  regular expressions over the path; each matches at least one tracked file
-    #   files     exact paths; each is tracked
-    #   absent    regular expressions for files this repository does not have, where one arriving is
-    #             the event; each matches no tracked file, and moves to `patterns` the day one is added.
-    #             They include the file a tool reads in place of a listed one when both are there
-    #             (`npm-shrinkwrap.json` over `package-lock.json`, `pytest.toml` over `pyproject.toml`).
-    # `.github/outside-review-policy.json` is this entry written out as JSON, for a tool that does not
-    # read YAML. The check never reads it; a change here is made there in the same commit, by
-    # `.github/scripts/check_outside_review.py --policy > .github/outside-review-policy.json`,
-    # and the tests fail until it is.
-    paths:
-      - group: a file name with a control character in it
-        # First, so that no later line is asked about such a name: in a regular expression `.` stops
-        # at a line break and `$` matches before a final one, and a file name may hold either.
-        absent: ['[\x00-\x1f\x7f]']
-      - group: the checks and the repository's settings
-        # `conftest.py` is what every backend test runs under. The files are the tests that hold the
-        # checks to their rules, which is every backend test that reads `.github`; the suite fails
-        # when one is added and not listed here.
-        patterns: ['^\.github/', '^docs/controls\.yml$', '^\.githooks/', '(^|/)conftest\.py$']
-        files:
-          - backend/tests/test_check_test_stacks.py
-          - backend/tests/test_migration_contract.py
-          - backend/tests/test_ops_templates.py
-          - backend/tests/test_outside_review.py
-          - backend/tests/test_publish_images.py
-          - backend/tests/test_release_images.py
-          - backend/tests/test_repo_rulesets.py
-          - backend/tests/test_requirement_rereads.py
-        absent: ['(^|/)\.gitattributes$', '^\.gitmodules$', '^(docs/)?CODEOWNERS$']
-      - group: instructions agents read, and the project's rules
-        # For Claude Code, Codex, Gemini, Antigravity and Cursor: an instruction file in any folder,
-        # the file read in place of one (`AGENTS.override.md`, `CLAUDE.local.md`), and a settings
-        # folder in any folder.
-        patterns: ['(^|/)(CLAUDE|AGENTS)\.md$', '^(CONTRIBUTING|SECURITY)\.md$', '^LICENSE$']
-        absent:
-          - '(^|/)\.(claude|codex|cursor|gemini|agents?)/'
-          - '(^|/)(AGENTS\.override|CLAUDE\.local|GEMINI)\.md$'
-          - '(^|/)\.mcp\.json$'
-          - '(^|/)\.cursorrules$'
-      - group: the Mac app, its build, signing and update feed
-        patterns: ['^macos/']
-      - group: images and deployment
-        patterns: ['^ops/', '(^|/)Dockerfile[^/]*$', '^\.dockerignore$', '(^|/)(docker-)?compose[^/]*\.ya?ml$']
-      - group: dependencies and their lockfiles
-        # In any folder: a tool takes its configuration from the nearest one to the file it is run on.
-        patterns: ['(^|/)package(-lock)?\.json$', '(^|/)(pyproject\.toml|uv\.lock|\.python-version)$']
-        absent:
-          - '(^|/)npm-shrinkwrap\.json$'
-          - '(^|/)(\.?pytest\.(ini|toml)|tox\.ini|setup\.(cfg|py)|\.?ruff\.toml)$'
-          - '(^|/)\.npmrc$'
-          - '(^|/)\.yarnrc(\.yml)?$'
-          - '(^|/)(yarn\.lock|pnpm-lock\.yaml)$'
-          - '(^|/)uv\.toml$'
-          - '(^|/)pip\.conf$'
-          - '(^|/)requirements[^/]*\.txt$'
-      - group: the frontend's build and test configuration
-        # By pattern, since each tool reads its configuration under several names and takes the first:
-        # a `vite.config.js` added beside `vite.config.ts` is the one Vite loads.
-        patterns:
-          - '(^|/)(vite|vitest|eslint|playwright)\.config\.[cm]?[jt]s$'
-          - '(^|/)tsconfig[^/]*\.json$'
-          - '^frontend/index\.html$'
-        absent: ['(^|/)vitest\.workspace\.[^/]+$', '(^|/)(postcss\.config\.[cm]?[jt]s|\.postcssrc[^/]*)$']
-      - group: database migrations
-        patterns: ['^backend/migrations/', '^backend/alembic\.ini$']
-      - group: scripts
-        patterns: ['(^|/)scripts/']
-      - group: the server
-        # Every file of the application, by folder and not by a list of its modules: which of them
-        # decide who may call, hold a credential or open a connection outward is not something a
-        # list of names keeps up with. A folder added beside a module is listed with it, and Python
-        # imports such a folder in the module's place. Then the server's tests whose path says they
-        # are of sign-in, permissions, secrets or outbound connections, so one added later is
-        # listed the day it is named.
-        patterns:
-          - '^backend/app/'
-          - '^backend/tests/.*(auth|egress|credential|secret|crypto|token|passkey|permission|security|tls|rekey|mfa)'
 
   # ---- 6.4 merge controls ------------------------------------------------------------
   - { id: MG-01, title: Squash is the only permitted merge method, severity: block, enforcement: repo-setting, status: active }
