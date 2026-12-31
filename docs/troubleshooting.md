@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§60, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§61, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -112,6 +112,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§59** ["The sign-in page says *The server did not confirm the
   sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
 - **§60** ["Needs Attention says *Nothing started it*, or that collections came due and nothing started them"](#60-needs-attention-says-nothing-started-it-or-that-collections-came-due-and-nothing-started-them)
+- **§61** [Local Jamf policy history pilot](#61-local-jamf-policy-history-pilot)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -7802,3 +7803,32 @@ so this can show while one is running, or after one that failed.
    (**LoonInspect › Show Logs in Finder**).
 6. None of these: report it (§8), with `nextDueAt` and `lastRunAt` from
    `GET /api/mdm/connections/<id>/collections`.
+
+## 61. Local Jamf policy history pilot
+
+For #996, use an existing API client with `JAMF_URL` (HTTPS server only), `JAMF_CLIENT_ID`
+and `JAMF_CLIENT_SECRET` set in the environment. From `backend/` run
+`.venv/bin/python -m scripts.jamf_policy_history 17 23`, replacing 17 with the computer ID
+and 23 with the policy ID. The JSON lists matching executions in UTC. No history is saved.
+
+1. **No result.** For `invalid_input`, check the environment and both positive IDs. For
+   `denied`, check whether Jamf refused sign-in or the history read and verify the client's
+   existing access. For `unavailable`, check the server address, DNS and proxy, then retry
+   in a few minutes. The pilot refuses redirects and stops after 60 seconds.
+2. **No matching run.** For `empty`, confirm the policy ID on this Mac. For `malformed`,
+   check the indicated response. For Policy Logs the pilot accepts uncompressed UTF-8
+   JSON up to 1 MiB labelled `application/json` or `text/plain`. Check whether a proxy
+   returned a sign-in page or changed the encoding. Each matching run needs a time
+   in epoch milliseconds or with an explicit UTC offset. All completion and legacy
+   timestamps for that run must agree. The pilot ignores the display date. If the
+   read fails, check **Jamf Pro History > Policy Logs > Details** directly.
+3. **A failed run says `unknown`.** Jamf can return a failed status without script
+   output. Open Details for that exact execution. To check its script result locally,
+   repeat the command with `--details-stdin`. Pipe a first line
+   like `17 23 2026-01-01T00:00:00.123Z` (both IDs and the exact `time_utc`), followed
+   by the full multiline Details for that run. Keep the text out of shell history and
+   tickets. For `invalid_details`, make sure the input is UTF-8 text within 65,536
+   characters. Check that the header identifies one failed run and the text matches any
+   Details already returned. Line endings, blank lines and spaces around each line are
+   ignored. Only that run can show `operator_details`. If the result is incomplete or
+   conflicting, inspect Details manually. An exit code alone cannot explain the failure.
