@@ -127,6 +127,15 @@ first application). That first line is also what will tell a reader which vertic
 are in once a second one sits beside Jamf. Not retroactive: it applies to a block the
 moment that block is next edited.
 
+## Pull requests from a fork
+
+A pull request from a fork is read like any other, with one addition: the `Outside review`
+check. It shows as failed on every pull request from a fork, whatever the change, until
+the maintainer has approved the exact commit and run the check again; the approval alone
+does not start it. That is the rule for all of them, not a finding against yours. An
+approval is of one commit and does not carry over to another.
+[docs/BRANCHING.md](docs/BRANCHING.md) §7 says how the check reads a pull request.
+
 ## License
 
 Apache-2.0. By contributing you agree your contributions are licensed under the same
