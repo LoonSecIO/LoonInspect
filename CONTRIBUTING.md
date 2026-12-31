@@ -133,7 +133,7 @@ A pull request from a fork is read like any other, with one addition: the `Outsi
 check. It shows as failed on every pull request from a fork, whatever the change, until
 the maintainer has approved the exact commit and run the check again; the approval alone
 does not start it. That is the rule for all of them, not a finding against yours. An
-approval is of one commit, so a push that changes the head needs a new one.
+approval is of one commit and does not carry over to another.
 [docs/BRANCHING.md](docs/BRANCHING.md) §7 says how the check reads a pull request.
 
 ## License

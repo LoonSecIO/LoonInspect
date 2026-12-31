@@ -693,9 +693,12 @@ other severity is one it refuses to read.
   approval of the head commit passes, and an approval of another commit, a request for
   changes or a dismissed review does not. A comment changes nothing. GitHub records the
   commit a review was given on, and the check compares that commit, whole, with the commit
-  the run is for. So an approval counts for one commit and for no other: a push that
-  changes the head needs a new approval, and a branch put back to a commit that was
-  approved is approved. An approval GitHub gives no commit for stands for none.
+  the run is for. So an approval counts for one commit and for no other, and a head
+  commit passes only while that latest review is an approval of that very commit. After a
+  push the new head needs its own. A branch put back to an earlier commit passes only if
+  the approval of that commit is still the account's latest such review; one given to
+  another commit since then means the earlier commit needs approving again. An approval
+  GitHub gives no commit for stands for none.
 - **The check runs again by hand.** The result is of the moment the check ran. The
   trigger that runs `main`'s copy, `pull_request_target`, has no event for a review being
   given, changed or dismissed, so nothing starts this check then. After approving, the

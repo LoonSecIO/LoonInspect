@@ -167,6 +167,7 @@ WAITS = {
     "the owner's comment": ([_review("COMMENTED")], NOT_YET),
     "an approval of an earlier commit": ([_review("APPROVED", EARLIER)], _another(EARLIER)),
     "an approval of a commit that differs in its last character": ([_review("APPROVED", NEAR)], _another(NEAR)),
+    "an approval of this commit, then of another": ([_review("APPROVED"), _review("APPROVED", EARLIER)], _another(EARLIER)),
     "changes asked for": ([_review("CHANGES_REQUESTED")], CHANGES),
     "an approval, then changes asked for": ([_review("APPROVED"), _review("CHANGES_REQUESTED")], CHANGES),
     "a review since dismissed, whichever kind it was": ([_review("DISMISSED")], DISMISSED),
@@ -203,6 +204,13 @@ def test_an_approval_counts_for_its_commit_and_for_no_other(gh, capsys):
     assert f"Where it stands: {_another(HEAD)}." in _one(_ran(capsys, _at(EARLIER), 1))
     assert f"Where it stands: {_another(HEAD)}." in _one(_ran(capsys, _at(NEAR), 1))
     _ran(capsys, _at(HEAD), 0)
+
+
+def test_a_branch_put_back_passes_only_while_that_approval_is_still_the_latest(gh, capsys):
+    """Approve one commit, then another, then put the branch back: the latest approval is the other commit's, so it waits."""
+    gh.out = json.dumps([_review("APPROVED", HEAD), _review("APPROVED", EARLIER)])
+    assert f"Where it stands: {_another(EARLIER)}." in _one(_ran(capsys, _at(HEAD), 1))
+    _ran(capsys, _at(EARLIER), 0)
 
 
 def test_an_older_run_run_again_says_whose_run_to_run_again(gh, capsys):
@@ -601,10 +609,21 @@ def _with(old: str, new: str):
     return lambda text: text.replace(old, new, 1)
 
 
+TRIGGER_LINE = re.compile(r"""(?m)^(on|"on"|'on'):$""")  # the trigger key's line, however this workflow writes it
+
+
+def _trigger_as(key: str):
+    return lambda text: TRIGGER_LINE.sub(lambda line: key, text, count=1)
+
+
+def _before_the_trigger(lines: str):
+    return lambda text: TRIGGER_LINE.sub(lambda line: lines + line.group(0), text, count=1)
+
+
 STRAYS = {
-    "the trigger written as another key": _with("\non:\n", "\ntrue:\n"),
-    "the trigger written as a yes": _with("\non:\n", "\nyes:\n"),
-    "the trigger in quotes of another kind": _with("\non:\n", "\n`on`:\n"),
+    "the trigger written as another key": _trigger_as("true:"),
+    "the trigger written as a yes": _trigger_as("yes:"),
+    "the trigger in quotes of another kind": _trigger_as("`on`:"),
     "the job switched off": _with("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    if: false\n"),
     "the job allowed to fail": _with("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    continue-on-error: true\n"),
     "a shell that runs something else": _with("    steps:\n", "    defaults:\n      run:\n        shell: echo {0}\n    steps:\n"),
@@ -624,28 +643,34 @@ STRAYS = {
     "a second expression": _with(
         "          GH_TOKEN: ", "          TITLE: ${{ github.event.pull_request.title }}\n          GH_TOKEN: "
     ),
-    "an expression in a comment": _with("\non:\n", "\n# ${{ github.event.pull_request.title }}\non:\n"),
+    "an expression in a comment": _before_the_trigger("# ${{ github.event.pull_request.title }}\n"),
     "a secret": _with("${{ github.token }}", "${{ secrets.RELEASE_TOKEN }}"),
-    "a line after a carriage return in a comment": _with("\non:\n", "\n# note\r    if: false\non:\n"),
+    "a line after a carriage return in a comment": _before_the_trigger("# note\r    if: false\n"),
     "a line indented another way": _with("    timeout-minutes: 5\n", "      timeout-minutes: 5\n"),
 }
 
 
+SPELLINGS = ["on:", '"on":', "'on':"]  # the workflow as it is written, and as it would read with the key in quotes
+
+
+@pytest.mark.parametrize("key", SPELLINGS)
+def test_the_trigger_key_may_be_written_bare_or_in_quotes(key):
+    assert _is_the_workflow(_trigger_as(key)(WORKFLOW.read_text()))
+
+
+@pytest.mark.parametrize("key", SPELLINGS)
 @pytest.mark.parametrize("what", STRAYS)
-def test_a_workflow_that_differs_in_any_line_is_not_this_one(what):
-    text = WORKFLOW.read_text()
+def test_a_workflow_that_differs_in_any_line_is_not_this_one(what, key):
+    text = _trigger_as(key)(WORKFLOW.read_text())
     strayed = STRAYS[what](text)
     assert strayed != text and not _is_the_workflow(strayed)
 
 
-def test_a_comment_or_a_blank_line_changes_nothing_the_workflow_does():
-    text = WORKFLOW.read_text()
-    assert _is_the_workflow(text.replace("\non:\n", "\n\n# a note for the next reader\non:\n", 1))
-
-
-@pytest.mark.parametrize("key", ['"on":', "'on':"])
-def test_the_trigger_key_may_be_written_in_quotes(key):
-    assert _is_the_workflow(WORKFLOW.read_text().replace("\non:\n", f"\n{key}\n", 1))
+@pytest.mark.parametrize("key", SPELLINGS)
+def test_a_comment_or_a_blank_line_changes_nothing_the_workflow_does(key):
+    text = _trigger_as(key)(WORKFLOW.read_text())
+    noted = _before_the_trigger("\n# a note for the next reader\n")(text)
+    assert noted != text and _is_the_workflow(noted)
 
 
 def _events(text: str) -> set[str]:
