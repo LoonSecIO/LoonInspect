@@ -661,14 +661,15 @@ pull requests from this repository, the way out is the ruleset: take its context
 merge the repair, put the context back.
 
 A review aid for outside contributions: a list of where to look, not a judgement of the
-change. The script reads one pull request and answers in one of four ways.
+change. The script reads one pull request and answers in one of five ways.
 
 | The pull request | The check |
 | --- | --- |
 | Its head branch is in this repository | passes, and reads nothing else |
 | From a fork, changing no listed path | passes |
-| From a fork, changing a listed path | fails and names the files, until an account in the register's `approvers` has approved the head commit |
+| From a fork, changing a listed path | fails and names the files, until an account in the register's `approvers` has approved the head commit and the check has run again |
 | From a fork, and its files or reviews could not be read | fails, and says what could not be read |
+| No longer the pull request the run was started for | fails, and says what moved |
 
 The control is `block`, and the script has no advisory mode: a register entry with any
 other severity is one it refuses to read.
@@ -683,29 +684,64 @@ other severity is one it refuses to read.
 - **The list** is the control's `paths` in `controls.yml`: `patterns` (regular expressions
   over the path), `files` (exact paths) and `absent` (patterns for files this repository
   does not have, where one arriving is the event, such as an `.npmrc`, or the file a tool
-  reads in place of a listed one, such as `npm-shrinkwrap.json`). A deleted file counts by
-  its path. A moved file is read under both names and shown with the group of each, the
-  path it left first. `backend/tests/test_outside_review.py` holds every line to the tree,
-  so a rename that would leave a line listing nothing fails the pull request that makes it.
+  reads in place of a listed one, such as `npm-shrinkwrap.json`). A path is read against
+  the groups in the register's order, and the first that lists it names it. The first
+  group is any name with a control character in it, so no other line is ever read against
+  a name with a line break. A deleted file counts by its path. A moved or copied file is
+  read under both names and shown with the group of each, the path it came from first.
+  `backend/tests/test_outside_review.py` holds every line to the tree, so a rename that
+  would leave a line listing nothing fails the pull request that makes it.
+- **Where the list stops.** A whole folder is listed where the folder is the boundary:
+  `.github/`, `.githooks/`, `macos/`, `ops/`, `backend/migrations/`, any `scripts/`
+  folder, and the server, `backend/app/`. The server is listed by folder because which of
+  its modules decide who may call, hold a credential or open a connection outward is not
+  something a list of names keeps up with; a folder added beside a module is listed with
+  it, and Python imports such a folder in the module's place. The backend's tests are not
+  listed as a folder. Three kinds of test file are: `conftest.py`, a test that reads
+  `.github` (the suite fails when one is added and not listed), and a test whose path says
+  it is of sign-in, permissions, secrets or outbound connections. Agent files are listed
+  for five agents by name (Claude Code, Codex, Gemini, Antigravity, Cursor), and another
+  agent's files are not listed until a line names them. The frontend's source and the
+  documents under `docs/` are not listed as folders; a file in them is listed when another
+  line names it, as `docs/controls.yml` is.
 - **The approval** is an approving review by an account the register names, by login and
   by account id. GitHub records the commit a review was given on, and the check compares
-  that commit with the head, so an approval never carries over to a later push. After
-  approving, the maintainer runs the check again; its message gives the command.
+  that commit with the head, so an approval never carries over to a later push. An
+  approval GitHub gives no commit for stands for none.
+- **The check runs again by hand.** The result is of the moment the check ran. The
+  trigger that runs `main`'s copy, `pull_request_target`, has no event for a review being
+  given, changed or dismissed, so nothing starts this check then. After approving, the
+  maintainer runs it again, and its message gives the command. The same holds the other way: an approval withdrawn on the
+  same commit, by dismissing it or by asking for changes, leaves a passed check passed
+  until it is run again, and then it fails. The passing run says so in a notice. This is
+  to be weighed before the context joins the ruleset (§8.1): until then nothing waits on
+  the result, and after it a withdrawn approval needs the re-run to count.
 - **What could not be read** fails the check, and that covers more than a refused request:
-  a changed file listed without a name, without how it changed, or twice; a renamed file
-  without the name it had; a list shorter than GitHub's count; a review in a state the
-  script does not know, or by an account that matches the register by login or by id but
-  not both; and a pull request that changed while it was being read, by a new push or by
-  being pointed at another branch. A review that cannot be read never leaves an earlier
-  approval standing.
-- **The list as JSON.** `.github/outside-review-policy.json` is the same entry for a tool
-  that reads JSON and not YAML: every group in the register's order with its three kinds of
-  line, the approvers, and a count and a digest of that content, so a reader holding only
-  that file can tell a whole copy from a cut or altered one. `check_outside_review.py
-  --policy` writes it from the register and nothing else does. The tests hold it to the
-  register word for word, expression by expression. While the copy is missing or differs,
-  the check fails an outside pull request and names the command that writes it again:
-  two versions of the list is no list.
+  a changed file listed without a name, twice, or with a kind of change GitHub does not
+  use; a renamed or copied file without the name it had; a list shorter than GitHub's
+  count, or a count that changed during the read; a review in a state the script does not
+  know, or by an account that matches the register by login or by id but not both; and a
+  review that gives or takes back an approval with no account behind it, since nothing
+  says whose it was. A review that cannot be read never leaves an earlier approval
+  standing.
+- **A run is for one pull request as it stood.** The event that started the run names the
+  head commit, the base branch and the base commit. GitHub is asked for all three before
+  the files are read and after the reviews are, and a run whose pull request has since
+  been pushed to, pointed at another branch, or held against another commit of its base
+  fails and says which. A push starts a run of its own, and so does the change that moves
+  the base commit. A pull request pointed away from `main` is no longer read by this
+  check, and pointing it back starts a run.
+- **The list as JSON.** `.github/outside-review-policy.json` is the same entry written
+  out for a tool that reads JSON and not YAML: the maintainers' own review tooling, which
+  has no YAML parser. The check never reads it, and the register decides every verdict. It holds
+  every group in the register's order with its three kinds of line, the approvers, and
+  `counts`. `check_outside_review.py --policy` writes it and nothing else does;
+  `--self-test` and the tests hold it to the register word for word, so a pull request
+  that changes one without the other fails the backend job. Its `digest` is the SHA-256
+  of every other field, and a reader checks `schema`, `control` and `source` for the
+  values it expects, counts again and hashes again. That tells a cut or hand-altered copy
+  from a whole one. It is not a signature: whoever can write the file can write its
+  digest.
 - **What it is not.** It does not read the diff, and a listed path is not a finding. It
   marks where a small change runs with the repository's keys, runs on every install, or
   decides what a later reader is shown. Everything else is still read in review.
@@ -822,7 +858,10 @@ The `Outside review` context (PR-11, 2026-12-26) is deliberately not in `main.js
 Any other check here can be repaired by the pull request that breaks it. This one runs
 `main`'s copy (§7), so a context the ruleset waited on and the check never reported would
 hold every pull request, the repair included. Its context joins `main.json` once the
-check has been seen on a pull request from a fork.
+check has been seen on a pull request from a fork. Two things are to be confirmed there
+beyond a result, since neither can be seen before the workflow is on `main`: that a run
+started by a push agrees with GitHub on the base commit, and that the re-run after an
+approval turns the check green (§7).
 
 What is enforced today: everything in steps 1 to 3, the policy workflow gating on the
 next re-run. What remains `proposed` is step 4 onward.

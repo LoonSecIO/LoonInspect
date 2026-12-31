@@ -132,17 +132,19 @@ moment that block is next edited.
 A pull request from a fork is read like any other, with one addition: the `Outside review`
 check. It names the files a maintainer reads line by line whoever wrote them. Those are the
 workflows and checks, the instructions agents read, the Mac app's build and signing, images
-and deployment, dependencies and their lockfiles, the frontend's build configuration,
-database migrations, scripts, and the server's sign-in, permissions, secrets and outbound
-connections. The list itself is PR-11's `paths` in [docs/controls.yml](docs/controls.yml),
-and [docs/BRANCHING.md](docs/BRANCHING.md) §7 says how it is read.
+and deployment, dependencies and their lockfiles, the frontend's build and test
+configuration, database migrations, scripts, and the server (everything under
+`backend/app/`). The list itself is PR-11's `paths` in
+[docs/controls.yml](docs/controls.yml), and [docs/BRANCHING.md](docs/BRANCHING.md) §7 says
+how it is read and where it stops.
 
-Most pull requests touch none of it, and the check passes without a word. One that does
+A pull request that touches none of it passes the check without a word. One that does
 shows a failed `Outside review` naming the files. That is a list of where to look, not a
-finding against the change, and there is nothing for you to fix: it turns green when the
-maintainer has read those files and approved that commit. A later push needs a new
-approval, so it helps to say in the description why the change needs the file, and to keep
-such a change in a pull request of its own when it can stand alone.
+finding against the change, and there is nothing for you to fix. It turns green once the
+maintainer has read those files, approved that commit, and run the check again; the
+approval alone does not start it. A later push needs a new approval, so it helps to say in
+the description why the change needs the file, and to keep such a change in a pull request
+of its own when it can stand alone.
 
 ## License
 
