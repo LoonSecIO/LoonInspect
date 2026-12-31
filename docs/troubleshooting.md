@@ -7812,9 +7812,12 @@ and `JAMF_CLIENT_SECRET` set in the environment. From `backend/` run
 and 23 with the policy ID. The JSON lists matching executions in UTC. No history is saved.
 
 1. **No result.** For `invalid_input`, check the environment and both positive IDs. For
-   `denied`, check whether Jamf refused sign-in or the history read and verify the client's
-   existing access. For `unavailable`, check the server address, DNS and proxy, then retry
-   in a few minutes. The pilot refuses redirects and stops after 60 seconds.
+   `denied` at sign-in, verify the API client and its environment settings. If the history
+   read returns 401 again after a fresh sign-in, check that the client is enabled and
+   the proxy forwards the `Authorization` header. For a 403 on the read, check that the
+   client's API Role includes **Read Computers**. For `unavailable`, check the server
+   address, DNS and proxy, then retry in a few minutes. The pilot refuses redirects
+   and stops after 60 seconds.
 2. **No matching run.** For `empty`, confirm the policy ID on this Mac. For `malformed`,
    check the indicated response. For Policy Logs the pilot accepts uncompressed UTF-8
    JSON up to 1 MiB labelled `application/json` or `text/plain`. Check whether a proxy
@@ -7830,5 +7833,7 @@ and 23 with the policy ID. The JSON lists matching executions in UTC. No history
    tickets. For `invalid_details`, make sure the input is UTF-8 text within 65,536
    characters. Check that the header identifies one failed run and the text matches any
    Details already returned. Line endings, blank lines and spaces around each line are
-   ignored. Only that run can show `operator_details`. If the result is incomplete or
-   conflicting, inspect Details manually. An exit code alone cannot explain the failure.
+   ignored. Blank Details in history count as absent. Only the selected run can show
+   `operator_details`. An empty `Script result:` line preserves a consistent script exit
+   code but leaves the cause unknown. If the result is incomplete or conflicting,
+   inspect Details manually.

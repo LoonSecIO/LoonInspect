@@ -73,7 +73,8 @@ def parse_details(details: str | None, computer: int, policy: int) -> tuple[str 
     details.encode("utf-8")
     header, text = details.split("\n", 1)
     mac, target, when = header.split()
-    if (positive_id(mac), positive_id(target)) != (computer, policy) or not text.strip():
+    text = _normalized_details(text)
+    if (positive_id(mac), positive_id(target)) != (computer, policy) or not text:
         raise ValueError
     return _stamp(_utc(when)), text
 
@@ -83,7 +84,7 @@ def parse_details(details: str | None, computer: int, policy: int) -> tuple[str 
 _SCRIPT = re.compile(
     r"(?:Executing Policy .+\n)?(?:Running script .+\n)?"
     r"Script exit code: ([0-9]{1,3})"
-    r"(?:\nScript result: (.+))?"
+    r"(?:\nScript result:(?: (.+))?)?"
     r"(?:\nError running script: return code was ([0-9]{1,3})\.?)?",
     re.IGNORECASE | re.ASCII,
 )
@@ -98,12 +99,12 @@ def _normalized_details(text: str) -> str:
     return "\n".join(line.strip() for line in text.splitlines() if line.strip())
 
 
-def _failure(text: str | None, source: str) -> dict:
+def _failure(text: str, source: str) -> dict:
     result: dict = {"reason": "unknown", "next_check": DETAILS}
     if not text:
         return result
     result["source"] = source
-    match = _SCRIPT.fullmatch(_normalized_details(text))
+    match = _SCRIPT.fullmatch(text)
     if not match:
         return result
     code, message, returned = match.groups()
@@ -144,8 +145,9 @@ def _report(body: dict, computer: int, policy: int, selected: str | None, detail
         text = row.get("details")
         if text is not None and not isinstance(text, str):
             raise ValueError
+        text = _normalized_details(text or "")
         if details is not None and run["time_utc"] == selected:
-            if matched or status != "failed" or (text and _normalized_details(text) != _normalized_details(details)):
+            if matched or status != "failed" or (text and text != details):
                 return problem("invalid_details", INVALID_DETAILS)
             matched = True
             run.update(_failure(details, "operator_details"))

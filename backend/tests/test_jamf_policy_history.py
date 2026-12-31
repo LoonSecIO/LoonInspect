@@ -297,6 +297,32 @@ def test_command_rejects_oversize_details_before_sign_in(command, serve):
     assert not requests
 
 
+def test_blank_history_details_are_absent_and_allow_matching_input(command, serve):
+    row = dict(ROW, details=" \t\r\n  \n")
+    serve(token(), history(row))
+    run = command(None, 0)["executions"][0]
+    assert run["reason"] == "unknown" and "source" not in run
+    serve(token(), history(row))
+    run = command(HEADER + DETAILS, 0)["executions"][0]
+    assert (run["source"], run["reason"], run["exit_code"]) == ("operator_details", "missing_required_input", 66)
+
+
+@pytest.mark.parametrize("source", ["policy_log", "operator_details"])
+def test_empty_script_result_keeps_code_without_guessing_reason(source):
+    text = "Script exit code: 1\r\nScript result: \t\r\nError running script: return code was 1."
+    row = dict(ROW, details=text) if source == "policy_log" else ROW
+    details = HEADER + text if source == "operator_details" else None
+    run = parse_history(body(row), "text/plain", 17, 23, details=details)["executions"][0]
+    assert (run["source"], run["action"], run["exit_code"]) == (source, "script", 1)
+    assert run["reason"] == "unknown" and run["next_check"] == "Jamf Pro History > Policy Logs > Details"
+
+
+def test_empty_script_result_does_not_hide_conflicting_return_code():
+    text = "Script exit code: 1\nScript result:\nError running script: return code was 2."
+    run = parse_history(body(dict(ROW, details=text)), "application/json", 17, 23)["executions"][0]
+    assert run["reason"] == "unknown" and "exit_code" not in run
+
+
 async def test_history_filters_ids_and_ignores_names_and_other_free_text(client, serve):
     serve(
         token(),
@@ -434,6 +460,24 @@ async def test_refused_sign_in_never_reads_history(client, serve, status):
     assert report["state"] == ("unavailable" if status == 307 else "denied")
     assert "pretend" not in json.dumps(report)
     assert [(r.method, str(r.url)) for r in requests] == [("POST", AUTH)]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_refused_history_names_status_and_next_check(command, serve, status):
+    if status == 401:
+        serve(token(), httpx.Response(401))
+    requests = serve(token("plum"), httpx.Response(status, text="private response"))
+    report = command(None, 1)
+    assert report["state"] == "denied"
+    message = report["next_check"]
+    assert "policy history" in message and str(status) in message
+    assert all(value not in message for value in ("private response", "plum", BASE))
+    if status == 401:
+        assert "sign-in" in message and "Authorization" in message and "enabled" in message
+        assert "Read Computers" not in message
+    else:
+        assert "API Role" in message and "Read Computers" in message
+    assert [r.method for r in requests] == ["POST", "GET"] * (2 if status == 401 else 1)
 
 
 @pytest.mark.parametrize(("status", "state"), [(200, "ok"), (401, "denied"), (403, "denied"), (302, "unavailable")])

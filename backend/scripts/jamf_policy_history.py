@@ -15,7 +15,7 @@ import httpx
 
 from app.core.egress import validate_mdm_base_url
 from app.mdm.jamf.client import JamfClient
-from app.mdm.jamf.errors import JamfResponseError, JamfSignInError
+from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, refused_read_error
 from app.mdm.transport import MdmAddressRefused
 from scripts.jamf_policy_rows import (
     INVALID_DETAILS,
@@ -79,8 +79,7 @@ async def policy_history(client: JamfClient, computer_id: int | str, policy_id: 
                         client._forget(token)
                         if attempt == 0:
                             continue
-                    if response.status_code in (401, 403):
-                        return problem("denied", "Jamf Pro refused history. Check the API client's existing access and proxy.")
+                    response.raise_for_status()
                     if response.status_code != 200:
                         return problem("unavailable", UNAVAILABLE)
                     media_type = response.headers.get("content-type", "")
@@ -98,7 +97,9 @@ async def policy_history(client: JamfClient, computer_id: int | str, policy_id: 
         return problem("unavailable", "Sign-in unavailable. Check JAMF_URL and retry in a few minutes.")
     except MdmAddressRefused:
         return problem("unavailable", "The Jamf Pro address was blocked. Check JAMF_URL and DNS.")
-    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError):
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError) as exc:
+        if refusal := refused_read_error(exc, read="policy history"):
+            return problem("denied", refusal)
         return problem("unavailable", UNAVAILABLE)
     except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
         return problem("malformed", MALFORMED)
