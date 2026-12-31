@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "scripts" / "check_outside_review.py"
@@ -21,6 +22,7 @@ SPEC.loader.exec_module(review)
 
 HERE, FORK = "LoonSecIO/LoonInspect", "someone/LoonInspect"
 HEAD, EARLIER = "a" * 40, "b" * 40
+NEAR = "a" * 39 + "b"  # another commit, the same as HEAD in all but its last character
 OWNER = {"login": "PazDak", "id": 18309415}
 STRANGER = {"login": "someone", "id": 7}
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -83,6 +85,21 @@ def _one(out: str, kind: str = ERROR) -> str:
 
 # ---- the verdict -----------------------------------------------------------------------
 
+OPENING = (
+    "PR-11: this pull request comes from a fork, and one from a fork passes this check only when PazDak has approved "
+    f"the commit the run is for ({HEAD}), whatever it changes. That is the rule for all of them, not a finding against "
+    "this one. "
+)
+RERUN = (
+    "No review starts this check: once the commit this run is for is approved, choose Re-run on this check, or "
+    "`gh run rerun 4242`. CONTRIBUTING.md › Pull requests from a fork says more."
+)
+
+
+def _at(commit: str) -> dict:
+    """The event of a run started when this commit was the pull request's head."""
+    return _event(head={"sha": commit, "repo": {"full_name": FORK}})
+
 
 def test_a_pull_request_from_this_repository_passes_and_nothing_is_read(gh, monkeypatch, capsys):
     monkeypatch.setattr(review, "read_control", lambda: pytest.fail("the register was opened"))
@@ -93,29 +110,22 @@ def test_a_pull_request_from_this_repository_passes_and_nothing_is_read(gh, monk
 
 def test_a_pull_request_from_a_fork_waits_for_the_owner_whatever_it_changes(gh, capsys):
     """Nothing about the change is read, so there is no change small enough to pass: the reviews decide, and there are none."""
-    assert _one(_ran(capsys, _event(), 1)) == (
-        "PR-11: this pull request comes from a fork, and one from a fork passes this check only when PazDak has approved "
-        "the commit the run is for (aaaaaaaaaaaa), whatever it changes. That is the rule for all of them, not a finding "
-        "against this one. There is nothing for its author to do. Where it stands: PazDak has not approved this commit. "
-        "Maintainer: read the change, approve that commit in the pull request's review box, then choose Re-run on this "
-        "check, or `gh run rerun 4242`; the approval alone does not start the check. A later push needs a new approval. "
-        "CONTRIBUTING.md › Pull requests from a fork says more."
-    )
+    assert _one(_ran(capsys, _event(), 1)) == f"{OPENING}Where it stands: PazDak has not approved this commit. {RERUN}"
     assert gh.calls == 1
 
 
 def test_the_command_to_run_it_again_is_given_only_when_the_run_is_known(gh, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_RUN_ID", "4242; rm -rf .")
     said = _one(_ran(capsys, _event(), 1))
-    assert "then choose Re-run on this check; the approval alone" in said and "rm -rf" not in said
+    assert "is approved, choose Re-run on this check. CONTRIBUTING.md" in said and "rm -rf" not in said
 
 
 def test_the_owners_approval_of_this_commit_passes_and_says_what_the_result_does_not_follow(gh, capsys):
     gh.out = json.dumps([_review("APPROVED")])
     out = _ran(capsys, _event(), 0)
-    assert "read: 1 reviews, for commit aaaaaaaaaaaa\n" in out and "PR-11: ok: PazDak approved this commit\n" in out
+    assert f"read: 1 reviews, for commit {HEAD}\n" in out and "PR-11: ok: PazDak approved this commit\n" in out
     assert _one(out, NOTICE) == (
-        "PR-11: PazDak approved this commit (aaaaaaaaaaaa), so this run passes. The result is of the moment it ran: no "
+        f"PR-11: PazDak approved this commit ({HEAD}), so this run passes. The result is of the moment it ran: no "
         "review starts this check, so if that approval is withdrawn, run the check again and it fails."
     )
     assert ERROR not in out
@@ -140,21 +150,25 @@ def test_the_owners_latest_verdict_on_this_commit_is_an_approval(what, gh, capsy
     assert "PR-11: ok: PazDak approved this commit\n" in _ran(capsys, _event(), 0)
 
 
+def _another(commit: str) -> str:
+    return (
+        f"PazDak's approval is of another commit, {commit}. If that is the pull request's head now, the run to run again "
+        "is that commit's, not this one"
+    )
+
+
 NOT_YET = "PazDak has not approved this commit"
-NO_COMMIT = (
-    "GitHub does not say which commit PazDak's approval was given on, so it stands for none, "
-    "and this commit needs its own approval"
-)
+NO_COMMIT = "GitHub does not say which commit PazDak's approval was given on, so it stands for none"
+CHANGES = "PazDak has asked for changes, in a review on the pull request"
 DISMISSED = "PazDak's latest review was dismissed, which leaves no approval standing"
 WAITS = {
     "no review at all": ([], NOT_YET),
     "an approval by someone else": ([_review("APPROVED", user=STRANGER)], NOT_YET),
     "the owner's comment": ([_review("COMMENTED")], NOT_YET),
-    "an approval of an earlier commit": (
-        [_review("APPROVED", EARLIER)],
-        "PazDak approved another commit (bbbbbbbbbbbb), and this commit needs its own approval",
-    ),
-    "an approval, then changes asked for": ([_review("APPROVED"), _review("CHANGES_REQUESTED")], "PazDak asked for changes"),
+    "an approval of an earlier commit": ([_review("APPROVED", EARLIER)], _another(EARLIER)),
+    "an approval of a commit that differs in its last character": ([_review("APPROVED", NEAR)], _another(NEAR)),
+    "changes asked for": ([_review("CHANGES_REQUESTED")], CHANGES),
+    "an approval, then changes asked for": ([_review("APPROVED"), _review("CHANGES_REQUESTED")], CHANGES),
     "a review since dismissed, whichever kind it was": ([_review("DISMISSED")], DISMISSED),
     "an approval, then a later review dismissed": ([_review("APPROVED"), _review("DISMISSED")], DISMISSED),
     "an approval with no commit": ([_review("APPROVED", None)], NO_COMMIT),
@@ -165,10 +179,11 @@ WAITS = {
 
 
 @pytest.mark.parametrize("what", WAITS)
-def test_anything_but_the_owners_approval_of_this_commit_waits(what, gh, capsys):
+def test_anything_but_the_owners_approval_of_this_commit_waits_and_the_whole_message_says_where(what, gh, capsys):
+    """The whole annotation, state by state: it tells nobody to approve, and it says what turns the check once someone has."""
     rows, where = WAITS[what]
     gh.out = json.dumps(rows)
-    assert f"Where it stands: {where}. Maintainer: " in _one(_ran(capsys, _event(), 1))
+    assert _one(_ran(capsys, _event(), 1)) == f"{OPENING}Where it stands: {where}. {RERUN}"
 
 
 def test_an_approval_withdrawn_without_a_push_fails_the_next_run(gh, capsys):
@@ -176,31 +191,47 @@ def test_an_approval_withdrawn_without_a_push_fails_the_next_run(gh, capsys):
     gh.out = json.dumps([_review("APPROVED")])
     _ran(capsys, _event(), 0)
     gh.out = json.dumps([_review("APPROVED"), _review("CHANGES_REQUESTED")])
-    assert "Where it stands: PazDak asked for changes." in _one(_ran(capsys, _event(), 1))
+    assert f"Where it stands: {CHANGES}." in _one(_ran(capsys, _event(), 1))
     gh.out = json.dumps([_review("DISMISSED")])
     assert f"Where it stands: {DISMISSED}." in _one(_ran(capsys, _event(), 1))
 
 
-def test_a_run_answers_for_the_commit_it_was_started_for(gh, capsys):
-    """A run started before a push and run again after it reads the approval the newer commit was given as another commit's."""
-    gh.out = json.dumps([_review("APPROVED", EARLIER)])
-    assert "PR-11: ok" in _ran(capsys, _event(head={"sha": EARLIER, "repo": {"full_name": FORK}}), 0)
-    assert "approved another commit (bbbbbbbbbbbb)" in _one(_ran(capsys, _event(), 1))
+def test_an_approval_counts_for_its_commit_and_for_no_other(gh, capsys):
+    """Approve one commit, push another, put the branch back: the first commit's run passes on the approval it was given."""
+    gh.out = json.dumps([_review("APPROVED", HEAD)])
+    _ran(capsys, _at(HEAD), 0)
+    assert f"Where it stands: {_another(HEAD)}." in _one(_ran(capsys, _at(EARLIER), 1))
+    assert f"Where it stands: {_another(HEAD)}." in _one(_ran(capsys, _at(NEAR), 1))
+    _ran(capsys, _at(HEAD), 0)
+
+
+def test_an_older_run_run_again_says_whose_run_to_run_again(gh, capsys):
+    """A run started before a push answers for the commit it was started for, and points at the approved commit's own run."""
+    gh.out = json.dumps([_review("APPROVED", HEAD)])
+    said = _one(_ran(capsys, _at(EARLIER), 1))
+    assert f"has approved the commit the run is for ({EARLIER}), whatever it changes." in said
+    assert f"If that is the pull request's head now, the run to run again is that commit's, not this one. {RERUN}" in said
+
+
+STUCK = (
+    "It cannot pass from a fork: its author, PazDak, is the only account whose approval this check takes, and GitHub "
+    "lets nobody approve their own pull request. Open it from a branch in this repository instead; this check reads "
+    "only pull requests that come from a fork. CONTRIBUTING.md › Pull requests from a fork says more."
+)
 
 
 @pytest.mark.parametrize("author", [OWNER, {"login": "renamed", "id": 18309415}])
-def test_the_owners_own_fork_is_told_the_route_and_not_asked_for_an_approval(author, gh, capsys):
-    said = _one(_ran(capsys, _event(author=author), 1))
-    assert (
-        "It cannot pass from a fork: its author, PazDak, is the only account whose approval this check takes, and GitHub "
-        "lets nobody approve their own pull request. Open it from a branch in this repository instead"
-    ) in said
-    assert "Maintainer:" not in said
+def test_the_owners_own_fork_is_told_the_route_before_any_review_is_asked_for(author, gh, capsys):
+    """No review can make it pass, so none is read: a list of reviews that could not be read changes nothing here."""
+    gh.error = RuntimeError("the reviews were asked for")
+    assert _one(_ran(capsys, _event(author=author), 1)) == OPENING + STUCK
+    assert gh.calls == 0
 
 
 @pytest.mark.parametrize("author", [None, "PazDak", {"login": "PazDak"}, {"login": "PazDak", "id": "18309415"}])
 def test_an_author_github_does_not_name_by_account_id_is_not_taken_for_the_owner(author, gh, capsys):
-    assert "Maintainer: read the change" in _one(_ran(capsys, _event(author=author), 1))
+    assert f"Where it stands: {NOT_YET}." in _one(_ran(capsys, _event(author=author), 1))
+    assert gh.calls == 1
 
 
 # ---- a review the check cannot read ----------------------------------------------------
@@ -251,7 +282,7 @@ def test_every_page_of_the_reviews_is_read_however_gh_writes_them(gh, capsys):
     both = json.dumps([_review("APPROVED"), _review("CHANGES_REQUESTED")])
     for pages in (approval + changes, approval + "\n" + changes + "\n", both):
         gh.out = pages
-        assert "PazDak asked for changes" in _one(_ran(capsys, _event(), 1))
+        assert f"Where it stands: {CHANGES}." in _one(_ran(capsys, _event(), 1))
     gh.out = changes + "\n" + approval
     assert "read: 2 reviews" in _ran(capsys, _event(), 0)
 
@@ -274,6 +305,16 @@ ANSWERS = {
 def test_an_answer_that_is_not_a_listing_of_reviews_fails(what, gh, capsys):
     gh.out, why = ANSWERS[what]
     assert _one(_ran(capsys, _event(), 1)).startswith(UNREAD + why + ". ")
+
+
+def test_a_failed_read_says_what_running_again_reaches_and_what_it_does_not(gh, capsys):
+    """A run that is run again repeats the run as it was started, on the same commit of main, so it reads the same register."""
+    gh.out = ""
+    assert _one(_ran(capsys, _event(), 1)) == (
+        f"{UNREAD}{NOTHING}. Nothing was judged about the change itself. If it was GitHub that could not be read, run "
+        "the check again. A run that is run again reads docs/controls.yml as it was on `main` when the run was started, "
+        "so after a change there, edit the pull request (its title will do) to start a new run."
+    )
 
 
 REFUSALS = {
@@ -527,6 +568,13 @@ jobs:
         run: .github/scripts/check_outside_review.py
 """
 PIN = re.compile(r"      - uses: actions/checkout@[0-9a-f]{40} # v[0-9]+(\.[0-9]+){0,2}")
+TRIGGER_KEY = {"on:", '"on":', "'on':"}  # bare, a YAML 1.1 reader takes this one key for a yes, so it is also written quoted
+
+
+def _is_the_line(got: str, line: str) -> bool:
+    if line.endswith("@PIN"):
+        return PIN.fullmatch(got) is not None
+    return got in TRIGGER_KEY if line == "on:" else got == line
 
 
 def _is_the_workflow(text: str) -> bool:
@@ -540,9 +588,7 @@ def _is_the_workflow(text: str) -> bool:
         return False  # a carriage return, a tab or another line break, which a YAML reader could take as a new line
     kept = [line.rstrip(" ") for line in text.split("\n") if line.strip(" ") and not line.lstrip(" ").startswith("#")]
     want = ONLY.splitlines()
-    same = len(kept) == len(want) and all(
-        PIN.fullmatch(got) if line.endswith("@PIN") else got == line for got, line in zip(kept, want, strict=True)
-    )
+    same = len(kept) == len(want) and all(_is_the_line(got, line) for got, line in zip(kept, want, strict=True))
     return same and re.findall(r"\$\{\{(.*?)\}\}", text) == [" github.token "] and "secrets." not in text
 
 
@@ -557,6 +603,8 @@ def _with(old: str, new: str):
 
 STRAYS = {
     "the trigger written as another key": _with("\non:\n", "\ntrue:\n"),
+    "the trigger written as a yes": _with("\non:\n", "\nyes:\n"),
+    "the trigger in quotes of another kind": _with("\non:\n", "\n`on`:\n"),
     "the job switched off": _with("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    if: false\n"),
     "the job allowed to fail": _with("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    continue-on-error: true\n"),
     "a shell that runs something else": _with("    steps:\n", "    defaults:\n      run:\n        shell: echo {0}\n    steps:\n"),
@@ -595,20 +643,85 @@ def test_a_comment_or_a_blank_line_changes_nothing_the_workflow_does():
     assert _is_the_workflow(text.replace("\non:\n", "\n\n# a note for the next reader\non:\n", 1))
 
 
+@pytest.mark.parametrize("key", ['"on":', "'on':"])
+def test_the_trigger_key_may_be_written_in_quotes(key):
+    assert _is_the_workflow(WORKFLOW.read_text().replace("\non:\n", f"\n{key}\n", 1))
+
+
+def _events(text: str) -> set[str]:
+    """The events a workflow starts on, as a YAML reader decodes them: one name, a list of names, or a mapping by name.
+
+    PyYAML reads YAML 1.1, where a bare `on` is the boolean true, so the key is looked for under both spellings.
+    """
+    doc = yaml.safe_load(text)
+    found = set()
+    for key in ("on", True):
+        on = doc.get(key) if isinstance(doc, dict) else None
+        found |= {on} if isinstance(on, str) else {name for name in on or () if isinstance(name, str)}
+    return found
+
+
+EVENT_FORMS = {
+    "one name": ("on: pull_request_target\n", True),
+    "a list": ("on: [push, pull_request_target]\n", True),
+    "a mapping": ("on:\n  pull_request_target:\n    branches: [main]\n", True),
+    "quoted keys": ('"on":\n  "pull_request_target": {}\n', True),
+    "a key written with an escape": ('on:\n  "pull_request\\u005ftarget": {}\n', True),
+    "a name written with an escape": ('on: ["pull_request\\x5ftarget"]\n', True),
+    "a mapping given by reference": ("x: &events {pull_request_target: {}}\non: *events\n", True),
+    "a comment that names it": ("# not pull_request_target\non: [pull_request]\n", False),
+    "a step that names it": ("on: push\njobs:\n  a:\n    steps:\n      - run: echo pull_request_target\n", False),
+    "another event": ("on:\n  pull_request:\n", False),
+}
+
+
+@pytest.mark.parametrize("what", EVENT_FORMS)
+def test_a_workflows_events_are_read_as_yaml_decodes_them(what):
+    text, uses = EVENT_FORMS[what]
+    assert ("pull_request_target" in _events(text)) == uses
+
+
 def test_one_workflow_runs_beside_a_pull_request_with_this_repositorys_own_standing():
     """`pull_request_target` runs main's copy with main's token in reach, beside a contributor's pull request.
 
     It is the one trigger where running the pull request's code would hand that standing to whoever wrote it. So one
-    workflow may so much as name it, and the tests above hold that workflow to reading only.
+    workflow starts on it, and the tests above hold that workflow to reading only.
     """
-    naming = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml")) if "pull_request_target" in path.read_text()]
-    assert naming == [WORKFLOW.name]
+    using = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml")) if "pull_request_target" in _events(path.read_text())]
+    assert using == [WORKFLOW.name]
 
 
 def test_the_script_is_a_file_the_workflow_can_run_by_name():
     """The step names the file and no interpreter, so the file names its own and is marked to run."""
     assert SCRIPT.read_text().startswith("#!/usr/bin/env python3\n")
     assert os.access(SCRIPT, os.X_OK)
+
+
+def _program(tmp_path, event: str, printed: str = "[]") -> subprocess.CompletedProcess:
+    """The file run by its name, as the workflow's step runs it, with a `gh` on the path that prints what is planted."""
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / "gh").write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$GH_ASKED"\nprintf \'%s\' "$GH_PRINTS"\n')
+    (tools / "gh").chmod(0o755)
+    (tmp_path / "event.json").write_text(event)
+    env = {
+        **os.environ,
+        "PATH": os.pathsep.join([str(tools), str(Path(sys.executable).parent), os.environ.get("PATH", "")]),
+        "GITHUB_EVENT_PATH": str(tmp_path / "event.json"),
+        "GH_ASKED": str(tmp_path / "asked"),
+        "GH_PRINTS": printed,
+    }
+    return subprocess.run([str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60, check=False)
+
+
+def test_the_file_run_as_a_program_exits_with_its_verdict(tmp_path):
+    """The step is the file's name and nothing after it, so the exit status of the file is the result of the check."""
+    refused = _program(tmp_path, json.dumps(_event()))
+    assert refused.returncode == 1 and f"{ERROR}PR-11: this pull request comes from a fork" in refused.stdout
+    assert (tmp_path / "asked").read_text() == " ".join(ASKED[1:]) + "\n"
+    assert _program(tmp_path, json.dumps(_event()), json.dumps([_review("APPROVED")])).returncode == 0
+    assert _program(tmp_path, json.dumps(_event(head_repo=HERE))).returncode == 0
+    assert _program(tmp_path, "{}").returncode == 2
 
 
 def test_the_register_says_active_only_while_the_workflow_is_there():

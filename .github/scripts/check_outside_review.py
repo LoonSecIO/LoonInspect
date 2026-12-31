@@ -3,8 +3,8 @@
 
 The `Outside review` job runs it once for every pull request into `main`. A pull request whose head branch is in this
 repository passes at once and reads nothing else. One from a fork fails, whatever it changes, until an account in the
-register's `approvers` has approved the commit the run is for and the check has run again. The approval belongs to the
-commit it was given on, so a later push needs its own.
+register's `approvers` has approved the commit the run is for and the check has run again. An approval counts for the
+commit it was given on and for no other.
 
     Usage:  GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
 
@@ -19,6 +19,10 @@ the change that would mend it. What cannot be read fails, and the message says w
 
 The result is of the moment the check ran. GitHub starts no job of this kind when a review is given, changed or dismissed,
 so the check runs again by hand: after the approval, and again if the approval is withdrawn. Both messages say so.
+
+Running a run again repeats it as it was started: for the same commit of the pull request, and on the same commit of
+`main`, so it reads this script and the register as they were then. A change to either reaches a pull request with its
+next event.
 """
 
 from __future__ import annotations
@@ -33,7 +37,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "docs" / "controls.yml"
 CHECK = "outside-review"
-OK, FAIL, STUCK = "ok", "fail", "stuck"
 STATES = {"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"}  # every state GitHub gives a review
 DECISIVE = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}  # a comment review neither gives an approval nor takes one back
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -139,7 +142,7 @@ def standing(reviews: list[dict], approvers: list[dict], head: str) -> tuple[boo
     """Whether an approver's latest verdict is an approval of this commit, and the sentence that says where it stands.
 
     GitHub lists a pull request's reviews in the order they were given. Of one account's reviews the last that gives or
-    takes back an approval decides, and a comment after it changes nothing.
+    takes back an approval decides, and a comment after it changes nothing. The commit is compared whole.
     """
     notes = []
     for approver in approvers:
@@ -148,34 +151,31 @@ def standing(reviews: list[dict], approvers: list[dict], head: str) -> tuple[boo
             continue
         last, commit = own[-1], own[-1].get("commit_id")
         if last["state"] == "APPROVED" and not (isinstance(commit, str) and COMMIT.fullmatch(commit)):
-            notes.append(
-                f"GitHub does not say which commit {approver['login']}'s approval was given on, so it stands for none, "
-                "and this commit needs its own approval"
-            )
+            notes.append(f"GitHub does not say which commit {approver['login']}'s approval was given on, so it stands for none")
         elif last["state"] == "APPROVED" and commit == head:
             return True, f"{approver['login']} approved this commit"
         elif last["state"] == "APPROVED":
-            notes.append(f"{approver['login']} approved another commit ({commit[:12]}), and this commit needs its own approval")
+            notes.append(
+                f"{approver['login']}'s approval is of another commit, {commit}. If that is the pull request's head now, "
+                "the run to run again is that commit's, not this one"
+            )
         elif last["state"] == "CHANGES_REQUESTED":
-            notes.append(f"{approver['login']} asked for changes")
+            notes.append(f"{approver['login']} has asked for changes, in a review on the pull request")
         else:  # dismissed, and the row no longer says whether it was an approval or a request for changes
             notes.append(f"{approver['login']}'s latest review was dismissed, which leaves no approval standing")
     names = " or ".join(a["login"] for a in approvers)
     return False, "; ".join(notes) if notes else f"{names} has not approved this commit"
 
 
-def judge(reviews: list[dict], control: dict, head: str, author: int | None) -> tuple[str, str]:
-    """(verdict, the sentence for it) for an outside pull request whose reviews were read.
+def is_the_only_approver(control: dict, pull: dict) -> bool:
+    """Whether the account that opened the pull request is every account in `approvers`, by account id.
 
-    `author` is the account id of whoever opened the pull request. GitHub lets nobody approve their own pull request, so
-    one opened from a fork by the only account in `approvers` can never be approved; that is STUCK, and says so.
+    GitHub lets nobody approve their own pull request, so one opened from a fork by the only approver can never be
+    approved, and no review needs reading to say so.
     """
-    approvers = control["approvers"]
-    if all(approver["id"] == author for approver in approvers):
-        names = " or ".join(a["login"] for a in approvers)
-        return STUCK, f"its author, {names}, is the only account whose approval this check takes"
-    approved, where = standing(reviews, approvers, head)
-    return (OK if approved else FAIL), where
+    user = pull.get("user")
+    author = user.get("id") if isinstance(user, dict) else None
+    return type(author) is int and all(approver["id"] == author for approver in control["approvers"])
 
 
 # ---- what GitHub is asked --------------------------------------------------------------
@@ -241,24 +241,30 @@ def _annotate(text: str, kind: str = "error") -> None:
     print(f"::{kind} title=Outside review::{text}")
 
 
-def _refusal(control: dict, verdict: str, where: str, head: str) -> str:
+def _opening(control: dict, head: str) -> str:
     names = " or ".join(a["login"] for a in control["approvers"])
-    opening = (
+    return (
         f"{control['id']}: this pull request comes from a fork, and one from a fork passes this check only when {names} has "
-        f"approved the commit the run is for ({head[:12]}), whatever it changes. That is the rule for all of them, not a "
-        "finding against this one. "
+        f"approved the commit the run is for ({head}), whatever it changes. That is the rule for all of them, not a finding "
+        "against this one. "
     )
-    if verdict == STUCK:
-        return opening + (
-            f"It cannot pass from a fork: {where}, and GitHub lets nobody approve their own pull request. Open it from a "
-            f"branch in this repository instead; this check reads only pull requests that come from a fork. {WHERE} says more."
-        )
+
+
+def _stuck(control: dict, head: str) -> str:
+    names = " or ".join(a["login"] for a in control["approvers"])
+    return _opening(control, head) + (
+        f"It cannot pass from a fork: its author, {names}, is the only account whose approval this check takes, and GitHub "
+        "lets nobody approve their own pull request. Open it from a branch in this repository instead; this check reads "
+        f"only pull requests that come from a fork. {WHERE} says more."
+    )
+
+
+def _waits(control: dict, where: str, head: str) -> str:
     run = os.environ.get("GITHUB_RUN_ID", "")
     again = f"choose Re-run on this check, or `gh run rerun {run}`" if run.isdigit() else "choose Re-run on this check"
-    return opening + (
-        f"There is nothing for its author to do. Where it stands: {where}. Maintainer: read the change, approve that "
-        f"commit in the pull request's review box, then {again}; the approval alone does not start the check. A later "
-        f"push needs a new approval. {WHERE} says more."
+    return _opening(control, head) + (
+        f"Where it stands: {where}. No review starts this check: once the commit this run is for is approved, {again}. "
+        f"{WHERE} says more."
     )
 
 
@@ -275,15 +281,17 @@ def run(event: dict) -> int:
     try:
         control = read_control()
         cid = control["id"]
+        if is_the_only_approver(control, pull):
+            _annotate(_stuck(control, head))
+            return 1
         reviews = checked_reviews(read_reviews(repo, pull["number"]), control["approvers"])
-        user = pull.get("user")
-        author = user.get("id") if isinstance(user, dict) else None
-        verdict, where = judge(reviews, control, head, author if type(author) is int else None)
+        approved, where = standing(reviews, control["approvers"], head)
     except Unreadable as exc:
         _annotate(
             f"{cid}: this pull request comes from a fork, and the check could not finish reading it, so it does not pass: "
-            f"{exc}. Nothing was judged about the change itself. Run the check again; if it says the same, what it names is "
-            "where to look."
+            f"{exc}. Nothing was judged about the change itself. If it was GitHub that could not be read, run the check "
+            "again. A run that is run again reads docs/controls.yml as it was on `main` when the run was started, so after "
+            "a change there, edit the pull request (its title will do) to start a new run."
         )
         return 1
     except Exception as exc:  # the error's kind and no more: its text could carry something GitHub passed on
@@ -293,16 +301,16 @@ def run(event: dict) -> int:
             "in the check, not in the pull request: report it with a link to this run."
         )
         return 1
-    print(f"read: {len(reviews)} reviews, for commit {head[:12]}")
-    if verdict == OK:
+    print(f"read: {len(reviews)} reviews, for commit {head}")
+    if approved:
         print(f"{cid}: ok: {where}")
         _annotate(
-            f"{cid}: {where} ({head[:12]}), so this run passes. The result is of the moment it ran: no review starts "
-            "this check, so if that approval is withdrawn, run the check again and it fails.",
+            f"{cid}: {where} ({head}), so this run passes. The result is of the moment it ran: no review starts this "
+            "check, so if that approval is withdrawn, run the check again and it fails.",
             kind="notice",
         )
         return 0
-    _annotate(_refusal(control, verdict, where, head))
+    _annotate(_waits(control, where, head))
     return 1
 
 

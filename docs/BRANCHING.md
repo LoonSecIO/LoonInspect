@@ -436,8 +436,8 @@ ticks it before merge.
 PR-11 is a review aid for outside contributions, and it is where that read is recorded
 for a pull request from a fork. Such a pull request may change anything. What PR-11 adds
 is that the owner's approval is held against the exact commit that was read: the check
-stays failed until the owner has approved the head commit, and a later push needs a new
-approval. §7 says how it is read.
+stays failed until the owner has approved the head commit, and an approval counts for that
+commit and for no other. §7 says how it is read.
 
 ### 6.4 Merge controls
 
@@ -647,11 +647,16 @@ GITHUB_EVENT_PATH=… GH_TOKEN=… .github/scripts/check_outside_review.py
 The `Outside review` job in `.github/workflows/outside-review.yml` runs it once for every
 pull request into `main`, on `pull_request_target`. On that trigger the job runs `main`'s
 copy of the workflow, the script and the register entry. So no pull request can change
-whose approval it waits for, and a change to the entry takes effect when it merges. The
-trigger's price is one rule: nothing from the pull request is checked out or run. The job
-checks out `main`, reads the pull request's reviews through GitHub's API with a token that
-cannot write, and names no secret. `backend/tests/test_outside_review.py` holds the
-workflow file to its text, line for line, and lets no other workflow name the trigger.
+whose approval it waits for. The trigger's price is one rule: nothing from the pull
+request is checked out or run. The job checks out `main`, reads the pull request's reviews
+through GitHub's API with a token that cannot write, and names no secret.
+`backend/tests/test_outside_review.py` holds the workflow file to its text, line for line,
+and allows the trigger to no other workflow.
+
+A change to the register entry or to the script, once it is on `main`, reaches a pull
+request with its next event: a push to it, a reopening, or an edit of its title, body or
+base. It does not reach a run that is run again. GitHub repeats a run on the commit of
+`main` it was started on, so a re-run reads `main`'s copy as it was then.
 
 Running `main`'s copy also means no pull request can mend this check for itself. A pull
 request from this repository therefore passes before the register is opened, so a register
@@ -680,16 +685,17 @@ other severity is one it refuses to read.
   like any other change.
 - **The owner's own fork** is outside too, and GitHub lets nobody approve their own pull
   request. So a pull request opened from a fork by the only account in `approvers` cannot
-  pass; the check says so in place of asking for an approval, and names the route: open
+  pass; the check says so before it asks GitHub for any review, and names the route: open
   it from a branch in this repository.
 - **The approval** is an approving review by an account the register names, by login and
   by account id. GitHub lists a pull request's reviews in the order they were given, and
   of that account's reviews the last one that gives or takes back an approval decides: an
   approval of the head commit passes, and an approval of another commit, a request for
   changes or a dismissed review does not. A comment changes nothing. GitHub records the
-  commit a review was given on, and the check compares that commit with the head, so an
-  approval never carries over to a later push. An approval GitHub gives no commit for
-  stands for none.
+  commit a review was given on, and the check compares that commit, whole, with the commit
+  the run is for. So an approval counts for one commit and for no other: a push that
+  changes the head needs a new approval, and a branch put back to a commit that was
+  approved is approved. An approval GitHub gives no commit for stands for none.
 - **The check runs again by hand.** The result is of the moment the check ran. The
   trigger that runs `main`'s copy, `pull_request_target`, has no event for a review being
   given, changed or dismissed, so nothing starts this check then. After approving, the
@@ -707,7 +713,9 @@ other severity is one it refuses to read.
   it was. A review that cannot be read never leaves an earlier approval standing.
 - **A run is for one commit.** The event that started the run names the head commit, and
   the approval is compared with that commit. A run started before a push and run again
-  after it still answers for the earlier commit; the push started a run of its own.
+  after it still answers for the earlier commit. The push started a run of its own, and
+  that is the run to run again once the newer commit is approved; the older run's message
+  says so when the approval it finds is of another commit.
 - **What it is not.** It does not read the diff and it does not stand in for review. It
   records that the owner approved one commit of a pull request from a fork. Until its
   context joins the ruleset (§8.1) nothing waits on the result.
