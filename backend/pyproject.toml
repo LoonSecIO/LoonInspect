@@ -22,7 +22,7 @@ dependencies = [
     # dependency is cryptography, already above (docs/auth-design.md §9).
     "fido2>=2.3.0",
     "reportlab>=4.4",
-    "mcp==2.3.0",
+    "mcp==2.4.1",
     "markdown-it-py>=4",
 ]
 
