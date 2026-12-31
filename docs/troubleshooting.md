@@ -7824,7 +7824,8 @@ and 23 with the policy ID. The JSON lists matching executions in UTC. No history
    returned a sign-in page or changed the encoding. Each matching run needs a time
    in epoch milliseconds or with an explicit UTC offset. All completion and legacy
    timestamps for that run must agree. The pilot ignores the display date. If the
-   read fails, check **Jamf Pro History > Policy Logs > Details** directly.
+   read fails, check **Jamf Pro History > Policy Logs > Details** directly. The pilot
+   reports malformed history before any mismatch with the supplied Details.
 3. **A failed run says `unknown`.** Jamf can return a failed status without script
    output. Open Details for that exact execution. To check its script result locally,
    repeat the command with `--details-stdin`. Pipe a first line

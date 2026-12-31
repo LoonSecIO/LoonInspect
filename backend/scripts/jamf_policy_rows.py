@@ -130,6 +130,7 @@ def _report(body: dict, computer: int, policy: int, selected: str | None, detail
         raise ValueError
     runs = []
     matched = False
+    invalid_details = False
     for item in logs:
         if "policy_log" in item and len(item) != 1:
             raise ValueError
@@ -148,14 +149,16 @@ def _report(body: dict, computer: int, policy: int, selected: str | None, detail
         text = _normalized_details(text or "")
         if details is not None and run["time_utc"] == selected:
             if matched or status != "failed" or (text and text != details):
-                return problem("invalid_details", INVALID_DETAILS)
+                # Validate the rest of the history before blaming the supplied Details.
+                invalid_details = True
+                continue
             matched = True
             run.update(_failure(details, "operator_details"))
         elif status == "failed":
             run.update(_failure(text, "policy_log"))
         runs.append(run)
 
-    if selected is not None and not matched:
+    if invalid_details or (selected is not None and not matched):
         return problem("invalid_details", INVALID_DETAILS)
     report = {"computer_id": computer, "policy_id": policy, "executions": runs}
     if not runs:

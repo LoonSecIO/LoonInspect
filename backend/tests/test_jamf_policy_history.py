@@ -395,6 +395,16 @@ async def test_details_need_exactly_one_matching_failed_run(client, serve, heade
     assert "Example" not in json.dumps(report)
 
 
+@pytest.mark.parametrize("bad", [dict(OTHER, computer_id=18), dict(OTHER, date_completed_utc=WHEN)])
+def test_malformed_history_takes_precedence_over_conflicting_details(command, serve, bad):
+    conflict = dict(ROW, details="Script exit code: 12")
+    for rows in ((conflict, bad), (bad, conflict)):
+        serve(token(), history(*rows))
+        report = command(HEADER + DETAILS, 1)
+        assert report["state"] == "malformed"
+        assert "executions" not in report and "Example" not in json.dumps(report)
+
+
 @pytest.mark.parametrize("bad", [0, -1, True, 2.4, "１７", "17/../8", "17?doodle", "17#8"])
 async def test_bad_id_never_signs_in(client, serve, bad):
     requests = serve()
