@@ -14,6 +14,8 @@ python3 "$macos/tests/test_maintenance_gate.py"
 python3 "$macos/tests/test_inventory_socket_trust.py"
 python3 "$macos/tests/test_mgmt_guards.py"
 python3 "$macos/tests/test_mgmt_pkg_build.py"
+# Who the app hears a managed update's request from, and when the request is over (#1116). Nothing quits.
+python3 "$macos/tests/test_managed_quit_socket.py"
 # The two Jamf policy examples in macos/mgmt, run in sh and in dash against the same disposable fixtures, and
 # the lines and exit statuses docs/macos-jamf-deployment.md shows for them (#1118, #1129).
 python3 "$macos/tests/test_jamf_policy_examples.py"
