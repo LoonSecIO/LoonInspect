@@ -5,6 +5,12 @@ import Foundation
 let volume = ""
 let owner: uid_t = 0
 let systemMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+/// When this Mac last woke, in seconds since 1970; zero when it has not slept since it started.
+func lastWake() -> TimeInterval? {
+    var woke = timeval(), size = MemoryLayout<timeval>.size
+    guard sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0 else { return nil }
+    return TimeInterval(woke.tv_sec)
+}
 
 func run(_ path: String, _ args: [String]) throws -> Data {
     let task = Process(), pipe = Pipe()

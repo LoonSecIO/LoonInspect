@@ -39,15 +39,22 @@ them, an example policy, and what has been run where.
    installed build and looks for running processes across sessions. New launches of this build
    wait for maintenance to finish by refusing to start. The postinstall check verifies the
    identities and signatures of the app and both tools. It checks the app's build against
-   the package build before releasing the reservation.
+   the package build before releasing the reservation, and that nobody opened the app past a
+   reservation taken for one left behind (exit 75: install again).
 4. After Installer completes, run `looninspect-mgmt verify` and compare `looninspectctl build`
    with the expected receipt version. Reopen as a standard user and check existing connections,
    history and collection. See [troubleshooting §53](../../docs/troubleshooting.md#mac-mgmt).
 
 A preparation check is a snapshot. Only the installer performs the final check. The current
 candidate requires users to quit manually. The coordinated save/defer prompt, positive
-shutdown acknowledgement, interrupted-install recovery and multi-session validation remain
-in #1116.
+shutdown acknowledgement and multi-session validation remain in #1116.
+
+An installation that ends between the package's scripts leaves its reservation, and may leave the
+new files under the earlier receipt, which macOS writes last. For 30 minutes, which start
+again each time the Mac sleeps, the reservation holds as if the installation were still running. After
+that the next `prepare-update`, installation or removal releases it once nothing of LoonInspect runs, and the app opens past it if its own signature
+is whole. Installing the same package again repairs the receipt, if the app is whole. A restart also
+releases the reservation. This has run on fixtures only ([below](#validation-still-required)).
 
 To keep updates with IT, deploy
 [LoonInspect-UpdateAuthority-MDM.mobileconfig](../profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig)
@@ -66,7 +73,7 @@ are still to be walked ([Validation still required](#validation-still-required))
 | looninspect-mgmt | Successful result |
 | --- | --- |
 | `status`, `verify` | Check receipt, app identity and build, ownership and helper signatures. Print `installed <build>`, or `absent` with exit 3 when absent. |
-| `preflight`, `prepare-update` | Print `ready` after checks. Neither command reserves, downloads or installs anything. |
+| `preflight`, `prepare-update` | Print `ready` after checks. Neither command reserves, downloads or installs anything. `prepare-update` releases a reservation left behind, and says so on standard error. |
 | `uninstall --dry-run` | List managed payload and receipt removal without making changes. |
 | `uninstall` | Remove verified managed payload and receipt. Print `removed` or `absent`. |
 

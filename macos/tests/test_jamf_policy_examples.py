@@ -21,6 +21,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -187,6 +188,15 @@ class JamfPolicyExamples(unittest.TestCase):
     def test_prepare_defers_while_maintenance_is_held(self):
         self.gate.mkdir()
         self.expect(self.prepare, PREPARE["maintenance"])
+
+    def test_prepare_releases_a_reservation_an_installation_left_and_says_so(self):
+        for shell in SHELLS:
+            self.gate.mkdir()
+            os.utime(self.gate, (time.time() - 31 * 60,) * 2)
+            status, said, _ = self.prepare(shell)
+            released, ready = said.splitlines()
+            self.assertEqual((status, ready, self.gate.exists()), (0, "ready", False), shell)
+            self.assertIn(f"`{released}`", GUIDE.read_text())
 
     def test_prepare_passes_on_a_refusal_that_is_not_a_deferral(self):
         (self.volume / "unsupported").touch()
