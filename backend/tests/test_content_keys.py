@@ -178,3 +178,25 @@ def test_the_bundle_key_still_splits_on_the_version() -> None:
     `test_a_renamed_app_keeps_its_bundle_key_and_loses_its_title_key` above.
     """
     assert app_bundle_key("com.x", "1.0") != app_bundle_key("com.x", "2.0")
+
+
+def test_the_exact_key_is_the_frozen_two_string_tuple() -> None:
+    """The long string goes in the version slot and the short one in the fourth, as the v1 vector above has Chrome's.
+    LoonVD publishes the row under that order, and the other one is a key nobody publishes."""
+    from app.core.content_keys import app_exact_key
+
+    exact = app_exact_key("Google Chrome.app", "com.google.Chrome", "126.0.6478.127", "6478.127")
+    assert exact == app_full_key("Google Chrome.app", "com.google.Chrome", "6478.127", "126.0.6478.127")
+    for short, long in (("1.0", None), ("1.0", ""), ("1.0", "  "), ("", "100")):
+        assert app_exact_key("App.app", "com.x", short, long) is None
+
+
+def test_the_long_version_moves_no_key_and_reaches_no_wire() -> None:
+    """#383: every key an app had stays what it was, so no fleet sees a round of false removals and installs."""
+    from app.mdm.service import apply_hashes
+    from app.schemas.payload import NormalizedApp
+
+    facts = {"name": "App.app", "bundle_id": "com.x", "version": "1.0"}
+    plain, both = (apply_hashes(NormalizedApp(**facts, bundle_version=long)) for long in (None, "100"))
+    assert plain.key_exact is None and both.key_exact is not None
+    assert plain.model_dump(mode="json", by_alias=True) == both.model_dump(mode="json", by_alias=True)

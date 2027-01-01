@@ -421,8 +421,9 @@ async def test_a_new_epoch_re_judges_distinct_builds_not_devices(db, fleet) -> N
     Three Macs carry the same four builds. A second epoch is imported — a different
     signature, one row — and the refresh that follows re-judges **four catalog rows in one
     statement**, not twelve installs one at a time, and copies the answer onto the twelve
-    device rows in one more. The assertion is on the statements, because a per-row loop
-    produces exactly the same answers.
+    device rows in one more, which reads the library too, for the Macs whose own build has a
+    row. The assertion is on the statements, because a per-row loop produces exactly the same
+    answers.
     """
     from app.catalog.service import refresh_tenant
 
@@ -443,8 +444,8 @@ async def test_a_new_epoch_re_judges_distinct_builds_not_devices(db, fleet) -> N
     with _statements() as issued:
         await refresh_tenant(db)
         await db.commit()
-    joins = [statement for statement in issued if "vuln_library_rows" in statement]
     copies = [statement for statement in issued if statement.lstrip().startswith("UPDATE installed_apps")]
+    joins = [statement for statement in issued if "vuln_library_rows" in statement and statement not in copies]
     assert len(joins) == 1, joins
     assert len(copies) == 1, copies
 

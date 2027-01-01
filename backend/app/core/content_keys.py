@@ -57,6 +57,17 @@ def app_full_key(name: str, bundle_id: str, version: str, short_version: str | N
     return canonical_key(DOMAIN_APP_FULL, name, bundle_id, version, short_version)
 
 
+def app_exact_key(name: str, bundle_id: str, short: str, long: str | None) -> str | None:
+    """One exact build, by both of its version strings: the corpus's second question about a Mac app.
+
+    The same v1 `app.full` tuple with both version fields filled, the long string (`CFBundleVersion`) in the
+    version slot as in the frozen vector (docs/data-sharing.md). None when the source gave no long string: an
+    empty one would form `app_full_key(name, bundle_id, "", short)`, a key that describes no build."""
+    if long is None or not _canonical_field(long) or not _canonical_field(short):
+        return None
+    return app_full_key(name, bundle_id, long, short)
+
+
 def app_bundle_key(bundle_id: str | None, version: str) -> str | None:
     """The build *without its name* — the rename-proof prevalence key (#245).
 

@@ -306,6 +306,65 @@ async def test_an_app_that_never_changes_still_gains_the_bundle_key(db, jamf: Fa
     assert {row.version_hash: row.key_bundle for row in (await db.execute(rows)).scalars()} == stamped
 
 
+async def test_a_build_that_moves_under_one_short_version_moves_its_row(
+    db, jamf: FakeJamf, connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The long version string from Jamf's record to the app's row, and the three ways a kept row gets it: the upgrade,
+    which leaves every row empty, a rebuild the short version does not show, and a server that stops sending it.
+
+    The row is kept throughout. `version_hash` holds the short version alone, so nothing was installed or removed, and
+    an inventory delta that said so would be wrong. The change log says what moved, as it did before."""
+    from app.core.content_keys import app_exact_key
+    from app.mdm import service
+    from app.mdm.collections import run_enabled_collections
+    from app.models.schema import Device, EventOutbox, InstalledApp
+
+    asked: list[set[str]] = []  # The rows each sweep says to ask the library about again, for this Mac.
+    original = service.record_device_apps
+
+    async def recorded(session, mac, *, rebuilt=()):
+        if mac.external_id == jamf.real["id"]:
+            asked.append(set(rebuilt))
+        return await original(session, mac, rebuilt=rebuilt)
+
+    monkeypatch.setattr(service, "record_device_apps", recorded)
+
+    async def sweep() -> dict[str, tuple]:
+        result = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+        assert result.ok
+        columns = (InstalledApp.version_hash, InstalledApp.id, InstalledApp.bundle_version, InstalledApp.key_exact)
+        rows = select(*columns, InstalledApp.last_patch_check_at).where(InstalledApp.device_id == device)
+        return {version_hash: tuple(rest) for version_hash, *rest in (await db.execute(rows)).all()}
+
+    device = select(Device.id).where(Device.mdm_connection_id == connection.id, Device.external_id == jamf.real["id"])
+    device = device.scalar_subquery()
+    first = await sweep()
+    sent = {app["cfBundleVersion"] for app in jamf.real["applications"] if app.get("cfBundleVersion")}
+    assert len(first) == 83 and {long for _, long, *_ in first.values()} - {None} == sent
+    maps = next(app for app in jamf.real["applications"] if app["name"] == "Maps.app")
+    facts = (maps["name"], maps["bundleId"], maps["version"])
+    (held,) = [hashed for hashed, (_, _, key, _) in first.items() if key == app_exact_key(*facts, maps["cfBundleVersion"])]
+
+    await db.execute(update(InstalledApp).where(InstalledApp.device_id == device).values(bundle_version=None, key_exact=None))
+    await db.commit()
+    assert await sweep() == first
+    assert asked == [set(), {hashed for hashed, (_, long, *_) in first.items() if long}]
+
+    deltas = select(func.count()).select_from(EventOutbox).where(EventOutbox.event_type == "device.inventory.changed")
+    before = await _count(db, deltas)
+    assert before, "the first sweep's installs are what the count below is measured from"
+    for long, reported in (("2972.20.6.12.14", "2026-08-24T09:00:00.000Z"), (None, "2026-08-25T09:00:00.000Z")):
+        maps["cfBundleVersion"] = long
+        jamf.real["general"]["reportDate"] = reported
+        moved = await sweep()
+        assert asked[-1] == {held}
+        assert moved[held][:3] == (first[held][0], long, app_exact_key(*facts, long))
+        assert {hashed: row[:3] for hashed, row in moved.items() if hashed != held} == {
+            hashed: row[:3] for hashed, row in first.items() if hashed != held
+        }
+    assert await _count(db, deltas) == before
+
+
 async def test_a_stale_observation_enqueues_no_snapshot_and_no_delta(db, jamf: FakeJamf, connection) -> None:
     """#241's Done-when 1, promised and unpinned until PR #273's verify pass named it: an
     observation older than what the ledger already holds is refused by the monotonic guard

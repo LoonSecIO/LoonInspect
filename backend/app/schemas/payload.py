@@ -76,6 +76,13 @@ class NormalizedApp(BaseModel):
     # revisited, not a tidy-up.
     key_bundle: str | None = Field(default=None, exclude=True)
 
+    # The long version string (`CFBundleVersion`), where the source gave both of the app's, and the corpus key
+    # formed from the pair (`app.core.content_keys.app_exact_key`). Kept apart from `short_version`, which stays
+    # null for Jamf and Addigy apps: filling it would move `key_full` and `version_hash` for the whole fleet
+    # (#383). Off the wire, for `key_bundle`'s reason.
+    bundle_version: str | None = Field(default=None, exclude=True)
+    key_exact: str | None = Field(default=None, exclude=True)
+
 
 class NormalizedExtensionAttribute(BaseModel):
     """One extension attribute as the device reports it: Jamf's object under Jamf's keys,

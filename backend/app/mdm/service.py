@@ -33,7 +33,7 @@ from app.alerts.service import sync_new_app_latches
 from app.catalog.service import record_device_apps
 from app.changes.derive import collecting_departures, derive_and_record
 from app.core.config import settings
-from app.core.content_keys import app_bundle_key, app_full_key, app_title_key
+from app.core.content_keys import app_bundle_key, app_exact_key, app_full_key, app_title_key
 from app.core.context import get_request_id
 from app.core.diagnostics import error_text
 from app.core.findings import reconcile_device_findings
@@ -186,7 +186,24 @@ def apply_hashes(app: NormalizedApp) -> NormalizedApp:
     # negative in the corpus rather than a loud failure. None when the app has no bundle
     # identifier to hash (#245).
     app.key_bundle = app_bundle_key(app.bundle_id, app.version)
+    app.key_exact = app_exact_key(app.name, app.bundle_id, app.version, app.bundle_version)
     return app
+
+
+def _by_build(apps: Iterable[NormalizedApp]) -> dict[str, NormalizedApp]:
+    """A device's apps by `version_hash`, one each, the last one read as before.
+
+    Two copies of an app can share a short version and be different builds. They are one row, so the row names neither
+    build: with no long string it is asked about by the short version, which is true of both."""
+    held: dict[str, NormalizedApp] = {}
+    for app in apps:
+        if not app.version_hash:
+            continue
+        other = held.get(app.version_hash)
+        if other is not None and other.key_exact != app.key_exact:
+            app = app.model_copy(update={"bundle_version": None, "key_exact": None})
+        held[app.version_hash] = app
+    return held
 
 
 @dataclass(frozen=True, slots=True)
@@ -1294,8 +1311,10 @@ async def process_sync(
     # app must not reach the snapshot. Empty when apps were outside the aperture, where the
     # snapshot carries no `app` wrapper and reads nothing.
     current_rows: list[InstalledApp] = []
+    # The kept rows whose exact build is not the one their stored answer was looked up for.
+    rebuilt: set[str] = set()
     if device.apps is not None:
-        incoming_hashes = {app.version_hash: app for app in device.apps if app.version_hash}
+        incoming_hashes = _by_build(device.apps)
 
         added = [app for version_hash, app in incoming_hashes.items() if version_hash not in previous_hashes]
         removed_rows = [row for version_hash, row in previous_hashes.items() if version_hash not in incoming_hashes]
@@ -1318,6 +1337,13 @@ async def process_sync(
         for row in current_rows:
             if row.key_bundle is None:
                 row.key_bundle = app_bundle_key(row.bundle_id, row.version)
+            # The long string follows every read, because it can move while the short one stands still: 16.118
+            # rebuilt is a new build under the row's own `version_hash`. It is also how a row written before the
+            # column existed gets its value.
+            seen = incoming_hashes[row.version_hash]
+            if (row.bundle_version, row.key_exact) != (seen.bundle_version, seen.key_exact):
+                row.bundle_version, row.key_exact = seen.bundle_version, seen.key_exact
+                rebuilt.add(row.version_hash)
 
         for row in removed_rows:
             await db.delete(row)
@@ -1334,6 +1360,8 @@ async def process_sync(
                 key_title=app.key_title,
                 key_full=app.key_full,
                 key_bundle=app.key_bundle,
+                bundle_version=app.bundle_version,
+                key_exact=app.key_exact,
             )
             db.add(row)
             current_rows.append(row)
@@ -1350,7 +1378,7 @@ async def process_sync(
     # objects — which is what lets the snapshot read `patch.supported` off rows already in
     # the transaction with no second query. Cache, don't calculate.
     if device.apps is not None:
-        await record_device_apps(db, existing)
+        await record_device_apps(db, existing, rebuilt=rebuilt)
         # The NEW-app latch (#101), on the same `device.apps is not None` guard and for
         # the same reason: a read outside the applications aperture observed no apps, so
         # it can neither open a latch nor close one. Rides this transaction, so the alert
