@@ -926,6 +926,13 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 **not assessed** (grey — nothing is answering for your organization). The banner carries
 the date the library was generated; grey has no date, because there is nothing to date.
 
+**A Mac's own page can have an answer where the Catalog says outside the corpus.** That is not a
+fault. The Catalog has one line for each short version (4.77), and the library leaves a version out
+when its builds differ. The Mac's page asks about the build it has (4.77.24121924), which the
+library can know. If two Macs on one version differ, compare the app's `cfBundleVersion` on each
+Mac, in the event or in Jamf Pro. A Mac with no such value is asked about by its short version alone
+([`vulnerabilities.md`](vulnerabilities.md) §4f).
+
 Community vulnerability updates require no license key. Where the paid preview is enabled,
 an administrator can check **Settings › Data Sharing › Intelligence Access** for activation and the selected
 corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).

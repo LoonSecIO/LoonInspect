@@ -450,7 +450,7 @@ DEVICE_STATEMENTS: dict[tuple[str, str], tuple[int, int, int, int, int]] = {
     ("INSERT", "device_group_memberships"): (0, 0, 1, 0, 0),  # first observed memberships; the app-only change skips them
     ("INSERT", "device_extension_attributes"): (0, 0, 1, 0, 0),  # a new Mac's EA rows, in one multi-row INSERT
     ("SELECT", "installed_apps"): (2, 2, 1, 2, 0),  # its app rows, loaded to diff; `record_device_apps` reads them again
-    ("INSERT", "installed_apps"): (0, 0, 1, 1, 0),  # rows for the builds it did not carry: 961 a statement
+    ("INSERT", "installed_apps"): (0, 0, 1, 1, 0),  # rows for the builds it did not carry: 908 a statement
     ("DELETE", "installed_apps"): (0, 0, 0, 1, 0),  # the build it no longer carries
     ("INSERT", "app_catalog"): (1, 1, 1, 1, 0),  # every build it carries, ON CONFLICT DO NOTHING (#763): 1,000 a statement (#768)
     ("SELECT", "app_catalog"): (1, 1, 1, 1, 0),  # then its builds' rows by hash, locked FOR UPDATE in hash order: one IN
@@ -811,7 +811,7 @@ async def test_found_each_batched_write_costs_one_statement_per_page_of_rows(
 ) -> None:
     """Pinned at today's numbers, not endorsed: each batched write costs one statement per page of rows.
 
-    SQLAlchemy sizes a multi-row INSERT's page by the row's columns: 961 app rows (`process_sync`), a
+    SQLAlchemy sizes a multi-row INSERT's page by the row's columns: 908 app rows (`process_sync`), a
     thousand title matches (`evaluate_entries`, app.catalog.service), change rows (`derive_and_record`,
     app.changes.derive) and events (`enqueue_events`, app.core.outbox); the ledger's `_ENTRY_BATCH`
     (app.observations.ledger), a thousand entries across every section it writes. The catalog rows
@@ -834,7 +834,7 @@ async def test_found_each_batched_write_costs_one_statement_per_page_of_rows(
     assert _shapes(devices[1][1]) == _expected("new") + pages
     assert [len(sent) for _, sent in devices] == [31, 27]
     rows = {t: next(s.count("($") for s in devices[0][1] if s.startswith(f"INSERT INTO {t} ")) for _, t in pages + matches}
-    assert rows == {"observation_entries": 1000, "installed_apps": 961, "app_catalog": 1000, "app_catalog_title_matches": 1000}
+    assert rows == {"observation_entries": 1000, "installed_apps": 908, "app_catalog": 1000, "app_catalog_title_matches": 1000}
 
     _, devices = await _sweep(db, connection, monkeypatch)
     assert [_shapes(sent) for _, sent in devices] == [_expected("repeat") + catalog] * 2

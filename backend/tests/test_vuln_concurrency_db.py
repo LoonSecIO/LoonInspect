@@ -46,10 +46,10 @@ async def test_real_ingest_and_assessment_do_not_invert_locks(db, connection, ja
         original = service.record_device_apps
         pid = None
 
-        async def pause_after_inventory_writes(session, current):
+        async def pause_after_inventory_writes(session, current, **asked):
             flushed.set()
             await asyncio.wait_for(proceed.wait(), timeout=10)
-            return await original(session, current)
+            return await original(session, current, **asked)
 
         monkeypatch.setattr(service, "record_device_apps", pause_after_inventory_writes)
 

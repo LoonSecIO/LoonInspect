@@ -51,10 +51,10 @@ that arrive through other paths than an MDM inventory (HEC).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, delete, null, or_, select, true, update
+from sqlalchemy import String, and_, case, delete, literal, null, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -75,6 +75,7 @@ from app.models.schema import (
     InstalledApp,
     JamfPatchTitle,
     VulnCorpusReleaseRow,
+    VulnLibraryEpoch,
     VulnLibraryRow,
 )
 from app.schemas.payload import VULN_ASSESSMENT_COVERED
@@ -349,9 +350,47 @@ async def judge_vuln(
     return len(answered)
 
 
+def _exact_columns(row) -> dict[str, object]:
+    """A library row's answer in the column names an installed app keeps it under. The update's answer is not here: it
+    is about a release this Mac does not have, which Jamf names by one version string."""
+    return {
+        "vuln_assessment": literal(VULN_ASSESSMENT_COVERED, String),
+        "vuln_counts": row.counts,
+        "vuln_oldest_published": row.oldest_published,
+        "vuln_ids": row.ids,
+        "vuln_ids_truncated": row.truncated,
+    }
+
+
+def _exact_row(signature):
+    """The library's rows, and the test that one belongs to the release `signature` names. Join it on `key_exact`.
+
+    **A Mac's own build is asked about first, then its short version** (docs/vulnerabilities.md §4f). The catalog row is
+    one short version and holds that version's answer. This one is keyed on both of the app's strings, so two Macs on one
+    version can be told apart, and it goes onto the Mac's own row in place of the catalog's.
+
+    The release is matched against the one the catalog row was judged by, so one row never mixes two. An organization
+    with sharing off has no signature, and nothing matches."""
+    row = aliased(VulnCorpusReleaseRow if settings.vuln_tenant_selection else VulnLibraryRow)
+    release = row.signature if settings.vuln_tenant_selection else select(VulnLibraryEpoch.signature).scalar_subquery()
+    return row, release == signature
+
+
+async def _exact_answers(db: AsyncSession, apps: Iterable[InstalledApp], epoch: str | None) -> dict[str, dict[str, object]]:
+    """The exact-build answers the library holds for these apps, by `key_exact`: one lookup by primary key, and no
+    statement at all where nothing is answering or no app here reported both strings."""
+    keys = {app.key_exact for app in apps if app.key_exact}
+    if epoch is None or not keys:
+        return {}
+    row, in_release = _exact_row(literal(epoch, String))
+    columns = _exact_columns(row)
+    stmt = select(row.key_full, *(value.label(name) for name, value in columns.items())).where(row.key_full.in_(keys), in_release)
+    return {key: dict(zip(columns, values, strict=True)) for key, *values in (await db.execute(stmt)).all()}
+
+
 async def copy_vuln_answers(db: AsyncSession) -> int:
     """Every catalog row's vulnerability answer onto the device rows carrying that build —
-    one `UPDATE … FROM` for the whole tenant.
+    one `UPDATE … FROM` for the whole tenant, and one for the builds with an answer of their own.
 
     Used when a corpus import or selection re-judges vulnerability answers independently
     of a Jamf refresh. The hourly refresh reconciles both answers in one pass instead.
@@ -371,7 +410,19 @@ async def copy_vuln_answers(db: AsyncSession) -> int:
         .values({name: getattr(AppCatalogEntry, name) for name in VULN_ANSWER_COLUMNS})
         .execution_options(synchronize_session=False)
     )
-    return int((await db.execute(stmt)).rowcount)
+    copied = int((await db.execute(stmt)).rowcount)
+    # The exact build's answer over its version's, where the two differ. The publisher writes a row for a short version
+    # only when one answer is true of every build of it, so this is a short version with no row, and few rows.
+    row, in_release = _exact_row(InstalledApp.vuln_signature)
+    exact = _exact_columns(row)
+    differs = or_(*(getattr(InstalledApp, name).is_distinct_from(value) for name, value in exact.items()))
+    await db.execute(
+        update(InstalledApp)
+        .where(InstalledApp.key_exact == row.key_full, in_release, differs)
+        .values(exact)
+        .execution_options(synchronize_session=False)
+    )
+    return copied
 
 
 async def evaluate_entries(db: AsyncSession, entries: Sequence[AppCatalogEntry], catalog: Catalog, *, now: datetime) -> int:
@@ -484,10 +535,11 @@ def answer_columns(entry: AppCatalogEntry | type[AppCatalogEntry]) -> dict[str, 
     }
 
 
-def copy_answer(entry: AppCatalogEntry, app: InstalledApp, *, now: datetime) -> None:
+def copy_answer(entry: AppCatalogEntry, app: InstalledApp, *, now: datetime, exact: Mapping[str, object] | None = None) -> None:
     """The row's answer onto a device's installed-app row (the older compliance columns and the
-    #65 summary columns), so device pages and the Applications overview need no join."""
-    for column, value in answer_columns(entry).items():
+    #65 summary columns), so device pages and the Applications overview need no join. `exact` is
+    the library's answer for this Mac's own build, where it has one (`_exact_row`)."""
+    for column, value in (answer_columns(entry) | dict(exact or {})).items():
         setattr(app, column, value)
     app.last_patch_check_at = now
 
@@ -495,7 +547,9 @@ def copy_answer(entry: AppCatalogEntry, app: InstalledApp, *, now: datetime) -> 
 async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
     """Repair installed copies of builds another pass already judged, including offline Macs."""
     app = aliased(InstalledApp)
+    row, in_release = _exact_row(AppCatalogEntry.vuln_signature)
     answer = answer_columns(AppCatalogEntry)
+    answer |= {name: case((row.key_full.is_not(None), value), else_=answer[name]) for name, value in _exact_columns(row).items()}
     # A new Jamf release can change the target build's vulnerability answer within the
     # same corpus epoch. Copy both answers together whenever the Jamf columns differ.
     # The vulnerability answer is compared whole, not by its epoch: a name Jamf adds, drops or
@@ -513,6 +567,7 @@ async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
         .join(
             AppCatalogEntry, and_(AppCatalogEntry.platform == Device.platform, AppCatalogEntry.version_hash == app.version_hash)
         )
+        .outerjoin(row, and_(row.key_full == app.key_exact, in_release))
         .where(or_(*differs.values()))
         # A device writer can already own an app row while waiting for the catalog row
         # this refresh judged. Leave that copy eligible for the next pass.
@@ -528,12 +583,15 @@ async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
     return int((await db.execute(stmt)).rowcount)
 
 
-async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime | None = None) -> int:
+async def record_device_apps(
+    db: AsyncSession, device: Device, *, now: datetime | None = None, rebuilt: Collection[str] = ()
+) -> int:
     """`process_sync`'s hook, after the device's app rows are flushed: every app the device
     reports is seen now (first_seen_at on creation; last_seen_at moved when older than the
     granularity), rows the current catalog has not judged are judged, and app rows that are new,
     whose row's answer moved, or whose stored vulnerability answer is not the one their
-    catalog row now carries get their copy. Returns the rows judged."""
+    catalog row now carries get their copy. `rebuilt` is the `version_hash` of each row whose
+    exact build this read changed (`process_sync`). Returns the rows judged."""
     if settings.vuln_tenant_selection:
         from app.core.vuln_selection import prepare_assessment
 
@@ -605,6 +663,7 @@ async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime 
     if epoch_stale:
         await judge_vuln(db, epoch_stale, now=now)
         moved |= {entry.version_hash for entry in epoch_stale}
+    due: list[tuple[InstalledApp, AppCatalogEntry, bool]] = []
     for row in rows:
         entry = existing.get(row.version_hash)
         if entry is None:
@@ -616,8 +675,17 @@ async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime 
         # device would keep reading `unknown_app` for an assessed build until the hourly
         # pass. Refreshes after a catalog sync update the copies in bulk (refresh_tenant).
         behind = any(getattr(row, name) != getattr(entry, name) for name in VULN_ANSWER_COLUMNS)
-        if row.last_patch_check_at is None or row.version_hash in moved or behind:
-            copy_answer(entry, row, now=now)
+        judged_now = row.last_patch_check_at is None or row.version_hash in moved
+        if judged_now or behind or row.version_hash in rebuilt:
+            due.append((row, entry, judged_now))
+    # Asked about only the rows above, so a quiet sweep sends nothing. A row that already holds its own build's answer
+    # differs from its catalog row on every pass: it is looked up, found to be current, and not written again.
+    exact = await _exact_answers(db, (row for row, _, _ in due), epoch)
+    for row, entry, judged_now in due:
+        own = exact.get(row.key_exact)
+        answer = {name: getattr(entry, name) for name in VULN_ANSWER_COLUMNS} | (own or {})
+        if judged_now or any(getattr(row, name) != value for name, value in answer.items()):
+            copy_answer(entry, row, now=now, exact=own)
     return judged
 
 

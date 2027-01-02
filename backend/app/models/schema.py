@@ -339,6 +339,12 @@ class InstalledApp(Base):
     # keyed on `key_full` — so the index is carried for the corpus-side joins the key is
     # being minted ahead of, at the price of one more index on the largest table here.
     key_bundle: Mapped[str | None] = mapped_column(String(67), index=True, nullable=True)
+    # The app's long version string (`CFBundleVersion`) and the corpus key formed from both strings. NULL where the
+    # source gave only one, where two copies on this Mac are different builds of one version, and on a row no read has
+    # stamped since migration f4b7c9d2e816. `version_hash` does not hash it, so a build that moved under an unmoved
+    # short version updates this row in place. No index: the corpus is looked up by its own primary key.
+    bundle_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    key_exact: Mapped[str | None] = mapped_column(String(67), nullable=True)
 
     is_compliant: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     patch_available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)

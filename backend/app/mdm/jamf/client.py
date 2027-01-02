@@ -1146,11 +1146,12 @@ def normalize_computer(
                 name=_fitted(app.get("name"), COLUMN_WIDTHS["app_name"], absent=""),
                 bundle_id=_fitted(app.get("bundleId") or app.get("name"), COLUMN_WIDTHS["app_bundle_id"], absent=""),
                 version=_fitted(app.get("version"), COLUMN_WIDTHS["app_version"], absent=""),
-                # Jamf's inventory APPLICATIONS section exposes a single `version`
-                # field, with no separate CFBundleVersion. Left null rather than
-                # duplicated, so the version hash isn't given false precision —
-                # a source that carries both will produce a distinct hash.
+                # Pinned, though Jamf Pro 11.31 and Addigy report both strings: filling
+                # it would move `key_full` and `version_hash` for the whole fleet, and
+                # the corpus is joined on the short version alone (#383). The long
+                # string travels beside it, for the second question.
                 short_version=None,
+                bundle_version=_long_version(app),
             )
             for app in applications
         ],
@@ -1203,6 +1204,20 @@ def _fitted(value: Any, width: int, *, absent: str | None = None) -> Any:
     if value is None:
         return absent
     return fit(value, width) if isinstance(value, str) else value
+
+
+def _long_version(app: Mapping[str, Any]) -> str | None:
+    """The app's `cfBundleVersion`, where the record gives both of its strings and `version` is the short one.
+
+    Otherwise None, and the build is asked about by `version` alone. With no short string reported, nothing says
+    which of the two `version` is. Where they differ, pairing `version` with the long string would describe a build
+    the record does not. One too long for its column is None as well: cut to fit, it names another build."""
+    version, short, long = (app.get(key) for key in ("version", "cfBundleShortVersionString", "cfBundleVersion"))
+    if not (isinstance(version, str) and isinstance(short, str) and isinstance(long, str)):
+        return None
+    if not long.strip() or version.strip() != short.strip():
+        return None
+    return long if fit(long, COLUMN_WIDTHS["app_version"]) == long else None
 
 
 def _text(value: object, width: int | None = None) -> str | None:

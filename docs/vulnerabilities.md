@@ -455,8 +455,8 @@ catalog index hashes the same tuple
 ([`backend/app/catalog/index.py:75`](../backend/app/catalog/index.py#L75)), and
 [`backend/app/mdm/snapshot.py:233`](../backend/app/mdm/snapshot.py#L233) already warns
 that the two sides diverge silently if that pin ever moves. **A source that carries a
-bundle version hashes it into the prevalence key only** — never into the key the corpus is
-joined on — because a corpus keyed on a field its own sources cannot see would answer
+bundle version never hashes it into this key**. It may go into the prevalence key, and it
+forms a second question of its own (*A Mac's exact build*, below), because a corpus keyed on a field its own sources cannot see would answer
 `unknown_app` for every app on every device and nothing would say why. That is the whole
 failure mode of a drifting key: it is not a counting bug, it is a silent false negative in
 vulnerability matching (`docs/data-sharing.md`, "The key scheme"), and it is why
@@ -484,6 +484,31 @@ on the row or on the wire. The same lookup answers for the release an update wou
 and for a [Fleet target version](fleet-catalog.md#migration-detail). Because Jamf's list of names
 can now move an answer while the epoch stands still, an installed row's copy is compared on the
 whole answer, not on its epoch.
+
+**A Mac's exact build is asked about first, then its short version.** A Mac app has two version
+strings. The short one (`CFBundleShortVersionString`, 4.77) is the one Jamf's catalog and most of
+NVD use, and the key above is formed from it. The long one (`CFBundleVersion`, 4.77.24121924) names
+the build. When a fix landed between two builds of one short version, no single answer is true of
+4.77, so an epoch has no row for it. It can still have a row for each build, keyed
+`app.full(name, bundleId, longVersion, shortVersion)`: the same v1 tuple, with both version fields filled.
+
+So `installed_apps` keeps the long string (`bundle_version`) and that key (`key_exact`), and a row
+in the epoch under it is the answer for that Mac. With no such row the short version's answer
+stands, as before, and with neither the build is `unknown_app`. Five limits:
+
+- **Only where the record gives both strings, and `version` is the short one.** Jamf Pro 11.31 and
+  Addigy do. An older Jamf server does not, and its Macs are asked about by the short version alone.
+- **Two copies of an app on one Mac with one short version and different long strings are asked about
+  by the short version.** They are one row, and either build's answer would be a claim about the other.
+- **The app's other keys do not move**: not `version_hash`, `key_title`, `key_full` or what data
+  sharing sends ([#383](https://github.com/LoonSecIO/LoonInspect/issues/383)). A Mac that is rebuilt
+  under an unchanged short version keeps its row and gets a new answer on it.
+- **The exact key has no list of other names**, so a renamed copy falls through to its short version
+  and the rule above.
+- **The answer is the Mac's, not the version's.** It shows on the device page, in the events and in
+  the Devices list's findings filter. Catalog, Vulnerabilities and the posture counts hold one answer
+  per short version, so there the same version still reads outside the corpus
+  ([`troubleshooting.md`](troubleshooting.md) §5).
 
 **Where the answer lives, and when it is judged** (#381, built 2026-09-11). The join runs
 **once per distinct build** and the answer is a column, not a lookup: `app_catalog` carries

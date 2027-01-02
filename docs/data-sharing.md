@@ -101,6 +101,8 @@ that asserts it is there to fail the day it moves rather than let the two sides 
 in silence. [`vulnerabilities.md`](vulnerabilities.md) §4f says the same thing from the
 join's side, and names the failure if it is ignored: `unknown_app` for every app on every
 device, with nothing to say why.
+An app's long version string is kept on its row, with the key formed from both strings, for one local
+lookup (`vulnerabilities.md` §4f). Neither is sent.
 Ruled 2026-09-16 ([#383](https://github.com/LoonSecIO/LoonInspect/issues/383)).
 
 `app.bundle` is the same build as `app.full` **without its name**, and it exists because
